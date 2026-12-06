@@ -253,6 +253,88 @@ public class SabotageTests
 
     [Fact]
     [Trait(Categories.Key, Categories.Unit)]
+    public void A_restore_that_died_partway_is_finished_by_the_next()
+    {
+        // 2026-12-06: a restore that died after putting a.c back (and deleting
+        // its backup) left a manifest still naming a.c, and every later run
+        // stopped on "the backup of a.c is missing"
+        string repo = Scratch();
+        try
+        {
+            string a = Path.Combine(repo, "a.c"), b = Path.Combine(repo, "b.c");
+            File.WriteAllText(a, "one\n");
+            File.WriteAllText(b, "two\n");
+            string state = Path.Combine(repo, "state");
+            int writes = 0;
+            var dies = new TreeGuard(repo, state, p =>
+            {
+                // the restore's second write (b.c) dies, after a.c went back
+                if (p.EndsWith("b.c", StringComparison.Ordinal) && ++writes == 2)
+                    throw new InvalidOperationException("the run dies");
+            });
+            Assert.Null(dies.Apply([new SabotageEdit("a.c", "one", "ONE", 1), new SabotageEdit("b.c", "two", "TWO", 2)]));
+            Assert.Throws<InvalidOperationException>(() => dies.Restore());
+            var next = new TreeGuard(repo, state);
+            Assert.True(next.Pending);
+            Assert.Empty(next.Restore());
+            Assert.Equal("one\n", File.ReadAllText(a));
+            Assert.Equal("two\n", File.ReadAllText(b));
+            Assert.False(next.Pending);
+        }
+        finally { Directory.Delete(repo, true); }
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void A_file_held_open_for_a_moment_is_written_once_it_is_free()
+    {
+        // 2026-12-06: Windows refuses a write while another process maps the
+        // file (the code graph's indexer, re-reading what the run edited), and
+        // the run died there with the tree half sabotaged
+        string repo = Scratch();
+        try
+        {
+            string a = Path.Combine(repo, "a.c");
+            File.WriteAllText(a, "one\n");
+            int refusals = 0;
+            var g = new TreeGuard(repo, Path.Combine(repo, "state"), p =>
+            {
+                if (refusals < 3) { refusals++; throw new IOException("a user-mapped section is open"); }
+            });
+            Assert.Null(g.Apply([new SabotageEdit("a.c", "one", "ONE", 1)]));
+            Assert.Equal("ONE\n", File.ReadAllText(a));
+            refusals = 0;
+            Assert.Empty(g.Restore());
+            Assert.Equal("one\n", File.ReadAllText(a));
+            Assert.False(g.Pending);
+        }
+        finally { Directory.Delete(repo, true); }
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void A_file_that_stays_locked_fails_the_apply_with_the_tree_restored()
+    {
+        string repo = Scratch();
+        try
+        {
+            File.WriteAllText(Path.Combine(repo, "a.c"), "one\n");
+            File.WriteAllText(Path.Combine(repo, "b.c"), "two\n");
+            var g = new TreeGuard(repo, Path.Combine(repo, "state"), p =>
+            {
+                if (p.EndsWith("b.c", StringComparison.Ordinal)) throw new IOException("locked for good");
+            }, retryDelay: TimeSpan.Zero);
+            string? why = g.Apply([new SabotageEdit("a.c", "one", "ONE", 1), new SabotageEdit("b.c", "two", "TWO", 2)]);
+            Assert.Contains("b.c could not be written", why);
+            Assert.Equal("one\n", File.ReadAllText(Path.Combine(repo, "a.c")));
+            Assert.Equal("two\n", File.ReadAllText(Path.Combine(repo, "b.c")));
+            Assert.False(g.Pending);
+        }
+        finally { Directory.Delete(repo, true); }
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
     public void An_edit_that_does_not_apply_leaves_the_run_restored()
     {
         string repo = Scratch();
