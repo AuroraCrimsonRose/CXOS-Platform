@@ -79,6 +79,12 @@ owner happened to leave something. The first boot with it found one:
 so ring 3 started on the last owner's data. They are cleared now, and an X
 self-test reads the stack's bottom 16 pages.
 
+Pages that are free from boot are poisoned too, as `add_usable`
+(`memman/pagedb.c`) hands each usable range to the buddy. Before that, a page
+nobody had used since boot was clean, and a check that a new page was zeroed
+passed on it whether or not anything had zeroed it. Under -O2 the
+`stack-not-zeroed` sabotage (1.9c) stayed green that way; it goes red now.
+
 ## 4. The allocation paths
 
 Every allocation path is on `ocache` or the locked heap, or holds its own

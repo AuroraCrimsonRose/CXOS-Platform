@@ -108,7 +108,13 @@ The rule that every check is seen to fail becomes a tool. **Built in 1.5d3**
   `build/sabotage/backup/` with a manifest written before the file changes,
   so a run that dies is restored by the next one; each restore checks the
   file's hash, and the tree's state as git sees it is compared after every
-  run. **Edit nothing in the tree while it runs**: the comparison stops it.
+  run. A write the system refuses (on Windows, while another process such as
+  the code graph's indexer has the file mapped) is tried again, 50 times
+  100 ms apart; a lock that stays fails that sabotage with the tree restored.
+  A restore takes each file off the manifest before deleting its backup, so
+  one that dies partway leaves a manifest naming only what is still out, and
+  the next run finishes it. **Edit nothing in the tree while it runs**: the
+  comparison stops it.
 
 The file format, one block per sabotage; text between the markers is taken
 exactly as written, with no escapes (C's `||`, `~` and `#` each broke a

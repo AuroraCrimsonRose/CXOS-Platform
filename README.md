@@ -17,8 +17,8 @@ The retired x86-32 system is kept as a reference on the `x86_32_DEV` and
 Phase 0 of the [roadmap](docs/planning/CX_ROADMAP.md) is done: the kernel
 object model, processes separate from threads, the architecture layer, the
 CXBI hand-over and crash log, the 64-bit kernel booting from the BIOS loader,
-and X for x86-64. Phase 1 has one step left, 1.9f (the race tests as an SMP
-stress suite on 8 CPUs, Hyper-V, then the rig); so far it has brought:
+and X for x86-64. Phase 1 is done except a run of its SMP stress suite (1.9f)
+on the target rig. It brought:
 
 - process handles (wait, stop, kill, inspect), jobs, and detailed exit
   reasons;
@@ -39,8 +39,25 @@ with a shell, services run by a supervisor, and kernel configuration in X
 Data. The X compiler written in X compiles itself to a fixed point. The
 shell's windowed GUI (`gui`) came over too; no boot test exercises it.
 
-Not yet: Phase 2's display server and driver model, the new storage layout of
-Phase 3, UEFI boot, and a run on the target rig. How correctness is checked
+Phase 2, the GUI foundation, is well along. Done so far:
+
+- a device tree with scored driver matching, and drivers hosted in ring 3
+  (register ranges as memory objects, interrupts as handles, DMA buffers);
+- the display server (`displayd`): a back buffer, damage tracking, windows
+  with transparency and server-drawn frames, focus and input routing,
+  retained layers and spring animations;
+- trusted UI: a key combination no program can intercept, consent screens,
+  the signer in title bars, and capabilities for capture and overlays;
+- Bochs and virtio-gpu 2D display drivers, and the Process Manager;
+- the client toolkit, and scalable fonts drawn by an X rasteriser
+  (`gallery` shows both);
+- faster RSA arithmetic and a kernel built at -O2: a test boot down from
+  3913 s to 1125 s of guest time.
+
+Next in Phase 2: faster boots and tests, a better X code generator, the
+terminal, the GUI as the default session, a run on the rig, and the
+compositor's public API. Not yet: the new storage layout of Phase 3 and UEFI
+boot. How correctness is checked
 today, and what is still missing (fuzzing, model checking, proofs), is in
 [`docs/safety/CX_SAFETY.md`](docs/safety/CX_SAFETY.md) §1.
 
