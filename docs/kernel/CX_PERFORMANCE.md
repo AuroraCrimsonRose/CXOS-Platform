@@ -1,0 +1,71 @@
+# CXOS: boot and test time
+
+How long a test boot takes, how that is measured, where the time goes, and
+what is planned to bring it down. The compiler settings behind the numbers
+are in [`CX_BUILD.md`](CX_BUILD.md); the plan is roadmap step 2.8a′4b.
+
+## 1. How time is measured
+
+**Guest time, not host time.** Every verification boot runs QEMU with
+`-icount` (`BootVerifier.cs`), so the guest's clock advances by instructions
+executed, not by the host's wall clock. A number measured this way is the
+same on any host and from run to run, which is what makes it comparable
+across commits. It is not wall time: a boot of 1125 s of guest time takes
+about three minutes on the development host.
+
+The stress boot (1.9f, `--smp 8`) has no `-icount`: its eight CPUs run as
+host threads, so its times measure the host and decide nothing about cost
+(`CX_SMP.md` §4a). The self-tests that bound a time are named and not judged
+there.
+
+**Per test.** Each self-test reports one `@ktest` line with its guest
+milliseconds, and each ring-3 test the same through the X test runner.
+`cxk verify-boot <img> --full --json` collects them; summing the `ms` field
+gives the boot's total, its X tests (names starting `x: `) and its kernel
+tests.
+
+**Deadlines.** Each ring-3 test has its own guest-time limit, the third
+argument of `test_run` in `os/apps/xtest.xfxn` (the gallery's is 450 s today,
+raised while it was slow). `cxk verify-boot -t <seconds>` is the host-time
+limit on the whole boot.
+
+## 2. Where it stands
+
+One full test boot (4 CPUs, `--full`), guest seconds:
+
+| When | Total | X tests | Kernel tests | What changed |
+|---|---|---|---|---|
+| 2026-11-26, before | 3913 | | | Gallery alone 324 s |
+| RSA remainder | 1727 | 1050 | 676 | Knuth's Algorithm D, a word a step, in place of bit-serial reduction |
+| `-O2` | 1122 | 764 | 358 | The kernel had been at clang's -O0; signature checks were 270 s of the boot, SHA-256 about 40 s a megabyte. Gallery 200 s |
+| Boot pages poisoned | 1125 | | | Test builds fill free memory once at boot (`CX_PHYS_MEMORY.md` §3) |
+
+The X programs are not optimised at all: the X compiler gives every value a
+stack home (`language/CX_X_CODEGEN.md`). The X tests are now two thirds of
+the boot.
+
+The target rig (FX-8350) has not yet run an -O2 kernel.
+
+## 3. What comes next
+
+In order (roadmap 2.8a′4b, then a′4c):
+
+1. **A verified image remembered per file.** A signed program is checked
+   once until the file changes, as XNU keeps a code signature with the vnode
+   (`load_code_signature`).
+2. **The disk read by DMA or interrupt, by extent, through a block cache**
+   (Haiku's `block_cache.cpp`).
+3. **Font faces checked once,** and the blend without divisions.
+4. **The deadlines brought back down:** 1500 s for the boot and `-t 1800`,
+   and the gallery's 450 s down with them.
+5. **The X compiler's code** (a′4c): a register report with a committed
+   baseline first, then linear-scan allocation and the simple optimisations
+   (`language/CX_X_CODEGEN.md`).
+
+## 4. Rules
+
+- **Measure in guest time.** A host-time number goes in no table here.
+- **Record the boot before and after** each change, with the commit, in
+  the roadmap step; this table keeps the milestones.
+- **A speed-up that changes what a test checks is not a speed-up.** Raise or
+  lower a deadline in its own commit, with the reason.

@@ -132,7 +132,7 @@ to the kernel and stops. A development kernel says so at every boot.
 
 ## Documentation
 
-[`docs/README.md`](docs/README.md) indexes everything. The plan is
+[`docs/README.md`](docs/README.md) indexes everything. To work on the code, start with [`DEVELOPING.md`](DEVELOPING.md). The plan is
 [`docs/planning/CX_ROADMAP.md`](docs/planning/CX_ROADMAP.md); the documents
 describing the inherited x86-32 system are frozen in
 [`docs/x86_32/`](docs/x86_32/README.md).

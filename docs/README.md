@@ -6,7 +6,7 @@ everything in the roadmap. Its documents start fresh from the design reviews of
 [`x86_32/`](x86_32/README.md); they describe the inherited code until each area
 is reworked, and their content is ported here as needed.
 
-Start with the roadmap.
+Start with the roadmap. To work on the code, start with [`DEVELOPING.md`](../DEVELOPING.md).
 
 ## Planning: `planning/`
 
@@ -34,6 +34,8 @@ Start with the roadmap.
 | [CX_LOCK_ORDER.md](kernel/CX_LOCK_ORDER.md) | Every spinlock's rank, the order read off a boot, the checker |
 | [CX_PHYS_MEMORY.md](kernel/CX_PHYS_MEMORY.md) | Reaching a frame by its physical address, the checker, poisoned free pages, the allocation paths |
 | [CX_SMP.md](kernel/CX_SMP.md) | The other CPUs: which the MADT lists, starting each by its APIC ID, its own tables, parked |
+| [CX_BUILD.md](kernel/CX_BUILD.md) | How the kernel is compiled: each flag and why, the self-test that checks them, ordering against hardware and other CPUs at -O2 |
+| [CX_PERFORMANCE.md](kernel/CX_PERFORMANCE.md) | Boot and test time: measured in guest time, where it stands, what comes next |
 
 ## Boot: `boot/`
 
@@ -73,6 +75,7 @@ Start with the roadmap.
 | Document | Covers |
 |---|---|
 | [language/CX_X_PLAN.md](language/CX_X_PLAN.md) | What X needs next, in order |
+| [language/CX_X_CODEGEN.md](language/CX_X_CODEGEN.md) | The X compiler's code: register allocation and the simple optimisations, in both compilers at once (design) |
 | [../devkit/CXEX.Lang/IR/IR.md](../devkit/CXEX.Lang/IR/IR.md) | The typed IR: types, instructions, and the language rules the lowering decides |
 | [formats/CX_FILE_TYPES.md](formats/CX_FILE_TYPES.md) | File types: what changes from the x86-32 scheme |
 

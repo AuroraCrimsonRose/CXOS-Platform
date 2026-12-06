@@ -1,0 +1,151 @@
+# X: the code generator
+
+**Status: design, not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
+This document is the design that step implements; decisions marked
+**Open** wait for Aurora.
+
+Why it matters: the X tests are two thirds of a test boot (764 s of 1122 s
+guest, `kernel/CX_PERFORMANCE.md`), and X programs (`displayd`, the toolkit,
+the font rasteriser, the drivers) are the system's userland. Today the X
+compiler does no optimisation at all.
+
+## 1. Today
+
+Two compilers, held to each other: the C# one (`devkit/CXEX.Lang`, the
+reference) and the X one (`os/xc`, a port). Both lower the checked tree to
+the typed IR (`IrLowering.cs`, `os/xc/ir.xfxn`; the form is
+`devkit/CXEX.Lang/IR/IR.md`), and both emit x86-64 from it
+(`X64Emitter.cs`, `os/xc/x64.xfxn`). The Differential tests require their
+IR and assembly to match character for character, and the X compiler
+compiles itself to a fixed point.
+
+The IR and the emitter make code that is right and slow:
+
+- **Every local and scalar parameter lives in a stack slot** (`slot $n`),
+  read by `load` and written by `store`.
+- **Every virtual register (`%n`) is defined once**, by an instruction that
+  dominates every use, and **has a frame home**. An instruction loads its
+  operands from homes into scratch registers (rax, rcx, rdx, rsi, rdi,
+  r8 to r11), works, and stores its result.
+- **No callee-saved register is used,** so prologues save nothing.
+
+So `a = a + 1` on a local is four memory operations: load the slot into a
+home, load the home and add, store to a new home, then load that home and
+store it to the slot.
+
+## 2. The rules this work keeps
+
+1. **Both compilers change together, in the same commit.** Every pass is
+   written in C# and ported to X, and the Differential tests and the fixed
+   point hold them identical. A pass that is hard to port is a pass not to
+   write: prefer the simple algorithm.
+2. **Deterministic to the byte.** No decision may depend on hash order,
+   addresses or timing. Ties break by block order, then register number.
+3. **Measured first.** The register report and its committed baseline land
+   before any optimisation, taken on today's back end, so each pass's gain
+   is a diff of the baseline.
+4. **Each pass can be switched off** (a `cxk` option), so a wrong result
+   can be bisected to a pass, and a Differential test can compare with and
+   without.
+5. **Correctness is checked as before:** the IR verifier runs after every
+   pass, and every pass gets sabotages that make its tests red.
+
+## 3. Order of work
+
+As the roadmap lists them:
+
+1. **The register report.** A `cxk` command printing, per function: virtual
+   registers, physical registers used, spills, reloads, and stack loads and
+   stores, each weighted by loop depth. Its baseline is committed under
+   `tests/perf/`. A test reds when a count rises; a Differential test holds
+   `os/xc`'s report to `cxk`'s. Guest-time X benchmarks run beside it
+   (glyphs, blend, layout).
+2. **Linear-scan register allocation**, with stack homes as the fallback
+   (§4).
+3. **Division by a constant as a multiply.**
+4. **Constant and copy propagation, and dead-code removal.**
+5. **Small fixed copies without `rep movsb`.**
+6. **Narrow operations,** working at the value's width where today it
+   widens.
+7. **Conditions from flags,** branching on the compare instead of storing a
+   0/1 and testing it.
+8. **CPU features beyond the FX-8350 baseline:** last, if at all.
+
+## 4. Register allocation
+
+**Linear scan** (Poletto and Sarkar, 1999, "Linear Scan Register
+Allocation", cited from memory). Number the instructions in block order,
+give each allocatable value a live interval, walk the intervals by start,
+and assign a free register or spill the interval that ends last. It is one
+pass and one sort, easy to port to X, and its result depends only on the
+order of the input. Graph colouring allocates better and is much harder to
+port and keep identical; it is not planned.
+
+### 4.1 What gets a register
+
+Virtual registers alone would only help temporaries, because the locals
+are in slots. Two ways to give them registers:
+
+- **(a) Promote slots first (mem2reg).** Turn each slot whose address never
+  escapes into virtual registers, which needs SSA with phi nodes or block
+  parameters at joins. That is a new IR form, and both printers, verifiers
+  and Differential dumps would change with it.
+- **(b) Allocate the slots directly.** A slot whose address is never taken
+  (used only as the address of `load` and `store` of one width) becomes an
+  allocation candidate like a virtual register, with several definitions.
+  Linear scan does not need SSA: an interval runs from the first definition
+  to the last use in the numbered order, and is extended over any loop it
+  is live across.
+
+**Recommended: (b).** It keeps the IR and its dumps as they are, so the
+allocator sits entirely in the back end, and it is the smaller port.
+(a) also enables better constant propagation later, so it stays open as a
+later step. **Open: (a) or (b).**
+
+### 4.2 Registers
+
+- **Allocatable:** rbx, r12 to r15 (callee-saved: no save around calls),
+  and the caller-saved ones not used as scratch.
+- **Scratch:** the emitter keeps rax, rcx and rdx for instructions that
+  require them (divide, shift count, results), plus one more for addresses.
+  The exact split is fixed by the report: the first allocator takes only the
+  callee-saved set, which is simple and right, and caller-saved registers
+  come in a second step if the report shows the pressure.
+- **Frame pointer:** rbp stays the frame pointer (the kernel's panic walk
+  and any debugger rely on the chain).
+- An interval live across a call takes a callee-saved register or spills.
+  A function saves the callee-saved registers it uses in its prologue.
+
+### 4.3 Loops and weights
+
+Loop depth weights both the report and the spill choice (spill the interval
+with the lowest weighted use count, ties by order). The lowering knows the
+loops from the tree; recording a block's depth in the IR is the cheaper
+route than finding loops again from the control-flow graph. **Open:**
+record the depth in the IR (both printers change), or compute it in the
+back end from back edges.
+
+## 5. The other passes
+
+- **Division by a constant:** multiply by a magic number and shift
+  (Granlund and Montgomery, 1994; *Hacker's Delight* ch. 10; cited from
+  memory). Signed and unsigned, 32 and 64 bits; a divisor of zero keeps
+  today's fault. The font rasteriser and the blend divide by constants in
+  their inner loops.
+- **Constant and copy propagation, dead code:** within a block first, over
+  the whole function once (a) or an equivalent exists.
+- **Small fixed copies:** an aggregate copy of up to 64 bytes as `mov`s.
+- **Narrow operations** and **conditions from flags** are emitter changes
+  with no IR change.
+
+## 6. Testing
+
+- Every pass: a Differential test that `os/xc` matches `cxk` with the pass
+  on, the fixed point, and the full boot.
+- The register report's baseline: a rise is a failure; a fall updates the
+  baseline in the same commit as the change that earned it.
+- Sabotages for each pass: an allocator that hands two live values one
+  register, a callee-saved register not restored, a wrong magic number,
+  a propagated constant across a store. Each must red a test that already
+  exists or one added with the pass.
+- Guest time before and after, recorded in `kernel/CX_PERFORMANCE.md`.
