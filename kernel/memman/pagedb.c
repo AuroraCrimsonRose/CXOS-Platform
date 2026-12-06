@@ -107,6 +107,15 @@ static void add_usable(uint64_t lo, uint64_t hi) {
         add_usable(rhi, hi);
         return;
     }
+#if CXK_TEST_HOOKS
+    /* Free pages hold PMM_POISON from the start, as pmm_free_checked keeps
+       them: a page never used since boot reads as zero, so a frame handed
+       out unzeroed would show only when the allocator happened to choose a
+       used one (1.9c's stack-not-zeroed stayed green at -O2 that way). The
+       lasting mapping, not phys_map: this runs before the CPUs are set up. */
+    uint64_t *v = phys_map_lasting(lo, hi - lo);
+    for (uint64_t j = 0; j < (hi - lo) / sizeof *v; j++) v[j] = PMM_POISON;
+#endif
     buddy_add(&b, (uint32_t)(lo / PAGE_SIZE), (uint32_t)((hi - lo) / PAGE_SIZE));
 }
 
