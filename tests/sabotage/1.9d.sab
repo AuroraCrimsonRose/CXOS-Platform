@@ -14,7 +14,6 @@
 [madt-disabled-kept]
 # a disabled MADT entry is started too
 expect = every enabled MADT CPU runs, started by its own ID @ smp started: step 1
-group = a
 edit = kernel/arch/x86/madt.c
 <<<
         if (!(flags & MADT_CPU_ENABLED)) { n.disabled++; continue; }
@@ -47,17 +46,11 @@ edit = kernel/arch/x86_64/smp.c
 
 # ---- an AP's own state (cpu.c, smp.c, smp_tramp's words, apic.c) ----
 
-[ap-rsp0-unset]
-# the AP's RSP0 is never recorded as its kernel stack
-expect = each AP: own GDT, TSS, GS, stacks; one IDT; PAT, MSRs @ smp ap tables: step 12
-group = a
-edit = kernel/arch/x86_64/cpu.c
-<<<
-    arch_kernel_stack_set(rsp0_top);
-    idt64_load();
-===
-    idt64_load();
->>>
+# No sabotage for the AP skipping arch_kernel_stack_set at init: the AP's
+# first context switch writes RSP0 for the thread it switches to, so the
+# init-time value is never used and the boot stays green (seen under -O2,
+# 2026-12). The rule it guarded, each CPU's syscall and interrupt stack is
+# its own, is 1.9b.sab's kstack-not-per-cpu, which is caught.
 
 [ap-gdt-shared]
 # the AP rebuilds and loads the boot CPU's GDT and TSS (rewritten, so ltr
