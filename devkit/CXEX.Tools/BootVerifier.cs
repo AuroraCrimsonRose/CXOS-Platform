@@ -41,6 +41,11 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
     // syscall wrapper lost the banner while "started" stayed (2026-10-28).
     private static readonly Regex ExecutiveBanner = new(@"CXK executive online");
     private static readonly Regex ShellPrompt = new(@"cxk> ");
+    // executive.c's own word that a step failed ("executive: ipc_recv
+    // failed"). Without it, an executive whose endpoint handle a syscall had
+    // overwritten gave up brokering, said it had served the app, and exited,
+    // and the boot passed (2.8a'4b, exec-no-rcx-r11).
+    private static readonly Regex ExecutiveFailed = new(@"^executive: ([^\r\n]*failed[^\r\n]*)", RegexOptions.Multiline);
     // usermode.c's grant gates: "<what> DENIED for pid N (no GRANT_X)". The
     // executive and what it starts hold what they use, so an idle boot logs
     // none after "executive started". A shell built against an old baseline
@@ -117,6 +122,8 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
             return new BootVerdict(BootOutcome.Inconclusive, $"{head}, but the executive has not started", n);
         if (full && !ExecutiveBanner.IsMatch(log))
             return new BootVerdict(BootOutcome.Inconclusive, $"{head}, the executive loaded, but its banner has not appeared", n);
+        if (full && ExecutiveFailed.Match(log) is { Success: true } ef)
+            return new BootVerdict(BootOutcome.Fail, $"{head}, but the executive failed: {ef.Groups[1].Value}", n);
         if (full && GrantDenied.Match(log, ExecutiveUp.Match(log).Index) is { Success: true } denied)
             return new BootVerdict(BootOutcome.Fail, $"{head}, but after the executive started, {denied.Groups[1].Value} was refused to pid {denied.Groups[2].Value}", n);
         if (full && !ShellPrompt.IsMatch(log))

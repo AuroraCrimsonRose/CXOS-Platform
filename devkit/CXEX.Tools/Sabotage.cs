@@ -33,9 +33,14 @@ public sealed record SabotageExpect(string Name, bool Prefix, string? Detail)
 /// sabotage removes a wakeup or a deadlock refusal, so a caught boot hangs
 /// (INCONCLUSIVE) instead of failing; it is booted alone. <paramref name="Narrow"/>:
 /// booted with only the tests its run expects (<see cref="SabotageNarrowing"/>).
+/// <paramref name="FullBoot"/>: the sabotage breaks what only a full boot
+/// checks (the executive's banner, the shell's prompt, a grant refused after
+/// start), so a caught boot fails or stops with every self-test passing and
+/// a reason containing this text; it is booted alone, like a hang.
 /// </summary>
 public sealed record Sabotage(string Name, IReadOnlyList<SabotageEdit> Edits, IReadOnlyList<SabotageExpect> Expects,
-                              bool Hangs, string? Group, IReadOnlyList<string> BootArgs, int Line, bool Narrow = false);
+                              bool Hangs, string? Group, IReadOnlyList<string> BootArgs, int Line, bool Narrow = false,
+                              string? FullBoot = null);
 
 /// <summary>A self-test's result as <c>cxk verify-boot --json</c> prints it.</summary>
 public sealed record BootTestResult(int Index, string Name, bool Passed, IReadOnlyList<string> Detail, bool Skipped = false)
@@ -81,6 +86,8 @@ public sealed record BootJson(string Outcome, string Reason, IReadOnlyList<BootT
 /// expect = x: sync: a mutex's word is its owner @ step 21
 /// expect = x: *            (a trailing * matches a prefix)
 /// expect = hang            (caught means the boot hangs; booted alone)
+/// expect = full @ prompt   (every self-test passes and the full boot's reason
+///                           contains the text; booted alone)
 /// group = a                (shares one build and boot with the rest of group a)
 /// boot = --cpu max         (more verify-boot arguments)
 /// narrow = yes             (boot only the tests the run expects: see SabotageNarrowing)
@@ -107,7 +114,7 @@ public static class SabotageFile
         var expects = new List<SabotageExpect>();
         var boot = new List<string>();
         bool hangs = false, narrow = false;
-        string? group = null;
+        string? group = null, full = null;
 
         void Fail(int line, string msg) => throw new FormatException($"{source}:{line}: {msg}");
 
@@ -115,12 +122,16 @@ public static class SabotageFile
         {
             if (name is null) return;
             if (edits.Count == 0) Fail(nameLine, $"[{name}] has no edit");
-            if (expects.Count == 0 && !hangs)
+            if (expects.Count == 0 && !hangs && full is null)
                 Fail(nameLine, $"[{name}] has no expect: say which self-test must go red");
             if (hangs && expects.Count > 0) Fail(nameLine, $"[{name}] expects a hang and a red test; a hang has no results to name");
             if (hangs && group is not null) Fail(nameLine, $"[{name}] expects a hang: it is booted alone, never in a group");
             if (hangs && narrow) Fail(nameLine, $"[{name}] expects a hang: it names no test to narrow the boot to");
-            list.Add(new Sabotage(name, edits.ToList(), expects.ToList(), hangs, group, boot.ToList(), nameLine, narrow));
+            if (full is not null && (hangs || expects.Count > 0))
+                Fail(nameLine, $"[{name}] expects a full-boot failure, which has every self-test passing: it can expect nothing else");
+            if (full is not null && group is not null) Fail(nameLine, $"[{name}] expects a full-boot failure: it is booted alone, never in a group");
+            if (full is not null && narrow) Fail(nameLine, $"[{name}] expects a full-boot failure: it names no test to narrow the boot to");
+            list.Add(new Sabotage(name, edits.ToList(), expects.ToList(), hangs, group, boot.ToList(), nameLine, narrow, full));
             name = null;
         }
 
@@ -139,7 +150,7 @@ public static class SabotageFile
                 if (list.Any(s => s.Name == name)) Fail(ln, $"[{name}] is named twice");
                 nameLine = ln;
                 edits.Clear(); expects.Clear(); boot.Clear();
-                hangs = false; group = null; narrow = false;
+                hangs = false; group = null; narrow = false; full = null;
                 continue;
             }
 
@@ -152,6 +163,15 @@ public static class SabotageFile
                 case "expect" when value == "hang":
                     hangs = true;
                     break;
+                case "expect" when value == "full" || value.StartsWith("full @", StringComparison.Ordinal):
+                {
+                    string reason = value == "full" ? "" : value["full @".Length..].Trim();
+                    if (reason.Length == 0)
+                        Fail(ln, "expect = full needs '@ <text>' from the reason verify-boot gives (\"the shell's prompt\")");
+                    if (full is not null) Fail(ln, $"[{name}] expects two full-boot failures; a boot gives one reason");
+                    full = reason;
+                    break;
+                }
                 case "expect":
                 {
                     string? detail = null;
@@ -275,6 +295,24 @@ public static class SabotageJudge
     {
         var red = boot.Results.Where(r => r.Failed).ToList();
         var outcomes = new List<SabotageOutcome>();
+
+        // A missing banner or prompt leaves verify-boot waiting until its
+        // timeout (inconclusive) and a grant refused after start fails it, so
+        // either outcome can be the catch; the reason says which check it was.
+        if (run.Count == 1 && run[0].FullBoot is string want)
+        {
+            var s = run[0];
+            SabotageOutcome o;
+            if (boot.Outcome == "pass")
+                o = new(s.Name, SabotageVerdict.Green, "the boot passed");
+            else if (red.Count > 0)
+                o = new(s.Name, SabotageVerdict.RedElsewhere, "a self-test went red: " + Names(red, boot.Reason));
+            else if (boot.Reason.Contains(want, StringComparison.Ordinal))
+                o = new(s.Name, SabotageVerdict.Caught, "the full boot stopped, as expected: " + boot.Reason);
+            else
+                o = new(s.Name, SabotageVerdict.RedElsewhere, $"the full boot stopped, but not at '{want}': " + boot.Reason);
+            return [o];
+        }
 
         if (run.Count == 1 && run[0].Hangs)
         {

@@ -140,6 +140,13 @@ edit = os/std/sync.xfxn
 - `expect = hang`: the sabotage removes a wakeup or a deadlock refusal, so
   being caught means the boot hangs (INCONCLUSIVE). Booted alone, never in a
   group.
+- `expect = full @ <text>`: the sabotage breaks what only a full boot
+  checks (the executive's banner, the shell's prompt, a grant refused after
+  the executive started), which no self-test covers. Caught when every
+  self-test passed and `verify-boot`'s reason contains the text; a missing
+  banner or prompt is INCONCLUSIVE at the timeout, a refused grant a FAIL,
+  and either counts. Booted alone, never in a group or narrowed, and it
+  expects nothing else.
 - `group = <g>`: shares one build and boot with the rest of the group. Only
   for sabotages that land in different tests (CLAUDE.md, efficiency 5).
 - `boot = <args>`: more `verify-boot` arguments (`--cpu max`).

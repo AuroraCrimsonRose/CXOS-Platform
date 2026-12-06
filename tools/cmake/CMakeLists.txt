@@ -721,7 +721,10 @@ cx_x_program(XC_XUEX         ${SRC_DIR}/os/xc/xc.xfxn             user   xuex ${
 
 # ---- executive.c -> executive.elf (user half) -> executive.xoex (signed) ----
 # No red zone: the executive's syscalls are inline `call`s, which push below
-# RSP (executive.c).
+# RSP (executive.c). Optimised and warned as the kernel is (KCFLAGS above, and
+# docs/kernel/CX_BUILD.md): until 2.8a'4b it had no -O and no warnings, and
+# -O0 hid any syscall wrapper with a missing clobber; 2.8ap4b.sab's exec-*
+# sabotages show the clobbers matter.
 set(EXEC_C    ${SRC_DIR}/os/executive/executive.c)
 set(EXEC_LD   ${SRC_DIR}/os/executive/executive.ld)
 set(EXEC_ELF  ${BUILD_DIR}/executive.elf)
@@ -730,6 +733,8 @@ add_custom_command(
     OUTPUT ${EXEC_ELF}
     COMMAND ${KCC} --target=${CXK_TARGET} -ffreestanding -fno-pic -fno-stack-protector -nostdlib
             -mno-red-zone -mno-sse -mno-sse2 -mno-mmx -mno-implicit-float
+            -O2 -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks
+            -Wall -Wextra -Werror -Wshorten-64-to-32
             -I${SRC_DIR}/abi
             -fuse-ld=lld -Wl,-T,${EXEC_LD} -o ${EXEC_ELF} ${EXEC_C}
     DEPENDS ${EXEC_C} ${EXEC_LD} ${SRC_DIR}/abi/cxk_abi.h

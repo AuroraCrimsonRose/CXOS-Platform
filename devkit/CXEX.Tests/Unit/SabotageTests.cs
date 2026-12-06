@@ -54,6 +54,12 @@ public class SabotageTests
     [InlineData("[a]\nedit = f\n<<<\nx\n===\ny\n>>>\n", "has no expect")]
     [InlineData("[a]\nexpect = t\n", "has no edit")]
     [InlineData("[a]\nexpect = hang\ngroup = g\nedit = f\n<<<\nx\n===\ny\n>>>\n", "booted alone")]
+    [InlineData("[a]\nexpect = full\nedit = f\n<<<\nx\n===\ny\n>>>\n", "needs '@ <text>'")]
+    [InlineData("[a]\nexpect = full @ prompt\nexpect = t\nedit = f\n<<<\nx\n===\ny\n>>>\n", "can expect nothing else")]
+    [InlineData("[a]\nexpect = full @ prompt\nexpect = hang\nedit = f\n<<<\nx\n===\ny\n>>>\n", "can expect nothing else")]
+    [InlineData("[a]\nexpect = full @ prompt\ngroup = g\nedit = f\n<<<\nx\n===\ny\n>>>\n", "booted alone")]
+    [InlineData("[a]\nexpect = full @ prompt\nnarrow = yes\nedit = f\n<<<\nx\n===\ny\n>>>\n", "no test to narrow")]
+    [InlineData("[a]\nexpect = full @ prompt\nexpect = full @ banner\nedit = f\n<<<\nx\n===\ny\n>>>\n", "two full-boot failures")]
     [InlineData("[a]\nexpect = t\nedit = ../x\n<<<\nx\n===\ny\n>>>\n", "inside the tree")]
     [InlineData("[a]\nexpect = t\nedit = f\n<<<\nx\n===\nx\n>>>\n", "changes nothing")]
     [InlineData("[a]\nexpect = t\nedit = f\n<<<\nx\n", "no '==='")]
@@ -136,6 +142,37 @@ public class SabotageTests
         Assert.Equal(SabotageVerdict.Caught, SabotageJudge.Judge([s], new BootJson("inconclusive", "timed out", []))[0].Verdict);
         Assert.Equal(SabotageVerdict.Green, SabotageJudge.Judge([s], new BootJson("pass", "", []))[0].Verdict);
         Assert.Equal(SabotageVerdict.RedElsewhere, SabotageJudge.Judge([s], new BootJson("fail", "", [R(0, "a", false)]))[0].Verdict);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void A_full_boot_sabotage_reads_back_alone_and_unnarrowed()
+    {
+        var all = SabotageFile.Parse("[e]\nexpect = full @ the shell's prompt\nedit = f\n<<<\nx\n===\ny\n>>>\n"
+                                   + "[t]\nexpect = t\nedit = f\n<<<\nx\n===\ny\n>>>\n");
+        var s = all[0];
+        Assert.Equal("the shell's prompt", s.FullBoot);
+        Assert.Empty(s.Expects);
+        Assert.False(s.Hangs);
+        Assert.Null(SabotageNarrowing.Filter([s], narrowAll: true));   // whole, even under --narrow
+        Assert.Null(all[1].FullBoot);                                  // not carried to the next
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void A_full_boot_sabotage_is_caught_only_with_every_test_green_and_its_reason()
+    {
+        var s = new Sabotage("e", [new SabotageEdit("f", "x", "y", 1)], [], false, null, [], 1, FullBoot: "the shell's prompt");
+        SabotageVerdict J(BootJson b) => SabotageJudge.Judge([s], b)[0].Verdict;
+        string waiting = "self-tests: all 9 passed, the executive ran, but the shell's prompt has not appeared";
+        Assert.Equal(SabotageVerdict.Caught, J(new BootJson("inconclusive", waiting, [R(0, "a", true)])));
+        Assert.Equal(SabotageVerdict.Caught, J(new BootJson("fail", waiting, [R(0, "a", true)])));
+        Assert.Equal(SabotageVerdict.Green, J(new BootJson("pass", "self-tests: all 9 passed, and the executive and the shell ran", [R(0, "a", true)])));
+        // stopped for another reason: the banner, or a hang before the summary
+        Assert.Equal(SabotageVerdict.RedElsewhere, J(new BootJson("inconclusive", "self-tests: all 9 passed, the executive loaded, but its banner has not appeared", [])));
+        Assert.Equal(SabotageVerdict.RedElsewhere, J(new BootJson("inconclusive", "no self-test summary yet", [])));
+        // a red self-test is never this sabotage's catch, whatever the reason says
+        Assert.Equal(SabotageVerdict.RedElsewhere, J(new BootJson("fail", waiting, [R(0, "a", false)])));
     }
 
     [Fact]

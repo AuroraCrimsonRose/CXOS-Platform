@@ -11,8 +11,10 @@ expect = kernel built at -O2, signed wrap, no strict aliasing
 narrow = yes
 edit = tools/cmake/CMakeLists.txt
 <<<
+            -fno-omit-frame-pointer
             -O2 -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks
 ===
+            -fno-omit-frame-pointer
             -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks
 >>>
 
@@ -22,8 +24,10 @@ expect = kernel built at -O2, signed wrap, no strict aliasing
 narrow = yes
 edit = tools/cmake/CMakeLists.txt
 <<<
+            -fno-omit-frame-pointer
             -O2 -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks
 ===
+            -fno-omit-frame-pointer
             -O2 -fno-strict-aliasing -fno-delete-null-pointer-checks
 >>>
 
@@ -33,7 +37,26 @@ expect = kernel built at -O2, signed wrap, no strict aliasing
 narrow = yes
 edit = tools/cmake/CMakeLists.txt
 <<<
+            -fno-omit-frame-pointer
             -O2 -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks
 ===
+            -fno-omit-frame-pointer
             -O2 -fwrapv -fno-delete-null-pointer-checks
+>>>
+
+# ---- the executive at -O2: its syscall wrapper's clobbers. No self-test
+# covers the executive; the full boot does (expect = full). Dropping
+# "memory" gives byte-identical code from today's clang (the arguments'
+# stores stay before the call), so it has no sabotage: one would only ever
+# be green. ----
+
+[exec-no-rcx-r11]
+# the endpoint handle kept in ecx across a syscall comes back as the return
+# address: the receive fails and the executive says so
+expect = full @ the executive failed: ipc_recv failed
+edit = os/executive/executive.c
+<<<
+    __asm__ volatile ("call *%1" : "=a"(r) : "r"(STUB(n)), "D"(a1), "S"(a2) : "rcx", "r11", "memory");
+===
+    __asm__ volatile ("call *%1" : "=a"(r) : "r"(STUB(n)), "D"(a1), "S"(a2) : "memory");
 >>>

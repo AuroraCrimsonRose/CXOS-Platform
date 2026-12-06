@@ -298,6 +298,25 @@ public class BootVerdictTests
 
     [Fact]
     [Trait(Categories.Key, Categories.Unit)]
+    public void An_executive_that_says_a_step_failed_fails_a_full_boot()
+    {
+        // 2.8a'4b: the endpoint handle kept in rcx across a syscall, the
+        // receive failed, and the executive exited; the shell's prompt came
+        // anyway and the boot passed.
+        const string failed = "executive: ipc_recv failed\r\n";
+        var v = BootVerdict.Classify(Summary + Executive + Banner + failed + Prompt, full: true);
+        Assert.Equal(BootOutcome.Fail, v.Outcome);
+        Assert.Contains("the executive failed: ipc_recv failed", v.Reason);
+        Assert.DoesNotContain("\r", v.Reason);
+        // a note that is not a failure, and a line not at a line's start, pass
+        const string note = "executive: no service supervisor (/System/Programs/supervisor.xsex)\n";
+        Assert.Equal(BootOutcome.Pass, BootVerdict.Classify(Summary + Executive + Banner + note + Prompt, full: true).Outcome);
+        Assert.Equal(BootOutcome.Pass, BootVerdict.Classify(Summary + Executive + Banner + "an executive: x failed\n" + Prompt, full: true).Outcome);
+        Assert.Equal(BootOutcome.Pass, BootVerdict.Classify(Summary + Executive + failed, full: false).Outcome);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
     public void An_executive_refused_at_load_fails_a_full_boot()
     {
         // The lines from a boot whose executive carried a wrong ABI hash

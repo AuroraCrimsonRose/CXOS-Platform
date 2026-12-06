@@ -30,9 +30,16 @@ The last three `-f` flags are the three Linux builds with. The kernel was
 written under -O0 and these keep the rules it was written to; dropping one
 is a code audit, not a flag change.
 
-**What is not built at -O2:** the executive (`os/executive/executive.c`)
-has its own command and no `-O`, so it is still -O0. X programs are compiled
-by the X compiler, which has no optimiser yet (`language/CX_X_CODEGEN.md`).
+**The executive** (`os/executive/executive.c`, ring 3) has its own command
+with the same optimisation and warning flags (since 2.8a′4b; before, no `-O`
+and no warnings). Its syscall wrapper is an inline `call` into the system
+page, so its clobber list (`rcx`, `r11`, `"memory"`) is what keeps the
+compiler from holding a value across it. The `exec-*` sabotages in
+`tests/sabotage/2.8ap4b.sab` check it through the full boot
+(`expect = full`), since no self-test covers the executive.
+
+**Not built at -O2:** X programs, compiled by the X compiler, which has no
+optimiser yet (`language/CX_X_CODEGEN.md`).
 
 ## 2. The build checks itself
 

@@ -128,7 +128,14 @@ static void executive_main(void) {
     ra.ep_handle = ep; ra.buf = UADDR(buf); ra.cap = sizeof buf - 1; ra.info = UADDR(&info);
     ra.handles = 0; ra.handle_cap = 0;
     int n = sys_ipc_recv(&ra);          /* blocks until the app ipc_calls */
-    if (n >= 0) {
+    if (n < 0) {
+        /* Nothing calls at boot, so this waits for good: a failure is a
+           broken handle (a syscall wrapper's clobbers, 2.8ap4b.sab), not an
+           app served. Said, so a full boot fails (BootVerifier). */
+        sys_write("executive: ipc_recv failed\n");
+        sys_exit(1);
+    }
+    {
         buf[n] = 0;                      /* NUL-terminate for the write */
         sys_write(buf);                  /* print the app's message FOR it */
 
