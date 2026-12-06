@@ -475,12 +475,14 @@ group = g4
 narrow = yes
 edit = os/std/fontfile.xfxn
 <<<
-        handle_close(f.mem);
+        vm_unmap(f.addr, 0);
     }
     memzero(f as *u8, sizeof *f);
+}
 ===
-        handle_close(f.mem);
+        vm_unmap(f.addr, 0);
     }
+}
 >>>
 
 [face-not-staged]

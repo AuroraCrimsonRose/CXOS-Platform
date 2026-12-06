@@ -25,8 +25,14 @@ expect = screen: one holder, mapped write-combining, given back @ screen test fa
 group = g2
 edit = kernel/drivers/video/fb.c
 <<<
+    si.size   = pages << 12;
+
+    log_lock();
     int busy = held || taken;
 ===
+    si.size   = pages << 12;
+
+    log_lock();
     int busy = 0;
 >>>
 

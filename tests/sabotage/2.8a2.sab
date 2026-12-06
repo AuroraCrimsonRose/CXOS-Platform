@@ -195,10 +195,10 @@ expect = x: toolkit: commands and their keys @ failed at step 4830
 group = g5
 edit = os/std/toolkit.xfxn
 <<<
+fn tk_key(ui: *tk_ui, code: u32, ch: u32, mods: u32) -> u32 {
     if ((mods & KEYEV_RELEASE) != 0) { return 0; }
-    let held: u32 = mods & KEYMOD_HELD;
 ===
-    let held: u32 = mods & KEYMOD_HELD;
+fn tk_key(ui: *tk_ui, code: u32, ch: u32, mods: u32) -> u32 {
 >>>
 
 [shift-tab-forward]
@@ -278,7 +278,7 @@ expect = x: toolkit: the text field @ failed at step 4943
 group = g6
 edit = os/std/toolkit.xfxn
 <<<
-        tk_box(ui, &inside, cx, ty, tk_len(ui, 1), tk_char_h(ui) as i32, fg);
+        tk_box(ui, &inside, cx, ty, tk_len(ui, 1), tk_line_h(ui, TK_ST_TEXT) as i32, fg);
 ===
 >>>
 

@@ -13,7 +13,7 @@
 [kernel-not-shot]
 # a changed kernel-half entry is flushed here only, never on the other CPUs
 expect = a changed kernel page is shot down on a busy AP @ tlb kernel busy: step 7
-expect = an idle AP is marked stale, not woken; flushes @ tlb idle: step 3
+expect = an idle AP is marked stale, not woken; flushes
 group = a
 edit = kernel/arch/x86_64/paging.c
 <<<
@@ -85,7 +85,7 @@ edit = kernel/sync/spinlock.h
 
 [idle-woken]
 # an idle CPU is interrupted for every shootdown, never marked stale
-expect = an idle AP is marked stale, not woken; flushes @ tlb idle: step 3
+expect = an idle AP is marked stale, not woken; flushes
 group = c
 edit = kernel/arch/x86_64/smp.c
 <<<

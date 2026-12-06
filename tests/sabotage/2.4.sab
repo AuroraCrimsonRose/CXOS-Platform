@@ -12,10 +12,11 @@ expect = input: the keys as a handle, one holder @ input handle test failed at s
 group = g1
 edit = kernel/cpu/usermode.c
 <<<
-int syscall_input_open(void) {
-    if (!input_granted()) return E_ACCESS_DENIED;
+    if (!input_granted() || !fb_granted()) return E_ACCESS_DENIED;
+    return sys_input_open();
 ===
-int syscall_input_open(void) {
+    if (!fb_granted()) return E_ACCESS_DENIED;
+    return sys_input_open();
 >>>
 
 [input-not-exclusive]
@@ -74,9 +75,9 @@ expect = display server: real screen, real keys, given back @ display server fai
 group = g6
 edit = kernel/drivers/input/keyboard.c
 <<<
-    if (!input_post_key(c)) kbuf_push(c);
+    if (input_post_key(o->code, o->mods, o->ch)) return;
 ===
-    (void)input_post_key; kbuf_push(c);
+    (void)input_post_key;
 >>>
 
 [signal-stays]
@@ -248,31 +249,35 @@ expect = x: windows: real clients, the whole way
 group = g1
 edit = os/std/wm.xfxn
 <<<
-    wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, 0, 0);
+    wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, ch as i32, mods as i32);
 ===
-    wm_push(w, w.win[w.z[0]].client, WM_EV_KEY, w.z[0], code as i32, 0, 0);
+    wm_push(w, w.win[w.z[0]].client, WM_EV_KEY, w.z[0], code as i32, ch as i32, mods as i32);
 >>>
 
 [next-key-passes]
-# Ctrl+N also reaches a client
+# Alt+Tab also reaches a client
 expect = x: windows: keys to the focused one only
 group = g2
 edit = os/std/wm.xfxn
 <<<
-    if (code == WM_KEY_NEXT) { wm_next(w); return; }
+        if ((mods & KEYEV_RELEASE) == 0) { wm_next(w); }  // held, it goes on round
+        return 1;
 ===
-    if (code == WM_KEY_NEXT) { wm_next(w); }
+        if ((mods & KEYEV_RELEASE) == 0) { wm_next(w); }  // held, it goes on round
+        return 0;
 >>>
 
 [quit-passes]
-# Ctrl+Q also reaches a client
+# the console key (Ctrl+Alt+WM_KEY_CONSOLE) also reaches a client
 expect = x: windows: keys to the focused one only
 group = g3
 edit = os/std/wm.xfxn
 <<<
-    if (code == WM_KEY_QUIT) { w.quit = 1; return; }
+        if (press == 1) { w.quit = 1; }
+        return 1;
 ===
-    if (code == WM_KEY_QUIT) { w.quit = 1; }
+        if (press == 1) { w.quit = 1; }
+        return 0;
 >>>
 
 [press-no-raise]
@@ -626,12 +631,8 @@ expect = x: windows: a hostile client is refused
 group = g9
 edit = os/std/dserver.xfxn
 <<<
-    if (handles != 2) { return E_INVALID_ARGS; }
-    if (req.w == 0 || req.h == 0 || req.w > WM_DIM_MAX || req.h > WM_DIM_MAX) { return E_INVALID_ARGS; }
-    if ((req.flags & (0 - 1 - WM_F_ALPHA)) != 0) { return E_INVALID_ARGS; }
+    if ((req.flags & (0 - 1 - WM_F_ALPHA - WM_F_OVERLAY)) != 0) { return E_INVALID_ARGS; }
 ===
-    if (handles != 2) { return E_INVALID_ARGS; }
-    if (req.w == 0 || req.h == 0 || req.w > WM_DIM_MAX || req.h > WM_DIM_MAX) { return E_INVALID_ARGS; }
 >>>
 
 [commit-no-unmap]

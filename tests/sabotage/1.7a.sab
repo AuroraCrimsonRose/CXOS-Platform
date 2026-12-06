@@ -11,8 +11,10 @@ group = g1
 edit = kernel/cpu/usermode.c
 <<<
     if (!input_granted()) return E_ACCESS_DENIED;
+    if (input_held()) return E_BUSY;
     return (int)(unsigned char)keyboard_getchar_blocking();
 ===
+    if (input_held()) return E_BUSY;
     return (int)(unsigned char)keyboard_getchar_blocking();
 >>>
 
@@ -22,8 +24,10 @@ group = g2
 edit = kernel/cpu/usermode.c
 <<<
     if (!input_granted()) return E_ACCESS_DENIED;
+    if (input_held()) return E_BUSY;
     return (int)(unsigned char)keyboard_getchar();   /* 0 if none waiting */
 ===
+    if (input_held()) return E_BUSY;
     return (int)(unsigned char)keyboard_getchar();   /* 0 if none waiting */
 >>>
 
@@ -35,11 +39,13 @@ group = g3
 edit = kernel/cpu/usermode.c
 <<<
     if (!input_granted()) return E_ACCESS_DENIED;
-    struct mouse_state *ms = (struct mouse_state *)user_ptr(m);
-    if (!user_ptr_writable(m, sizeof *ms)) return E_BAD_ADDRESS;
+    if (input_held()) return E_BUSY;
+    struct mouse_state ms = { 0 };
+    if (!user_ptr_writable(m, sizeof ms)) return E_BAD_ADDRESS;
 ===
-    struct mouse_state *ms = (struct mouse_state *)user_ptr(m);
-    if (!user_ptr_writable(m, sizeof *ms)) return E_BAD_ADDRESS;
+    if (input_held()) return E_BUSY;
+    struct mouse_state ms = { 0 };
+    if (!user_ptr_writable(m, sizeof ms)) return E_BAD_ADDRESS;
     if (!input_granted()) return E_ACCESS_DENIED;
 >>>
 

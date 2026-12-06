@@ -158,9 +158,11 @@ expect = process kill: every wait, both safe points @ kill test failed at step 1
 group = g9
 edit = kernel/cpu/sched.c
 <<<
-    if (killing(self())) return;
-    if (deadline < TIMER_NEVER) {
+    uint32_t f = sched_take();
+    if (!killing(self())) {
+        if (deadline < TIMER_NEVER) {
 ===
-    if (0 && killing(self())) return;
-    if (deadline < TIMER_NEVER) {
+    uint32_t f = sched_take();
+    if (1 || !killing(self())) {
+        if (deadline < TIMER_NEVER) {
 >>>

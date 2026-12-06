@@ -34,10 +34,10 @@ expect = devices: open, held, registers as memory objects @ devhost test failed 
 group = g2
 edit = kernel/object/kmem.c
 <<<
-    return m->kind == KMEM_DEVICE ? VM_UNCACHED : 0;
+    return m->kind == KMEM_DEVICE ? VM_UNCACHED
+         : m->kind == KMEM_SCREEN ? VM_WC : 0;
 ===
-    (void)m;
-    return 0;
+    return m->kind == KMEM_SCREEN ? VM_WC : 0;
 >>>
 
 [bar-executable]

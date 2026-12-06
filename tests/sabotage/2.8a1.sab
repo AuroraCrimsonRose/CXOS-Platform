@@ -25,9 +25,11 @@ expect = x: toolkit: damage is what changed @ failed at step 4103
 group = g1
 edit = os/std/toolkit.xfxn
 <<<
-    ds_damage_add(&ui.damage, n.dx, n.dy, n.dw, n.dh);
+    if (tk_dbox(ui, i, &r) == 0) { return; }
+    ds_damage_add(&ui.damage, r.x, r.y, r.w, r.h);
 }
 ===
+    if (tk_dbox(ui, i, &r) == 0) { return; }
     ds_damage_all(&ui.damage);
 }
 >>>

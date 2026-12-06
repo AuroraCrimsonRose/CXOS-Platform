@@ -103,8 +103,15 @@ expect = file syscalls (SYS_FILE_*)
 group = c2
 edit = kernel/cpu/spawn.c
 <<<
-    if (!args_fit((const char *)user_ptr(a->args), (uint32_t)a->args_len)) return E_OUT_OF_RANGE;
+           : !args_fit(k, (uint32_t)a->args_len)                 ? E_OUT_OF_RANGE : E_OK;
 ===
+           : E_OK;
+>>>
+edit = kernel/cpu/spawn.c
+<<<
+    if (args_len && !args_fit(args, args_len))        return E_OUT_OF_RANGE;
+===
+    (void)args_fit;
 >>>
 
 [path-cap-short]
@@ -112,9 +119,9 @@ edit = kernel/cpu/spawn.c
 expect = file syscalls (SYS_FILE_*)
 edit = kernel/cpu/sysfile.c
 <<<
-    for (uint32_t i = 0; i < cap; i++) {
+    return user_copy_str(dst, addr, cap);
 ===
-    for (uint32_t i = 0; i + 1 < cap; i++) {
+    return user_copy_str(dst, addr, cap - 1);
 >>>
 
 [leaf-short]

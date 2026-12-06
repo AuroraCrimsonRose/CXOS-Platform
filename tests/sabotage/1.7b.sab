@@ -101,9 +101,9 @@ group = g6
 edit = kernel/drivers/char/random.c
 <<<
     gen = saved;
-    held = 0;
+    file_bits = saved_file_bits;
 ===
-    held = 0;
+    file_bits = saved_file_bits;
 >>>
 
 # ---- the boot seed (judged where the CPU has RDRAND/RDSEED) ----

@@ -72,10 +72,10 @@ edit = kernel/drivers/devtree.c
 
 [gone-not-freed]
 # a gone node keeps its slot
-# (and stays bindable: the next tests bind the leaked nodes too)
+# (and stays bindable: the order test's limit of one binds the leaked node
+# first)
 expect = devtree: a gone node is removed and freed @ devtree gone: node not freed
-expect = devtree: a declined start falls to the next @ devtree fallback: not bound
-expect = devtree: start order, then the group limit @ devtree order: not two bound
+expect = devtree: start order, then the group limit @ devtree limit: not the first
 edit = kernel/drivers/devtree.c
 <<<
     n->state = DEV_FREE;

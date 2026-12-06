@@ -6,8 +6,9 @@
 # ---- the combination, in the kernel ----
 
 [attention-forgotten]
-# posted, signalled, and not remembered
-expect = input: the keys as a handle, one holder @ input handle test failed at step 13
+# posted, signalled, and not remembered (step 19, Ctrl+Alt+Del from the
+# keyboard, runs before step 13 since 2.8a4)
+expect = input: the keys as a handle, one holder @ input handle test failed at step 19
 expect = display server: real screen, real keys, given back @ display server failed at step 6
 group = g1
 edit = kernel/drivers/input/inputdev.c
@@ -42,8 +43,9 @@ edit = kernel/drivers/input/inputdev.c
 [attention-stays]
 # read, and read again
 # (the real server may read it and the keys behind it in one batch and quit
-# as asked, so only the handle test can say)
-expect = input: the keys as a handle, one holder @ input handle test failed at step 15
+# as asked, so only the handle test can say; step 7, after the first
+# combination is read, comes before step 15)
+expect = input: the keys as a handle, one holder @ input handle test failed at step 7
 group = g4
 edit = kernel/drivers/input/inputdev.c
 <<<
@@ -129,9 +131,9 @@ expect = x: trusted: a launched client's signer
 group = g5
 edit = kernel/cpu/exec.c
 <<<
-                         seen, signer);
+                         seen, signer, name);
 ===
-                         PROC_TRUST_UNSIGNED, signer);
+                         PROC_TRUST_UNSIGNED, signer, name); (void)seen;
 >>>
 
 [launch-ignores-signer]
@@ -169,7 +171,11 @@ expect = x: trusted: capture through the protocol
 group = g12
 edit = os/std/wm.xfxn
 <<<
-    if (w.ts != WM_TS_NONE) { wm_ts_key(w, code); return; }
+    if (w.ts != WM_TS_NONE) {
+        // the system's screen takes presses only, and does nothing else meanwhile
+        if ((mods & (KEYEV_RELEASE | KEYEV_REPEAT)) == 0 && (mods & KEYMOD_HELD & ~KEYMOD_SHIFT) == 0) { wm_ts_key(w, code); }
+        return;
+    }
 ===
 >>>
 
@@ -223,7 +229,7 @@ expect = x: trusted: capture through the protocol
 group = g3
 edit = os/std/wm.xfxn
 <<<
-    if (code == WM_KEY_ESC) { wm_ts_next(w); return; }
+    if (code == KC_ESC) { wm_ts_next(w); return; }
 ===
 >>>
 

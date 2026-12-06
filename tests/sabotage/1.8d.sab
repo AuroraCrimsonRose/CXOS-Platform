@@ -44,7 +44,7 @@ edit = kernel/arch/x86_64/pagetable.c
 expect = a VM_WC page is PAT entry 4; the screen is mapped so
 edit = kernel/arch/x86_64/paging.c
 <<<
-    if (!pat_wc_ready()) vm &= ~VM_WC;
+    if (!pat_wc_ready()) vm &= ~VM_WC;   /* entry 4 is still write-back, or there is no table */
 ===
     vm &= ~VM_WC;
 >>>
@@ -129,11 +129,11 @@ edit = kernel/drivers/video/fb.c
 >>>
 
 [pixel-copy-only]
-# a pixel reaches the copy only (the SYS_FB_* test puts its corner back so)
-expect = framebuffer: drawn in a copy, the screen only written @ fbc: the screen and the copy disagree after boot
+# a pixel reaches the copy only: the screen check after each pixel fails first
+expect = framebuffer: drawn in a copy, the screen only written @ fbc: a pixel did not reach the screen
 edit = kernel/drivers/video/fb.c
 <<<
-    if (back != fb) store(fb, x, y, color);
+    if (to_screen()) store(fb, x, y, color);
 ===
     (void)0;
 >>>

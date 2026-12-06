@@ -158,39 +158,42 @@ edit = kernel/arch/x86/apic.c
 >>>
 
 [ap-no-eoi]
-# an AP never acknowledges: its first wake IPI blocks every later one
-expect = an AP's own timer interrupts it, acknowledged @ smp ap timer: step 1
-expect = a parked AP halts; a call wakes it once @ smp parked: step 3
+# an AP never acknowledges: its first wake IPI blocks every later one, and
+# its timer's second count never interrupts it (step 2, the check for this)
+expect = an AP's own timer interrupts it, acknowledged @ smp ap timer: step 2
+expect = an idle AP halts; a call wakes it once @ smp parked: step 3
 edit = kernel/arch/x86_64/idt.c
 <<<
         smp_ap_interrupt((uint32_t)r->vector);
         lapic_eoi();
-        return;
+        if (r->vector == LAPIC_TIMER_VECTOR) sched_cpu_tick();
 ===
         smp_ap_interrupt((uint32_t)r->vector);
-        return;
+        if (r->vector == LAPIC_TIMER_VECTOR) sched_cpu_tick();
 >>>
 
-# ---- parked (smp.c) ----
+# ---- idle APs and calls (smp.c) ----
 
 [park-spins]
-# the park loop polls its mailbox with interrupts off instead of halting
-expect = a parked AP halts; a call wakes it once @ smp parked: step 2
+# the idle wait polls its mailbox with interrupts off instead of halting
+expect = an idle AP halts; a call wakes it once @ smp parked: step 2
 group = d
 edit = kernel/arch/x86_64/smp.c
 <<<
-        arch_cpu_idle();          /* sti; hlt */
+    arch_cpu_idle_irqs_off();     /* sti; hlt; cli */
 ===
-        arch_cpu_relax();
+    arch_cpu_relax();
 >>>
 
 [call-not-refused]
 # smp_call asks the boot CPU, a non-parked CPU and no function too
-expect = a parked AP halts; a call wakes it once @ smp parked: step 1
+expect = an idle AP halts; a call wakes it once @ smp parked: step 1
 group = e
 edit = kernel/arch/x86_64/smp.c
 <<<
-    if (!c || c == &cpu_boot || !parked(c) || !fn) return -1;
+    if (!c || c == &cpu_boot || __atomic_load_n(&c->state, __ATOMIC_ACQUIRE) != CPU_RUNNING || !fn)
+        return -1;
 ===
-    if (!c) return -1;
+    if (!c)
+        return -1;
 >>>

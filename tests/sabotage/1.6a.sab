@@ -112,9 +112,9 @@ expect = hooks: race points call and park @ step 7
 group = g2
 edit = kernel/diag/testhook.c
 <<<
-    if (r->tid >= 0 && r->tid != me) return;
+    if (r->tid >= 0 && r->tid != me) return 0;
 ===
-    if (r->tid >= 0 && r->tid == me + 100000) return;
+    if (r->tid >= 0 && r->tid == me + 100000) return 0;
 >>>
 
 [race-no-park]
@@ -159,6 +159,7 @@ edit = kernel/memman/vmregion.c
 expect = every allocation of six creations fails cleanly @ sweep: held thread
 edit = kernel/memman/kstack.c
 <<<
-                pmm_free(paging_get_phys(v) & ~(paddr_t)0xFFF);
+                if (old) pmm_free(old);
 ===
+                (void)old;
 >>>

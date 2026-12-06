@@ -443,9 +443,9 @@ expect = x: animation: reduce motion for everybody
 group = g2
 edit = os/std/wm.xfxn
 <<<
-    if (code == WM_KEY_MOTION) { w.reduce = 1 - w.reduce; return; }
+        if (code == WM_KEY_MOTION) { w.reduce = 1 - w.reduce; }
 ===
-    if (code == WM_KEY_MOTION) { return; }
+        if (code == WM_KEY_MOTION) { }
 >>>
 
 # ---- a client through the server ----

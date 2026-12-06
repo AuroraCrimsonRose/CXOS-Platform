@@ -76,7 +76,7 @@ group = b
 edit = kernel/cpu/sched.c
 <<<
     if (id == current) { *f = LOOK_SELF; return self(); }
-    *f = spin_lock(&sched_lock);
+    *f = sched_take();
     return live(id);
 ===
     if (id == current) { *f = LOOK_SELF; return self(); }
@@ -92,10 +92,12 @@ expect = an AP's own timer ends a thread's slice @ sched ap slice: step 1
 group = b
 edit = kernel/cpu/sched.c
 <<<
+    if (next->idle || !preempt_on) { c->slice_end = 0; timer_local_stop(); return; }
     c->slice_end = now + slice_ns;
     timer_local_arm(c->slice_end);
 }
 ===
+    if (next->idle || !preempt_on) { c->slice_end = 0; timer_local_stop(); return; }
     c->slice_end = now + slice_ns;
 }
 >>>

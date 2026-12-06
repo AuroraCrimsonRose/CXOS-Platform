@@ -89,12 +89,10 @@ edit = kernel/diag/hwfmt.c
 expect = hardware report: checked, counted, saved @ hwr: the saved record
 edit = kernel/diag/crashlog.c
 <<<
-    int r = DISK_OK;
-    if (secs) r = disk_write(area_disk, area_lba + XCRL_HWREPORT_LBA + 1, secs, t);
-    if (r == DISK_OK) {
+    return rec_write(XCRL_HWREPORT_LBA, XCRL_KIND_HWREPORT, t, len);
 ===
-    int r = DISK_OK;
-    if (0) {
+    (void)t; (void)len;
+    return DISK_OK;
 >>>
 
 # ---- the clocks agree ----

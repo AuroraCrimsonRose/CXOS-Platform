@@ -11,9 +11,9 @@ expect = futex: a word unmapped after its fault-in @ not E_BAD_ADDRESS
 group = g1
 edit = kernel/cpu/futex.c
 <<<
-    if (user_copy_bytes(&v, user_ptr(uaddr), sizeof v) != 0) rc = E_BAD_ADDRESS;
+    if (user_fetch_u32(uaddr, &v) != 0)                     rc = E_BAD_ADDRESS;
 ===
-    if (user_copy_bytes(&v, user_ptr(uaddr), sizeof v) != 0 && 0) rc = E_BAD_ADDRESS;
+    if (user_fetch_u32(uaddr, &v) != 0 && 0)                rc = E_BAD_ADDRESS;
 >>>
 
 [unmapped-key-leaks]
