@@ -54,6 +54,7 @@ order, and every decision with its reason.
 | **`x86_64-RELEASE` gets a ruleset** (Aurora, 2026-11-08): no deletion, no force-push, changes by PR only; no required checks (Actions is not used). | "PR only" is the rule already; nothing enforced it. |
 | **X's safety model (`language/CX_X_PLAN.md` §5) is accepted, in stages** (Aurora, 2026-11-08): no undefined behaviour outside `unsafe`, `unsafe` blocks and checked conversions first; linear handles after 2.4; contracts at run time later, proofs much later. Each lands in both compilers with a Differential fact. | The first three are cheap and give the X tests a contract; linear handles are the largest compiler job and pay off once windows add handle types; leaked handles are this codebase's known failure. |
 | **Kernel-stack slots stay 64 KB until stack depth is measured** (Aurora, 2026-11-08). A high-water-mark test (stacks filled with a pattern, the deepest use reported) comes first; 32 KB (512 threads) is the likely size after it. | 16 KB is what Linux uses, but nothing here has measured its deepest paths (USB, filesystem, IPC), an overflow is a double fault, and nothing needs 1024 threads yet. |
+| **The X register allocator allocates unescaped slots directly, and finds loop depth from back edges** (Aurora, 2026-12-06; `language/CX_X_CODEGEN.md` §4.1, §4.3). No mem2reg yet; the IR does not record loop depth. | Both keep the IR and its Differential dumps unchanged, so the allocator lives in the back end alone. X has no `goto`, so back edges give exact loop depth. |
 
 ---
 

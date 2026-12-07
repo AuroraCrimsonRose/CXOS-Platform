@@ -97,10 +97,17 @@ are in slots. Two ways to give them registers:
   to the last use in the numbered order, and is extended over any loop it
   is live across.
 
-**Recommended: (b).** It keeps the IR and its dumps as they are, so the
-allocator sits entirely in the back end, and it is the smaller port.
-(a) also enables better constant propagation later, so it stays open as a
-later step. **Open: (a) or (b).**
+**Decided: (b)** (Aurora, 2026-12-06). It keeps the IR and its dumps as
+they are, so the allocator sits entirely in the back end: the C# oracle
+and `os/xc` need no new IR form in step, and the existing Differential
+facts keep guarding the front end and lowering while the allocator is new.
+It is also the smaller port. (a) also enables better constant propagation
+later, so it stays open as a later step; the allocator sees only intervals
+and should not care which produced them.
+
+The risk is the "address never taken" test: letting an escaping slot
+through is a miscompile, not a slowdown. That check gets its own sabotage
+(pass one escaping slot, require a test to go red).
 
 ### 4.2 Registers
 
@@ -119,11 +126,17 @@ later step. **Open: (a) or (b).**
 ### 4.3 Loops and weights
 
 Loop depth weights both the report and the spill choice (spill the interval
-with the lowest weighted use count, ties by order). The lowering knows the
-loops from the tree; recording a block's depth in the IR is the cheaper
-route than finding loops again from the control-flow graph. **Open:**
-record the depth in the IR (both printers change), or compute it in the
-back end from back edges.
+with the lowest weighted use count, ties by order).
+
+**Decided: the back end computes depth from back edges** (Aurora,
+2026-12-06), rather than the IR recording it. Under §4.1 (b) the back end
+must find back edges anyway, to extend an interval over a loop it is live
+across; a block's depth is then the number of back-edge ranges containing
+it. The IR and both printers stay as they are, and a depth computed from
+the blocks being allocated cannot go stale when a later pass splits,
+merges or reorders them. This is exact because X has no `goto`: control
+flow is structured (loops, `break`, `continue`), so every back edge closes
+a natural loop. If X ever gains unstructured jumps, revisit this.
 
 ## 5. The other passes
 
