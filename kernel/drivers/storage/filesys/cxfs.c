@@ -1242,6 +1242,22 @@ int cxfs_read_file(uint32_t id, void *buf, uint32_t cap) {
     return (int)got;
 }
 
+int cxfs_entry_spans(uint32_t id, const struct cxfs_entry *e,
+                     struct cxfs_span out[CXFS_MAX_EXTENTS]) {
+    LOCKED();
+    if (!vol_select(id)) return -1;
+    if (!entry_extents_ok(e)) return -1;
+    int n = 0;
+    for (int i = 0; i < CXFS_MAX_EXTENTS; i++) {
+        if (e->extent_len[i] == 0) continue;
+        out[n].disk  = vol->disk_id;
+        out[n].lba   = vol->base_lba + (uint64_t)e->extent_start[i] * vol->sectors_per_block;
+        out[n].count = (uint64_t)e->extent_len[i] * vol->sectors_per_block;
+        n++;
+    }
+    return n;
+}
+
 /* Path-based convenience for loaders: resolve an absolute path from root, then
    stat / read it. cxfs_stat_path fills *out (use .size to size a buffer, .type
    to check it's a file); cxfs_read_path reads up to `cap` bytes and returns the

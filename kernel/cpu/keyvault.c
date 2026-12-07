@@ -71,14 +71,14 @@ static int in_vault(const uint8_t *key, uint16_t keylen) {
     return vault_hit;
 }
 
-int keyvault_trust_of(const uint8_t *file, size_t len, uint64_t *signer) {
+int keyvault_trust_of(const uint8_t *file, size_t len, int image_known, uint64_t *signer) {
     if (signer) *signer = 0;
     /* INTEGRITY first, always, and against the key the image itself carries.
        Nothing below this line is worth asking until the bytes are known to be
        what the signer signed. */
     const uint8_t *key = 0;
     uint16_t keylen = 0;
-    int rc = cxex_verify_signer(file, len, &key, &keylen);
+    int rc = cxex_verify_signer(file, len, image_known, &key, &keylen);
     if (rc != CXEX_VERIFY_OK) return rc;    /* negative: unsigned, tampered, ... */
 
     /* Of the key itself, not the image's own fingerprint field: this is what

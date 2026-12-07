@@ -52,6 +52,8 @@
 #include "drivers/devtree.h"        /* the Bochs display's node (2.7a) */
 #include "drivers/bus/pci.h"
 #include "diag/testhook.h"      /* race_arm at RP_SPAWN_TAKE, live_take */
+#include "vcache.h"
+#include "config.h"
 
 extern const struct cxex_load_ops cxex_kernel_load_ops;   /* cxex_loadk.c */
 
@@ -1134,6 +1136,124 @@ done:
     paging_unmap(SHP_VA);
     pmm_free(frame);
     return step == 0;
+}
+
+/* A changed image is verified again (2.8a′4b, cpu/vcache.h).
+ *
+ * End to end, through SYS_EXEC_PATH: a launch by path remembers an image it
+ * verified, the next launch of the same file is told it is known (and does
+ * not hash it again), and once one byte of the file has been changed a launch
+ * is refused - the cache must have forgotten it, or the changed bytes would
+ * run on the strength of the old verdict. A copy of threads.xuex, so nothing
+ * another test launches is touched.
+ *
+ *   1 the copy runs   2 that launch verified it   3 it runs again
+ *   4 and that launch knew it   5 a byte changed: refused
+ *   6 refused again, and neither refusal was "known" (a refused image is
+ *     never remembered as intact)   7 the byte put back: it runs, verified
+ *     afresh
+ */
+#if CXK_ALLOW_DISK_WRITE
+/* Launch `path` expecting a refusal; anything that starts is ended first. */
+static int vce_refused(struct spawn_args *a, char *path) {
+    a->image = 0; a->image_len = 0; a->name = user_addr(path);
+    a->broker_endpoint = -1; a->caps = 0; a->job = 0;
+    a->args = 0; a->args_len = 0; a->handles = 0; a->handle_count = 0;
+    uint32_t live0 = proc_live();
+    int32_t ph = syscall_exec_path(user_addr(path), user_addr(a));
+    if (ph > 0) {                     /* it ran: end it before failing */
+        (void)syscall_process_kill(ph);
+        (void)syscall_object_wait(ph, SIGNAL_PROCESS_ENDED,
+                                  timer_now_ns() + 30000 * TIMER_NS_PER_TICK, 0);
+        htab_close(thread_htab(thread_current_id()), ph);
+        (void)proc_live_settles(live0);
+        return 0;
+    }
+    return ph == E_ACCESS_DENIED;
+}
+#endif
+
+int ktest_vcache_exec(void) {
+    if (!cxfs_is_mounted()) return 1;                                   /* nothing mounted - skip */
+    int src = cxfs_resolve("/Shared/Programs/threads.xuex", 0);
+    if (src < 0) return 1;                                              /* nothing staged - skip */
+#if CXK_ALLOW_DISK_WRITE
+    struct cxfs_entry se;
+    if (cxfs_read_entry((uint32_t)src, &se) != 0 || se.size == 0 || se.size > (1u << 20)) return 0;
+    uint32_t size = (uint32_t)se.size;
+    uint8_t *img = (uint8_t *)kmalloc(size);
+    if (!img) return 0;
+    if (cxfs_read_file((uint32_t)src, img, size) != (int)size) { kfree(img); return 0; }
+    /* an unsigned build launches unsigned images and has nothing to remember */
+    if (cxex_verify_self(img, size) != CXEX_VERIFY_OK) {
+        klog("KTEST", SEV_WARN, "verified-image cache untested: staged image is unsigned (dev build)");
+        kfree(img);
+        return 1;
+    }
+
+    /* in /Temp, or the root where there is none (as ktest.c's scratch_file) */
+    int tmp = cxfs_resolve("/Temp", 0);
+    static const char prog_temp[] = "/Temp/kt_vc.xuex", prog_root[] = "/kt_vc.xuex";
+    const char *prog = tmp >= 0 ? prog_temp : prog_root;
+    uint32_t prog_len = tmp >= 0 ? sizeof prog_temp : sizeof prog_root;
+    int id = cxfs_resolve(prog, 0);
+    if (id < 0) id = cxfs_create_entry(tmp >= 0 ? (uint32_t)tmp : 0u, "kt_vc.xuex", CXFS_TYPE_FILE);
+    if (id < 0 || cxfs_write_file((uint32_t)id, img, size) != 0) {   /* 0: all of it */
+        klog("KTEST", SEV_ERR, "verified-image cache: could not write the copy");
+        if (id >= 0) cxfs_delete_entry((uint32_t)id);
+        kfree(img);
+        return 0;
+    }
+
+    paddr_t frame = pmm_alloc();
+    if (!frame) { cxfs_delete_entry((uint32_t)id); kfree(img); return 0; }
+    if (paging_map_user(SHP_VA, frame, VM_WRITE) != 0) {
+        pmm_free(frame); cxfs_delete_entry((uint32_t)id); kfree(img); return 0;
+    }
+    struct spawn_args *a        = (struct spawn_args *)SHP_VA;
+    struct object_info_args *oi = (struct object_info_args *)(SHP_VA + 0x100);
+    struct process_info *pi     = (struct process_info *)(SHP_VA + 0x200);
+    char *path                  = (char *)(SHP_VA + 0x300);
+    char *args                  = (char *)(SHP_VA + 0x400);
+    for (uint32_t i = 0; i < prog_len; i++) path[i] = prog[i];
+    uint32_t caps = thread_current_caps();
+    thread_set_caps(thread_current_id(), GRANT_SPAWN);
+    vcache_forget_all();
+    uint32_t mid = size / 2;          /* inside the signed range, past the header */
+    uint8_t orig = img[mid], flip = (uint8_t)(img[mid] ^ 0xFF);
+    int step;
+
+    uint32_t h0 = vcache_hits();
+    step = 1; if (!tht_run(a, oi, pi, path, args, "", 0) || pi->ended != PROC_EXITED || pi->code != 0) goto done;
+    step = 2; if (vcache_hits() != h0) goto done;
+    step = 3; if (!tht_run(a, oi, pi, path, args, "", 0) || pi->ended != PROC_EXITED || pi->code != 0) goto done;
+    step = 4; if (vcache_hits() != h0 + 1) goto done;
+
+    step = 5;
+    if (cxfs_write_at((uint32_t)id, mid, &flip, 1) != 1) goto done;
+    if (!vce_refused(a, path)) goto done;
+    step = 6;
+    if (!vce_refused(a, path)) goto done;
+    if (vcache_hits() != h0 + 1) goto done;
+
+    step = 7;
+    if (cxfs_write_at((uint32_t)id, mid, &orig, 1) != 1) goto done;
+    if (!tht_run(a, oi, pi, path, args, "", 0) || pi->ended != PROC_EXITED || pi->code != 0) goto done;
+    if (vcache_hits() != h0 + 1) goto done;
+    step = 0;
+
+done:
+    if (step != 0)
+        klog_u32("KTEST", SEV_ERR, "verified-image cache: failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    thread_set_caps(thread_current_id(), caps);
+    paging_unmap(SHP_VA);
+    pmm_free(frame);
+    cxfs_delete_entry((uint32_t)id);
+    kfree(img);
+    return step == 0;
+#else
+    return 1;
+#endif
 }
 
 /*

@@ -28,9 +28,14 @@ static int eq32(const uint8_t *a, const uint8_t *b) {
  * been tampered with" stop being the same answer.
  *
  * On success `*h` and `*sig` are filled in for the caller's identity check.
+ *
+ * `image_known` skips the two costly steps - hashing the image and the RSA
+ * check - for bytes the caller already knows are what was verified (the
+ * verified-image cache, cpu/vcache.h). Everything else is still checked:
+ * the header, the block, the algorithms, the key and its fingerprint.
  */
 static int verify_self(const uint8_t *file, size_t len,
-                       struct cxex_header *h, struct cxex_sig *sig) {
+                       struct cxex_header *h, struct cxex_sig *sig, int image_known) {
     if (cxex_parse_header(file, len, h) != 0)  return CXEX_VERIFY_BAD_FORMAT;
     if (!cxex_is_signed(h))                    return CXEX_VERIFY_UNSIGNED;
     if (cxex_get_sig(file, len, h, sig) != 0)  return CXEX_VERIFY_BAD_SIG_BLOCK;
@@ -55,6 +60,8 @@ static int verify_self(const uint8_t *file, size_t len,
 
     /* Hash exactly the bytes that were signed - the image up to the signature
        block, [0, signature_offset) - and RSA-verify against the carried key. */
+    if (image_known) return CXEX_VERIFY_OK;
+
     uint8_t digest[32];
     sha256(file, h->signature_offset, digest);
     if (rsa_verify_sha256(&key, file + sig->sig_file_offset, sig->sig_len, digest) != 1)
@@ -66,16 +73,16 @@ static int verify_self(const uint8_t *file, size_t len,
 int cxex_verify_self(const uint8_t *file, size_t len) {
     struct cxex_header h;
     struct cxex_sig sig;
-    return verify_self(file, len, &h, &sig);
+    return verify_self(file, len, &h, &sig, 0);
 }
 
-int cxex_verify_signer(const uint8_t *file, size_t len,
+int cxex_verify_signer(const uint8_t *file, size_t len, int image_known,
                        const uint8_t **key, uint16_t *key_len) {
     struct cxex_header h;
     struct cxex_sig sig;
     if (key) *key = 0;
     if (key_len) *key_len = 0;
-    int rc = verify_self(file, len, &h, &sig);
+    int rc = verify_self(file, len, &h, &sig, image_known);
     if (rc != CXEX_VERIFY_OK) return rc;
     if (key) *key = file + sig.pubkey_file_offset;
     if (key_len) *key_len = sig.pubkey_len;
@@ -86,7 +93,7 @@ int cxex_verify(const uint8_t *file, size_t len,
                 const uint8_t *trusted_xkpk, size_t xkpk_len) {
     struct cxex_header h;
     struct cxex_sig sig;
-    int rc = verify_self(file, len, &h, &sig);
+    int rc = verify_self(file, len, &h, &sig, 0);
     if (rc != CXEX_VERIFY_OK) return rc;
 
     /* IDENTITY: the carried key must BE the key we trust.

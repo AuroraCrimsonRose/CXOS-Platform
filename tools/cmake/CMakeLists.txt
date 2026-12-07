@@ -246,6 +246,7 @@ set(KERNEL_C_SRCS
     ${SRC_DIR}/kernel/object/idtab.c
     ${SRC_DIR}/kernel/cpu/exec.c
     ${SRC_DIR}/kernel/cpu/keyvault.c
+    ${SRC_DIR}/kernel/cpu/vcache.c
     ${SRC_DIR}/kernel/cpu/launch.c
     ${SRC_DIR}/kernel/drivers/char/console.c
     ${SRC_DIR}/kernel/drivers/char/serial.c

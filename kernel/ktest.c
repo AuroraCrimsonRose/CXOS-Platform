@@ -81,6 +81,7 @@
 #include "diag/crashrec.h"
 #include "sync/lockorder.h"
 #include "ktest_stress.h"
+#include "vcache.h"
 
 
 /* ---- results a machine reads (roadmap 1.5d) ----
@@ -1384,11 +1385,11 @@ static int test_cxex_signature(void) {
        a legitimate thing that must still pass every integrity check here. */
     if (cxex_verify_self(img, (size_t)e.size) != CXEX_VERIFY_OK) goto done;
     uint64_t signer = 0;
-    if (keyvault_trust_of(img, (size_t)e.size, &signer) < 0)     goto done;
+    if (keyvault_trust_of(img, (size_t)e.size, 0, &signer) < 0)     goto done;
 
     uint16_t pklen = 0;
     const uint8_t *pk = 0;
-    if (cxex_verify_signer(img, (size_t)e.size, &pk, &pklen) != CXEX_VERIFY_OK) goto done;
+    if (cxex_verify_signer(img, (size_t)e.size, 0, &pk, &pklen) != CXEX_VERIFY_OK) goto done;
     if (!pk || pklen == 0) goto done;
 
     /* The signer a title bar will name is this key's, and it is not nothing. */
@@ -1995,6 +1996,99 @@ static int test_timer_wraparound(void) {
        stays monotonic for anything already sleeping on it. */
     timer_ticks_set_for_test(saved + (timer_ticks() - 0xFFFFFFF0u));
     return ok;
+}
+
+/* ---- the verified-image cache (2.8a′4b, cpu/vcache.h) ----
+ *
+ * The cache's own rules, on scratch files. What it is for - a launch by path
+ * not hashing an image again, and refusing one changed since - is held end
+ * to end by "a changed image is verified again" (ktest_loader.c).
+ *
+ *   1  a verdict taken with nothing written since is known
+ *   2  a write to another file leaves it known
+ *   3  but not to a launch that began before that write
+ *   4  a verdict from before a write is not taken
+ *   5  a write through CXFS to one of its blocks forgets it
+ *   6  so does a raw disk_write of one of its sectors, bytes unchanged
+ *   7  another size, or other sectors, for the same id is not it
+ */
+static int test_vcache(void) {
+    if (!cxfs_is_mounted()) return 1;   /* nothing mounted - skip */
+#if CXK_ALLOW_DISK_WRITE
+    static uint8_t blk[CXFS_BLOCK_SIZE];
+    int step = 0, ok = 0;
+    int a = scratch_file("/Temp/kt_vc_a.bin");
+    int b = scratch_file("/Temp/kt_vc_b.bin");
+    if (a < 0 || b < 0) goto done;
+    for (uint32_t i = 0; i < sizeof blk; i++) blk[i] = (uint8_t)(i * 13 + 1);
+    if (cxfs_write_at((uint32_t)a, 0, blk, CXFS_BLOCK_SIZE) != (int)CXFS_BLOCK_SIZE) goto done;
+    if (cxfs_write_at((uint32_t)a, CXFS_BLOCK_SIZE, blk, CXFS_BLOCK_SIZE) != (int)CXFS_BLOCK_SIZE) goto done;
+    if (cxfs_write_at((uint32_t)b, 0, blk, 16) != 16) goto done;
+
+    struct cxfs_entry e;
+    if (cxfs_read_entry((uint32_t)a, &e) != 0) goto done;
+
+    step = 1;
+    vcache_remember(vcache_begin(), (uint32_t)a, &e);
+    if (!vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;
+
+    step = 2;
+    if (cxfs_write_at((uint32_t)b, 0, "other", 5) != 5) goto done;
+    if (!vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;
+
+    step = 3;
+    uint64_t g = vcache_begin();
+    if (cxfs_write_at((uint32_t)b, 0, "again", 5) != 5) goto done;
+    if (vcache_known(g, (uint32_t)a, &e)) goto done;
+    if (!vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;   /* still held */
+
+    step = 4;
+    vcache_forget_all();
+    g = vcache_begin();
+    if (cxfs_write_at((uint32_t)b, 0, "stale", 5) != 5) goto done;
+    vcache_remember(g, (uint32_t)a, &e);
+    if (vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;
+
+    step = 5;
+    vcache_remember(vcache_begin(), (uint32_t)a, &e);
+    if (!vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;
+    if (cxfs_write_at((uint32_t)a, CXFS_BLOCK_SIZE + 100, "x", 1) != 1) goto done;
+    if (cxfs_read_entry((uint32_t)a, &e) != 0) goto done;   /* same size, same blocks */
+    if (vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;
+
+    step = 6;
+    vcache_remember(vcache_begin(), (uint32_t)a, &e);
+    if (!vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;
+    struct cxfs_span sp[CXFS_MAX_EXTENTS];
+    int n = cxfs_entry_spans((uint32_t)a, &e, sp);
+    if (n < 1) goto done;
+    uint64_t last = sp[n - 1].lba + sp[n - 1].count - 1;
+    if (disk_read(sp[n - 1].disk, last, 1, blk) != DISK_OK) goto done;
+    if (disk_write(sp[n - 1].disk, last, 1, blk) != DISK_OK) goto done;
+    if (vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;
+
+    step = 7;
+    vcache_remember(vcache_begin(), (uint32_t)a, &e);
+    struct cxfs_entry other = e;
+    other.size = e.size - 1;
+    if (vcache_known(vcache_begin(), (uint32_t)a, &other)) goto done;
+    other = e;
+    for (int i = 0; i < CXFS_MAX_EXTENTS; i++)
+        if (other.extent_len[i]) { other.extent_len[i] -= 1; break; }
+    if (vcache_known(vcache_begin(), (uint32_t)a, &other)) goto done;
+    if (!vcache_known(vcache_begin(), (uint32_t)a, &e)) goto done;   /* the real one still is */
+
+    step = 0;
+    ok = 1;
+done:
+    if (!ok) klog_u32("KTEST", SEV_ERR, "vcache test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    vcache_forget_all();
+    if (a >= 0) cxfs_delete_entry((uint32_t)a);
+    if (b >= 0) cxfs_delete_entry((uint32_t)b);
+    return ok;
+#else
+    return 1;
+#endif
 }
 
 /* ---- volumes ----
@@ -3873,6 +3967,7 @@ void ktest_run(void) {
     KT("cxfs (read-only mount check)",     test_cxfs());
     KT("cxfs offset I/O + compaction",      test_cxfs_offset());
     KT("cxfs volume tags",                  test_cxfs_volumes());
+    KT("verified-image cache",              test_vcache());
     KT("clock + timed sleep",               test_clock_sleep());
     KT("tick counter wraparound",           test_timer_wraparound());
     KT("a tick is a millisecond, by the PM timer", test_tick_rate());
@@ -3912,6 +4007,7 @@ void ktest_run(void) {
     KT("SYS_SPAWN verifies its image",      ktest_spawn_verifies_image());
     KT("the shell from disk, through pipes", ktest_shell_pipeline());
     KT("user threads, from disk", ktest_threads());
+    KT("a changed image is verified again", ktest_vcache_exec());
     KT("a futex waiter's process ends", ktest_futex());
     { int n; passed += ktest_xtests(report, &n); total += n; }   /* each X test, its own */
     KT("xfnt: loadable font validated",     test_xfnt());

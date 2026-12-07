@@ -41,6 +41,7 @@ One full test boot (4 CPUs, `--full`), guest seconds:
 | Boot pages poisoned | 1125 | | | Test builds fill free memory once at boot (`CX_PHYS_MEMORY.md` §3) |
 | One verification a launch | 1092 | 744 | 348 | `keyvault_trust_of` verified each image twice (once for integrity, again to find the signer); `cxex_verify_signer` answers both |
 | SHA-256 unrolled | 1084 | 739 | 344 | Signature checks measured first: 35.6 s, 28.7 s of it SHA-256 at ~70 instructions a byte; now ~46 (blocks hashed in place, rounds unrolled, rotates nested). RSA is 0.14 s a check |
+| Verified images remembered | 1075 | 729 | 346 | A launch by path does not hash a file again that nothing has written since it was verified (`cpu/vcache.h`); at most ~11 s was repeat launches |
 
 The X programs are not optimised at all: the X compiler gives every value a
 stack home (`language/CX_X_CODEGEN.md`). The X tests are now two thirds of

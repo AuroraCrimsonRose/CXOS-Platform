@@ -91,3 +91,126 @@ edit = kernel/lib/format/cxex_verify.c
     (void)rc;
     if (key) *key = file + sig.pubkey_file_offset;
 >>>
+
+# ---- The verified-image cache (cpu/vcache.h): a launch by path does not
+# hash an image again if nothing has written its sectors since it was
+# verified. "verified-image cache" holds the cache's rules on scratch files;
+# "a changed image is verified again" holds SYS_EXEC_PATH to them end to
+# end. Every one of these lands in one of those two tests, so each boots
+# alone, narrowed. ----
+
+[vcache-no-write-hook]
+# disk writes no longer reach the cache: nothing is forgotten, and the write
+# count never moves, so a launch overlapping a write is believed too
+expect = verified-image cache @ failed at step 3
+expect = a changed image is verified again @ failed at step 5
+narrow = yes
+edit = kernel/drivers/storage/hardware/disk.c
+<<<
+    vcache_disk_written(d->id, lba, count);
+===
+>>>
+
+[vcache-overlap-short]
+# a write's overlap with a file's sectors misses the last sector of a span
+expect = verified-image cache @ failed at step 6
+narrow = yes
+edit = kernel/cpu/vcache.c
+<<<
+            if (sp->disk == disk && lba < sp->lba + sp->count && sp->lba < lba + count) {
+===
+            if (sp->disk == disk && lba < sp->lba + sp->count - 1 && sp->lba < lba + count) {
+>>>
+
+[vcache-hit-ignores-writes]
+# a hit no longer requires that nothing was written during the launch
+expect = verified-image cache @ failed at step 3
+narrow = yes
+edit = kernel/cpu/vcache.c
+<<<
+    int known = 0;
+    storage_lock();
+    if (writes == gen) {
+===
+    int known = 0;
+    storage_lock();
+    if (writes >= gen) {
+>>>
+
+[vcache-takes-stale-verdict]
+# a verdict is remembered even when a disk was written while it was formed
+expect = verified-image cache @ failed at step 4
+narrow = yes
+edit = kernel/cpu/vcache.c
+<<<
+    if (n < 0) return;
+    storage_lock();
+    if (writes == gen) {
+===
+    if (n < 0) return;
+    storage_lock();
+    if (writes >= gen) {
+>>>
+
+[vcache-size-ignored]
+# an entry matches whatever size the file now has
+expect = verified-image cache @ failed at step 7
+narrow = yes
+edit = kernel/cpu/vcache.c
+<<<
+            if (v->used && v->id == id && v->size == e->size && same_spans(v, s, n)) {
+===
+            if (v->used && v->id == id && same_spans(v, s, n)) {
+>>>
+
+[vcache-spans-ignored]
+# an entry matches whatever sectors the file now has
+expect = verified-image cache @ failed at step 7
+narrow = yes
+edit = kernel/cpu/vcache.c
+<<<
+static int same_spans(const struct vc_entry *v, const struct cxfs_span *s, int n) {
+    if (v->nspans != n) return 0;
+===
+static int same_spans(const struct vc_entry *v, const struct cxfs_span *s, int n) {
+    (void)v; (void)s; (void)n;
+    return 1;
+    if (v->nspans != n) return 0;
+>>>
+
+[exec-path-never-remembers]
+# launches by path verify every time: correct, and the cache never hits
+expect = a changed image is verified again @ failed at step 4
+narrow = yes
+edit = kernel/cpu/spawn.c
+<<<
+    if (intact && !known) vcache_remember(gen, (uint32_t)id, &e);
+===
+    (void)gen;
+>>>
+
+[exec-path-skips-unknown]
+# the verifier is told every image by path is known, whatever the cache said
+# (which still remembers and hits as before): nothing is hashed, so the
+# changed copy runs. (Making the cache's own answer always "known" instead
+# stops it remembering, and the test reds earlier, at step 4.)
+expect = a changed image is verified again @ failed at step 5
+narrow = yes
+edit = kernel/cpu/spawn.c
+<<<
+    int intact = known;
+===
+    int intact = 1;
+>>>
+
+[exec-remembers-refusals]
+# exec reports a refused image as intact, so the cache remembers it and the
+# next launch of the same changed bytes is not checked
+expect = a changed image is verified again @ failed at step 6
+narrow = yes
+edit = kernel/cpu/exec.c
+<<<
+    if (intact) *intact = found >= 0;   /* a level: the bytes verified */
+===
+    if (intact) *intact = 1;
+>>>

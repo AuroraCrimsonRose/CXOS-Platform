@@ -59,8 +59,10 @@ int cxex_verify_self(const uint8_t *file, size_t len);
    image, for asking WHO signed it. `*key` points into `file` and is valid as
    long as it is; on any failure it is NULL and the result is negative.
    One verification answers both questions: the hash and the RSA check are
-   most of a launch's signature cost, so asking them twice doubles it. */
-int cxex_verify_signer(const uint8_t *file, size_t len,
+   most of a launch's signature cost, so asking them twice doubles it.
+   `image_known` skips exactly those two, for bytes the caller knows are what
+   an earlier call verified (cpu/vcache.h); 0 everywhere else. */
+int cxex_verify_signer(const uint8_t *file, size_t len, int image_known,
                        const uint8_t **key, uint16_t *key_len);
 
 /* Human-readable message for a cxex_verify result (for logging). */

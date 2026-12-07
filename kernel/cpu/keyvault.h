@@ -53,8 +53,11 @@ enum cx_trust {
    someone we do not know" are different facts and deserve different answers.
    signer, if not NULL, gets the first 8 bytes of the SHA-256 of the key the
    signature was checked against (big-endian) whenever the answer is a level,
-   and 0 otherwise. */
-int keyvault_trust_of(const uint8_t *file, size_t len, uint64_t *signer);
+   and 0 otherwise.
+   image_known: the bytes are known to be what an earlier verification
+   checked (cpu/vcache.h), so the image is not hashed and RSA-checked again;
+   who signed it, and whether that key is believed, is still asked now. */
+int keyvault_trust_of(const uint8_t *file, size_t len, int image_known, uint64_t *signer);
 
 /* Name of a trust level, for logging. */
 const char *keyvault_trust_name(int level);

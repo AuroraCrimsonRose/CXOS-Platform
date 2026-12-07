@@ -35,6 +35,7 @@ int ktest_shell_pipeline(void);
 /* /Shared/Programs/threads.xuex, three ways: user threads from ring 3 (1.5a).
    1 = pass (or nothing staged), 0 = fail. */
 int ktest_threads(void);
+int ktest_vcache_exec(void);
 
 /* /Shared/Programs/futex.xuex: a futex waiter's process ends, and the waiter
    goes with it (1.5b2). 1 = pass (or nothing staged), 0 = fail. */

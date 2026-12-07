@@ -23,6 +23,7 @@
 #endif
 #include "string.h"
 #include "sync/rspin.h"
+#include "vcache.h"
 
 static struct disk disks[DISK_MAX];
 static unsigned ndisks = 0;
@@ -276,6 +277,10 @@ static int write_locked(uint8_t id, uint64_t lba, uint32_t count, const void *bu
     int bad = disk_check(d, lba, count, buf);
     if (bad != DISK_OK) return bad;
     if (write_home != DISK_WRITES_ANY && d->id != write_home) return DISK_ERR_DENIED;
+    /* Before the first sector changes: a verified image whose sectors these
+       are is no longer known to be what was verified (cpu/vcache.h). Before,
+       not after, so a launch reading them now cannot then be told they are. */
+    vcache_disk_written(d->id, lba, count);
     const uint8_t *p = (const uint8_t *)buf;
     while (count > 0) {
         uint32_t n = count < DISK_XFER_MAX ? count : DISK_XFER_MAX;

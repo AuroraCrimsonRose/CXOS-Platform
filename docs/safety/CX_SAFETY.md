@@ -15,7 +15,7 @@ As of 2026-12-06, Phase 2 step 2.8a′4b (`x86_64-DEV` at `3f3cc36`), the kernel
 
 | Tool | Today |
 |---|---|
-| Boot self-tests | 359, run on every boot of a test build (`kernel/ktest*.c`), each reported as one `@ktest` line that `cxk verify-boot --json` reads; a summary without agreeing lines fails. Booted on 4 CPUs, on 1 (`--smp 1`) and on `--cpu max` |
+| Boot self-tests | 361, run on every boot of a test build (`kernel/ktest*.c`), each reported as one `@ktest` line that `cxk verify-boot --json` reads; a summary without agreeing lines fails. Booted on 4 CPUs, on 1 (`--smp 1`) and on `--cpu max` |
 | Ring-3 tests | 104 `test_run` lines in `os/apps/xtest.xfxn` (with the toolkit, locale, picture, outline, automation and font tests it imports), run from disk at boot as the X test runner (1.5d2) |
 | Host tests, C# | 544 xUnit tests in `devkit/CXEX.Tests` run on Windows (15 more skip there with a reason): unit, adversarial (hostile CXEX, ELF and GPT inputs), differential. A fixed seed for every generator (`TestEnvironment.cs`) |
 | Kernel C on the host | 150 tests in `kernel/test/host` (§3.7), under AddressSanitizer and UBSan: the object header and handle table, the bitmap and buddy allocators, object caches, the page tables and VM tree, the lock-order checker, the RNG, the MADT and hardware-report formats, clock scaling, the crash record, SHA-256, CXFS over RAM disks (`hostdisk.c`) and others |

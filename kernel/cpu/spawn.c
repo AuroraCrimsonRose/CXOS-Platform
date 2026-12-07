@@ -34,6 +34,7 @@
 #include "logging.h"
 #include "diag/crashlog.h"     /* crashlog_save_faults */
 #include "diag/testhook.h"     /* race_point */
+#include "vcache.h"
 #include <stddef.h>
 
 #define USER_STACK_TOP    0xBFFFF000u
@@ -483,7 +484,7 @@ static int spawn_with(struct spawn_args a, const char *kargs) {
 
     int32_t ph = 0;
     int pid = cxex_exec_as(kimg, (size_t)a.image_len, granted, bep, bgrant, kargs, kargs ? (uint32_t)a.args_len : 0u, &ph,
-                           &hs, job, 0);
+                           &hs, job, 0, NULL);
     kfree(kimg);        /* proc_start took its own copy for the new address space */
     ep_put(bep);        /* the child holds its own handle on it now */
     job_put(job);       /* and the child its own reference on the job */
@@ -562,6 +563,11 @@ static int exec_path_with(uint64_t upath, struct spawn_args a, const char *kargs
     int id = cxfs_resolve(path, thread_current_cwd());
     if (id < 0 || sysfile_entry_doomed((uint32_t)id)) return E_NOT_FOUND;   /* unlinked, still open */
 
+    /* The disk's write count before the entry and the bytes are read: the
+       verified-image cache believes a hit, or takes a verdict, only if no
+       disk was written between this and then (cpu/vcache.h). */
+    uint64_t gen = vcache_begin();
+
     struct cxfs_entry e;
     if (cxfs_read_entry((uint32_t)id, &e) != 0) return E_IO;
     if (e.type == CXFS_TYPE_DIR)                return E_IS_DIR;
@@ -604,9 +610,14 @@ static int exec_path_with(uint64_t upath, struct spawn_args a, const char *kargs
     /* Attenuation, exactly as SYS_SPAWN does it: a subset of your own set. */
     uint32_t granted = (a.caps & thread_current_caps()) | (a.caps & SPAWN_BACKGROUND);
 
+    /* Already verified, and nothing written since? Then not hashed again. */
+    int known  = vcache_known(gen, (uint32_t)id, &e);
+    int intact = known;
+
     int32_t ph = 0;
     int rc = cxex_exec_as(buf, (size_t)e.size, granted, bep, bgrant, kargs, kargs ? (uint32_t)a.args_len : 0u, &ph,
-                          &hs, job, e.name);
+                          &hs, job, e.name, &intact);
+    if (intact && !known) vcache_remember(gen, (uint32_t)id, &e);
     kfree(buf);   /* proc_start took its own copy for the new address space */
     ep_put(bep);
     job_put(job);

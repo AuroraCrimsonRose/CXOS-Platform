@@ -76,7 +76,7 @@ static int min_trust_for(uint16_t type_code) {
 
 int cxex_exec_as(const uint8_t *file, size_t len, uint32_t caps, struct endpoint *broker,
                  uint32_t broker_grant, const char *args, uint32_t args_len, int32_t *handle,
-                 const struct spawn_hset *hs, struct job *job, const char *name) {
+                 const struct spawn_hset *hs, struct job *job, const char *name, int *intact) {
     /* INTEGRITY FIRST, before this code forms any opinion about the image.
        keyvault_trust_of establishes that the bytes are what the signer signed,
        and only then says who that was - so a negative here means unsigned,
@@ -85,7 +85,9 @@ int cxex_exec_as(const uint8_t *file, size_t len, uint32_t caps, struct endpoint
        a text file report "malformed" rather than "refused", which is the
        loader volunteering its opinion of bytes nobody has vouched for. */
     uint64_t signer = 0;
-    int found = keyvault_trust_of(file, len, &signer);
+    int known = intact ? *intact : 0;
+    int found = keyvault_trust_of(file, len, known, &signer);
+    if (intact) *intact = found >= 0;   /* a level: the bytes verified */
     int trust = exec_admit(found);
     if (trust < 0) return CXEX_EXEC_VERIFY_FAILED;
 
@@ -127,5 +129,5 @@ int cxex_exec(const uint8_t *file, size_t len, const char *name) {
        verify-and-check sequence to save it. */
     struct cxex_header h;
     if (cxex_parse_header(file, len, &h) != 0) return CXEX_EXEC_LOAD_FAILED;
-    return cxex_exec_as(file, len, caps_for(h.type_code, 1 /* verified */), NULL, 0, NULL, 0, NULL, NULL, NULL, name);
+    return cxex_exec_as(file, len, caps_for(h.type_code, 1 /* verified */), NULL, 0, NULL, 0, NULL, NULL, NULL, name, NULL);
 }

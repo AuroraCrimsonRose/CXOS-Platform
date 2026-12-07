@@ -260,6 +260,20 @@ int cxfs_write_file(uint32_t id, const void *data, uint32_t len);
    or -1 on error. */
 int cxfs_read_file(uint32_t id, void *buf, uint32_t cap);
 
+/* Where a file's contents lie on disk: one span per extent of `e` (the
+   entry of `id`, as read), as absolute (disk, sector, count), so a span
+   names the same bytes whichever volume or mount reached them. Returns the
+   number of spans, or -1 if the id's volume is not mounted or an extent is
+   out of range. For the verified-image cache (cpu/vcache.c), which must hear
+   of every write to them. */
+struct cxfs_span {
+    uint8_t  disk;
+    uint64_t lba;
+    uint64_t count;
+};
+int cxfs_entry_spans(uint32_t id, const struct cxfs_entry *e,
+                     struct cxfs_span out[CXFS_MAX_EXTENTS]);
+
 /* path-based reads from root, for loaders. stat to size a buffer, then read. */
 int cxfs_stat_path(const char *path, struct cxfs_entry *out);
 int cxfs_read_path(const char *path, void *buf, uint32_t cap);
