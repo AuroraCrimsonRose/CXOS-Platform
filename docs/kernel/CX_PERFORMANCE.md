@@ -40,6 +40,7 @@ One full test boot (4 CPUs, `--full`), guest seconds:
 | `-O2` | 1122 | 764 | 358 | The kernel had been at clang's -O0; signature checks were 270 s of the boot, SHA-256 about 40 s a megabyte. Gallery 200 s |
 | Boot pages poisoned | 1125 | | | Test builds fill free memory once at boot (`CX_PHYS_MEMORY.md` §3) |
 | One verification a launch | 1092 | 744 | 348 | `keyvault_trust_of` verified each image twice (once for integrity, again to find the signer); `cxex_verify_signer` answers both |
+| SHA-256 unrolled | 1084 | 739 | 344 | Signature checks measured first: 35.6 s, 28.7 s of it SHA-256 at ~70 instructions a byte; now ~46 (blocks hashed in place, rounds unrolled, rotates nested). RSA is 0.14 s a check |
 
 The X programs are not optimised at all: the X compiler gives every value a
 stack home (`language/CX_X_CODEGEN.md`). The X tests are now two thirds of
