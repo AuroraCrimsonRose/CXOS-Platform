@@ -167,10 +167,12 @@ public class X64BackEndTests
     [Fact]
     public void The_register_report_counts_homes_and_slots_weighted_by_loop_depth()
     {
+        /* With the allocator off every value has a home, so each count is
+           what the frame-only back end makes. */
         var (_, ir) = Lower(Looped, XTarget.X86_64);
         var regs = new System.Text.StringBuilder();
-        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
-        string plain = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false }.Emit();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs, Allocate = false }.Emit();
+        string plain = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Allocate = false }.Emit();
         Assert.Equal(plain, asm);   // the report changes nothing emitted
         var lines = regs.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("fn straight vregs 3 regs 0 spills 3 reloads 3 loads 1 stores 1 depth 0", lines[0]);
@@ -185,6 +187,52 @@ public class X64BackEndTests
         int text = asm.IndexOf("straight:", StringComparison.Ordinal);
         string body = asm[text..asm.IndexOf("one:", text, StringComparison.Ordinal)];
         Assert.Equal(3, body.Split('\n').Count(l => l.Contains("movq %", StringComparison.Ordinal) && l.EndsWith("(%rbp)", StringComparison.Ordinal)));
+    }
+
+    /* Register allocation (roadmap 2.8a′4c; CX_X_CODEGEN.md §4). `one` and
+       `two` fit in the five callee-saved registers: no home, no slot traffic,
+       each register saved once in the prologue and given back before the
+       return. */
+    [Fact]
+    public void The_allocator_keeps_small_functions_out_of_the_frame()
+    {
+        var (_, ir) = Lower(Looped, XTarget.X86_64);
+        var regs = new System.Text.StringBuilder();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
+        var lines = regs.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("fn straight vregs 0 regs 2 spills 0 reloads 0 loads 0 stores 0 depth 0", lines[0]);
+        Assert.Equal("fn one vregs 0 regs 5 spills 0 reloads 0 loads 8 stores 1 depth 1", lines[1]);
+
+        int text = asm.IndexOf("one:", StringComparison.Ordinal);
+        string body = asm[text..asm.IndexOf("two:", text, StringComparison.Ordinal)];
+        string restore = "";
+        foreach (string r in new[] { "rbx", "r12", "r13", "r14", "r15" })
+        {
+            var save = System.Text.RegularExpressions.Regex.Matches(body, $@"movq %{r}, (-\d+)\(%rbp\)");
+            Assert.True(save.Count == 1, $"one saves %{r} {save.Count} times");
+            restore += $"    movq {save[0].Groups[1].Value}(%rbp), %{r}\n";
+        }
+        Assert.Contains(restore + "    leave\n", body);
+    }
+
+    /* A local whose address is taken is in memory whatever the pressure, or
+       a write through the pointer would be lost (§4.1). The report's slot
+       loads and stores are the ones left in memory. */
+    [Fact]
+    public void A_slot_whose_address_escapes_stays_in_memory()
+    {
+        const string src =
+            "fn poke(p: *u32, v: u32) -> void { *p = v; }\n" +
+            "fn mine() -> u32 { let y: u32 = 3; let z: u32 = 4; poke(&y, z); return y + z; }\n" +
+            "fn _start() -> void { let x: u32 = mine(); }\n";
+        var (_, ir) = Lower(src, XTarget.X86_64);
+        var regs = new System.Text.StringBuilder();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
+        string mine = regs.ToString().Split('\n').Single(l => l.StartsWith("fn mine ", StringComparison.Ordinal));
+        Assert.Equal("fn mine vregs 0 regs 3 spills 0 reloads 0 loads 1 stores 1 depth 0", mine);   // y's; z is in a register
+        int text = asm.IndexOf("mine:", StringComparison.Ordinal);
+        string body = asm[text..asm.IndexOf("_start:", text, StringComparison.Ordinal)];
+        Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(body, @"leaq -\d+\(%rbp\)").Count);   // y's store, &y, y's load
     }
 
     /* x86_32 has no back end since roadmap step 6d3c: `compile` and `asm`

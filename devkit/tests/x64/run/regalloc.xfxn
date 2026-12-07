@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// Register allocation (roadmap 2.8a′4c, language/CX_X_CODEGEN.md §4): what
+// the allocator must keep right. Each check returns its own code.
+
+global seen: u32 = 0;
+
+// Reads its local through a pointer: the slot's address escapes, so it must
+// stay in memory, or the write through p is lost.
+fn escaped() -> u32 {
+    let x: u32 = 1;
+    let p: *u32 = &x;
+    *p = 7;
+    return x;
+}
+
+// Writes through a pointer it is given.
+fn poke(p: *u32, v: u32) -> void { *p = v; }
+
+fn escaped_by_call() -> u32 {
+    let y: u32 = 3;
+    poke(&y, 11);
+    return y;
+}
+
+// Uses more values than there are registers, live across calls.
+fn busy(n: u32) -> u32 {
+    let a: u32 = n + 1;
+    let b: u32 = n + 2;
+    let c: u32 = n + 3;
+    let d: u32 = n + 4;
+    let e: u32 = n + 5;
+    let f: u32 = n + 6;
+    let g: u32 = n + 7;
+    let h: u32 = n + 8;
+    let i: u32 = 0;
+    while (i < 4) {
+        a += b; b += c; c += d; d += e; e += f; f += g; g += h; h += a;
+        seen += 1;
+        i += 1;
+    }
+    return a ^ b ^ c ^ d ^ e ^ f ^ g ^ h;
+}
+
+// The same arithmetic, every value through memory.
+fn busy_mem(n: u32) -> u32 {
+    let v: [8]u32 = [0, 0, 0, 0, 0, 0, 0, 0];
+    let k: u32 = 0;
+    while (k < 8) { v[k] = n + k + 1; k += 1; }
+    let i: u32 = 0;
+    while (i < 4) {
+        v[0] += v[1]; v[1] += v[2]; v[2] += v[3]; v[3] += v[4];
+        v[4] += v[5]; v[5] += v[6]; v[6] += v[7]; v[7] += v[0];
+        i += 1;
+    }
+    return v[0] ^ v[1] ^ v[2] ^ v[3] ^ v[4] ^ v[5] ^ v[6] ^ v[7];
+}
+
+// A slot read in an iteration before it is written in that iteration: the
+// value comes round the back edge.
+fn carried() -> u32 {
+    let prev: u32 = 0;
+    let cur: u32 = 0;
+    let i: u32 = 0;
+    while (i < 10) {
+        prev = cur;
+        cur = i * i;
+        i += 1;
+    }
+    return prev * 1000 + cur;
+}
+
+// Recursion: every frame's registers are its caller's, given back.
+fn fib(n: u32) -> u32 {
+    if (n < 2) { return n; }
+    let a: u32 = fib(n - 1);
+    let b: u32 = fib(n - 2);
+    return a + b;
+}
+
+// Nested loops, an inner variable declared inside the outer body.
+fn nested(n: u32) -> u32 {
+    let s: u32 = 0;
+    let i: u32 = 0;
+    while (i < n) {
+        let j: u32 = 0;
+        while (j < i) { s += j; j += 1; }
+        i += 1;
+    }
+    return s;
+}
+
+// Narrow values: a byte that wraps, kept in a register, reads back as a byte.
+fn narrow() -> u32 {
+    let b: u8 = 250;
+    b += 10;
+    let w: u16 = 65535;
+    w += 2;
+    let x: u32 = (b as u32) + (w as u32) * 256;
+    return x;
+}
+
+// A u8 local given a truncated value: the bits above it stay in its
+// register, and a reader must still see only the low byte.
+fn narrow_trunc(n: u32) -> u32 {
+    let b: u8 = (n + 0x100) as u8;
+    if (b != 0xFF) { return 1; }
+    return 0;
+}
+
+// Five values live across a call to a function that uses all five registers:
+// the callee must restore every one, r15 included.
+fn five_across() -> u32 {
+    let a: u32 = 11;
+    let b: u32 = 22;
+    let c: u32 = 33;
+    let d: u32 = 44;
+    let e: u32 = 55;
+    let t: u32 = busy(3);
+    if (a != 11 || b != 22 || c != 33 || d != 44 || e != 55 || t == 0) { return 1; }
+    return 0;
+}
+
+// An i128 local beside allocated ones.
+fn wide(n: u64) -> u64 {
+    let big: u128 = (n as u128) << 70;
+    let k: u64 = n + 1;
+    big = big >> 69;
+    return (big as u64) + k;
+}
+
+fn main() -> i32 {
+    if (escaped() != 7) { return 1; }
+    if (escaped_by_call() != 11) { return 2; }
+    if (busy(5) != busy_mem(5)) { return 3; }
+    if (seen != 4) { return 4; }
+    if (carried() != 64081) { return 5; }
+    if (fib(20) != 6765) { return 6; }
+    if (nested(10) != 120) { return 7; }
+    if (narrow() != 260) { return 8; }
+    if (wide(9) != 28) { return 9; }
+    // a value live across every call above
+    let keep: u32 = 12345;
+    let t: u32 = fib(10) + busy(1) + nested(4);
+    if (keep != 12345 || t == 0) { return 10; }
+    if (narrow_trunc(0xFF) != 0) { return 11; }
+    if (five_across() != 0) { return 12; }
+    return 0;
+}

@@ -3,7 +3,7 @@
 // xc/xc.xfxn - the X compiler, written in X.
 // Aurora Tejeda / CATX Systems
 //
-//   xc [--target x86_64] [--prelude FILE | --no-prelude] [-I DIR]... [--std DIR] [--object] SOURCE [-o OUT]
+//   xc [--no-regalloc] [--target x86_64] [--prelude FILE | --no-prelude] [-I DIR]... [--std DIR] [--object] SOURCE [-o OUT]
 //
 // Compiles an X program - SOURCE, the prelude in front of it, everything it
 // imports - to x86-64 assembly, written to OUT (SOURCE with .s for .xfxn if
@@ -60,6 +60,7 @@ fn xc_x64(o: *opts, f: *front, out: *u8) -> i32 {
     ir_init(&l, &f.s);
     let x: x64e;
     x64_init(&x, &l, o.object);
+    x.alloc = !o.noalloc;
     x.syspage = o.have_prelude;   // with no prelude, a host program: Linux's `syscall`
     x64_program(&x, &f.decls, &asm);
     if (dg_count(&f.dg) != 0) { print_diags(f); return 1; }

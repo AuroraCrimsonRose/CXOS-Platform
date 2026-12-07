@@ -28,6 +28,13 @@ public class SemaAsmDiffTests
     public void Register_report_in_X_agrees_with_the_C_sharp_report() =>
         ProgramDiffHarness.Compare("asmdump", "asm", "\nfn ", "--regs");
 
+    /* With register allocation off (CX_X_CODEGEN.md §2 rule 4): the two
+       frame-only back ends still agree, so a wrong result can be bisected
+       to the allocator in either compiler. */
+    [Fact]
+    public void X86_64_back_end_in_X_agrees_without_register_allocation() =>
+        ProgramDiffHarness.Compare("asmdump", "asm", "\n.text\n", "--no-regalloc");
+
     [Fact]
     public void IR_lowering_in_X_agrees_with_the_C_sharp_lowering_on_x86_32() =>
         ProgramDiffHarness.Compare("irdump", "ir", "\nfn @", "--target", "x86_32");

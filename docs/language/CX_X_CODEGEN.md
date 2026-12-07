@@ -1,6 +1,6 @@
 # X: the code generator
 
-**Status: the register report done (§3.1); allocation not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
+**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2) done; caller-saved registers and the other passes not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
 This document is the design that step implements; decisions marked
 **Open** wait for Aurora.
 
@@ -77,6 +77,23 @@ As the roadmap lists them:
    `REGS_BASELINE=update`. The benchmarks are not yet written.
 2. **Linear-scan register allocation**, with stack homes as the fallback
    (§4).
+   **Done** for the callee-saved registers (rbx, r12 to r15), as §4.2's
+   first allocator: `X64Emitter.AllocateRegs`, `x6_alloc_regs`, on by
+   default, off with `--no-regalloc` (`cxk asm`, `cxk compile`, `asmdump`,
+   `xc`). Candidates are virtual registers up to 64 bits and slots whose
+   address never escapes (§4.1 (b)); a load from an allocated slot is
+   widened as one from memory is. Intervals run first to last mention in
+   block order, stretched over each loop they reach into from outside (a
+   slot's over any loop it touches); the least-weighted of the live ones
+   and the new one is spilled whole. Each register used is saved in the
+   prologue and restored before every return. Over the tree, weighted:
+   homes 158516 to 68015, home stores 1700530 to 1332381, reloads 1730155
+   to 1359977, slot loads 769388 to 288466, slot stores 265490 to 127785.
+   Held by `X64RunTests` (`devkit/tests/x64/run/regalloc.xfxn`), two
+   `X64BackEndTests` facts, a Differential fact with allocation off, and
+   the fixed point. The rest of the spills are values in loops that need
+   more than five registers: caller-saved registers come next if the
+   report keeps showing that pressure.
 3. **Division by a constant as a multiply.**
 4. **Constant and copy propagation, and dead-code removal.**
 5. **Small fixed copies without `rep movsb`.**

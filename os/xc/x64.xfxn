@@ -15,10 +15,11 @@
 // the meaning of every instruction; how each is chosen, and why, is in the
 // C#'s comments, which this file does not repeat.
 //
-// Every virtual register has a home in the frame, written once by the
-// instruction that defines it; every instruction loads its operands from
-// homes into scratch registers, works, and stores. The lowering holds one
-// function at a time (ir.xfxn), so each is emitted as soon as it is lowered.
+// Every instruction loads its operands into scratch registers, works, and
+// puts its result where its value lives: a callee-saved register when
+// x6_alloc_regs gave it one (roadmap 2.8a′4c), else a home in the frame. The
+// lowering holds one function at a time (ir.xfxn), so each is emitted as
+// soon as it is lowered.
 
 import "ir.xfxn";
 
@@ -35,6 +36,13 @@ global x6_arg_regs: [6]u32 = [4, 3, 2, 1, 5, 6];       // rdi rsi rdx rcx r8 r9
 global x6_sys_regs: [5]u32 = [4, 3, 2, 7, 5];          // rdi rsi rdx r10 r8
 const X6_NARGREGS: u32 = 6;
 const X6_STUB_SHIFT: u32 = 4;                           // log2 SYSPAGE_STUB_SIZE
+
+// What the allocator hands out (X64Emitter.Callee), at 8, 4, 2 and 1 bytes.
+const X6_NCALLEE: u32 = 5;
+global x6_c8: [5]*u8 = ["%rbx", "%r12", "%r13", "%r14", "%r15"];
+global x6_c4: [5]*u8 = ["%ebx", "%r12d", "%r13d", "%r14d", "%r15d"];
+global x6_c2: [5]*u8 = ["%bx", "%r12w", "%r13w", "%r14w", "%r15w"];
+global x6_c1: [5]*u8 = ["%bl", "%r12b", "%r13b", "%r14b", "%r15b"];
 
 // IrCmp's condition codes, in its order.
 global x6_cc: [10]*u8 = ["e", "ne", "l", "le", "g", "ge", "b", "be", "a", "ae"];
@@ -63,6 +71,17 @@ struct x64e {
     regs: bool, rep: buf,
     w: u64, n_spill: u64, n_reload: u64, n_load: u64, n_store: u64,
     depth: list, kept: list, lend: list,
+    // register allocation (X64Emitter.AllocateRegs): on, and per register
+    // number and per slot its Callee index or IR_NONE; per Callee register a
+    // bit in used, and where its caller's value waits
+    alloc: bool, vreg: list, sreg: list, used: u32, save: list,
+    // the allocator's working lists: per slot its width (0 not seen,
+    // IR_NONE escapes) and candidate; per register number its candidate; per
+    // candidate start, end, weight (u64s in a buf), slot or not, number,
+    // register; per kept block its first and last position
+    swidth: list, sidx: list, vidx: list,
+    cstart: list, cend: list, cwt: buf, cslot: list, cid: list, cphys: list,
+    bstart: list, bend: list, order: list, active: list, aw: u64,
 }
 
 fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
@@ -80,6 +99,10 @@ fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
     e.regs = false; e.rep = buf_new();
     e.w = 1; e.n_spill = 0; e.n_reload = 0; e.n_load = 0; e.n_store = 0;
     e.depth = list_new(); e.kept = list_new(); e.lend = list_new();
+    e.alloc = true; e.vreg = list_new(); e.sreg = list_new(); e.used = 0; e.save = list_new();
+    e.swidth = list_new(); e.sidx = list_new(); e.vidx = list_new();
+    e.cstart = list_new(); e.cend = list_new(); e.cwt = buf_new(); e.cslot = list_new(); e.cid = list_new(); e.cphys = list_new();
+    e.bstart = list_new(); e.bend = list_new(); e.order = list_new(); e.active = list_new(); e.aw = 1;
 }
 
 // ---- text ----
@@ -154,11 +177,17 @@ fn x6_const(e: *x64e, k: u128, r: u32) -> void {
 // The low 64 bits of v into a register. Touches no other register.
 fn x6_get(e: *x64e, v: u32, r: u32) -> void {
     let x: *irval = x6_v(e, v);
-    if (x.kind == IV_REG) { e.n_reload += e.w; xb(e); xs(e, "movq "); x6_h(e, v, 0); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
+    if (x.kind == IV_REG && e.vreg.items[x.id] != IR_NONE) { xb(e); xs(e, "movq "); xs(e, x6_c8[e.vreg.items[x.id]]); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
+    else if (x.kind == IV_REG) { e.n_reload += e.w; xb(e); xs(e, "movq "); x6_h(e, v, 0); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
     else if (x.kind == IV_CONST) { x6_const(e, x.k & 0xFFFFFFFFFFFFFFFF, r); }
     else if (x.kind == IV_SYM) { xb(e); xs(e, "leaq "); xtext(e, x.id, x.len); xs(e, "(%rip), "); xs(e, x6_r8[r]); xe(e); }
     else if (x.kind == IV_STR) { xb(e); xs(e, "leaq str."); xu(e, x.id); xs(e, "(%rip), "); xs(e, x6_r8[r]); xe(e); }
-    else { xb(e); xs(e, "leaq "); x6_frame(e, e.slot.items[x.id], 0); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
+    else {
+        // x6_alloc_regs gives no slot whose address is taken a register; one
+        // that had one would be a miscompile, so stop.
+        if (e.sreg.items[x.id] != IR_NONE) { err_str("xc: a slot with a register has its address taken\n"); sys_exit(70); }
+        xb(e); xs(e, "leaq "); x6_frame(e, e.slot.items[x.id], 0); xs(e, ", "); xs(e, x6_r8[r]); xe(e);
+    }
 }
 
 // The high 64 bits of an i128 into a register.
@@ -169,9 +198,12 @@ fn x6_get_hi(e: *x64e, v: u32, r: u32) -> void {
     else { x6_const(e, 0, r); }
 }
 
-fn x6_put(e: *x64e, d: u32, r: u32) -> void { e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_h(e, d, 0); xe(e); }
+fn x6_put(e: *x64e, d: u32, r: u32) -> void { x6_put_reg(e, x6_v(e, d).id, r, 0); }
 fn x6_put_hi(e: *x64e, d: u32, r: u32) -> void { e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_h(e, d, 8); xe(e); }
-fn x6_put_reg(e: *x64e, reg: u32, r: u32, plus: u32) -> void { e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_hr(e, reg, plus); xe(e); }
+fn x6_put_reg(e: *x64e, reg: u32, r: u32, plus: u32) -> void {
+    if (plus == 0 && e.vreg.items[reg] != IR_NONE) { xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); xs(e, x6_c8[e.vreg.items[reg]]); xe(e); return; }
+    e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_hr(e, reg, plus); xe(e);
+}
 
 // ---- the frame ----
 
@@ -210,7 +242,7 @@ fn x6_assign(e: *x64e, sret: bool) -> void {
 fn x6_alloc(size: *u32, n: u32, align: u32) -> u32 { size[0] = x6_round(size[0] + n, align); return size[0]; }
 
 fn x6_home(e: *x64e, size: *u32, reg: u32, ty: u32) -> void {
-    if (e.home.items[reg] != 0) { return; }
+    if (e.home.items[reg] != 0 || e.vreg.items[reg] != IR_NONE) { return; }
     if (ty == IR_I128) { e.home.items[reg] = x6_alloc(size, 16, 16); } else { e.home.items[reg] = x6_alloc(size, 8, 8); }
 }
 
@@ -221,13 +253,15 @@ fn x6_fn(e: *x64e) -> void {
     e.has_sret = f.ret_agg > 16;
     let size: u32 = 0;
 
+    let maxd: u32 = x6_depths(e);
+    x6_alloc_regs(e);
     e.slot.len = 0;
     let i: u32 = 0;
     while (i < ir_nslots(f)) {
         let s: *irslot = ir_slot(f, i);
         let a: u32 = s.align;
         if (a < 1) { a = 1; }
-        list_push(&e.slot, x6_alloc(&size, s.size, a));
+        if (e.sreg.items[i] == IR_NONE) { list_push(&e.slot, x6_alloc(&size, s.size, a)); } else { list_push(&e.slot, 0); }
         i += 1;
     }
     e.home.len = 0;
@@ -255,6 +289,12 @@ fn x6_fn(e: *x64e) -> void {
     e.stage = x6_alloc(&size, 8 * X6_NARGREGS, 8);
     e.scratch = x6_alloc(&size, 16, 16);
     e.sret = x6_alloc(&size, 8, 8);
+    e.save.len = 0;
+    i = 0;
+    while (i < X6_NCALLEE) {
+        if ((e.used & x6_bit(i)) != 0) { list_push(&e.save, x6_alloc(&size, 8, 8)); } else { list_push(&e.save, 0); }
+        i += 1;
+    }
 
     e.in_ty.len = 0; e.in_agg.len = 0;
     i = 0;
@@ -281,6 +321,11 @@ fn x6_fn(e: *x64e) -> void {
     xt(e, "movq %rsp, %rbp");
     if (frame > 0) { x_imm(e, "subq $", frame, ", %rsp"); }
     if (entry) { xt(e, "andq $-16, %rsp"); }
+    i = 0;
+    while (i < X6_NCALLEE) {
+        if ((e.used & x6_bit(i)) != 0) { xb(e); xs(e, "movq "); xs(e, x6_c8[i]); xs(e, ", "); x6_frame(e, e.save.items[i], 0); xe(e); }
+        i += 1;
+    }
     if (e.has_sret) { xb(e); xs(e, "movq %rdi, "); x6_frame(e, e.sret, 0); xe(e); }
 
     i = 0;
@@ -303,7 +348,9 @@ fn x6_fn(e: *x64e) -> void {
             i += 1;
             continue;
         }
-        if (reg != IR_NONE) {
+        if (reg != IR_NONE && e.vreg.items[pv] != IR_NONE) {
+            xb(e); xs(e, "movq "); xs(e, x6_r8[x6_arg_regs[reg]]); xs(e, ", "); xs(e, x6_c8[e.vreg.items[pv]]); xe(e);
+        } else if (reg != IR_NONE) {
             xb(e); xs(e, "movq "); xs(e, x6_r8[x6_arg_regs[reg]]); xs(e, ", "); x6_hr(e, pv, 0); xe(e);
             e.n_spill += e.w;
             if (words == 2) { xb(e); xs(e, "movq "); xs(e, x6_r8[x6_arg_regs[reg + 1]]); xs(e, ", "); x6_hr(e, pv, 8); xe(e); e.n_spill += e.w; }
@@ -316,7 +363,6 @@ fn x6_fn(e: *x64e) -> void {
     }
     list_free(&copies);
 
-    let maxd: u32 = x6_depths(e);
     let kp: u32 = 0;   // the block's place among those kept
     r = 0;
     while (r < ir_nblks(f)) {
@@ -344,7 +390,11 @@ fn x6_fn(e: *x64e) -> void {
         while (i < e.home.len) { if (e.home.items[i] != 0) { nv += 1; } i += 1; }
         buf_str(o, "fn "); buf_append(o, &l.p.text.data[ln(l, d).text], ln(l, d).tlen);
         buf_str(o, " vregs "); buf_u32(o, nv);
-        buf_str(o, " regs 0 spills "); ir_put_u128(o, e.n_spill as u128);
+        let nr: u32 = 0;
+        i = 0;
+        while (i < X6_NCALLEE) { if ((e.used & x6_bit(i)) != 0) { nr += 1; } i += 1; }
+        buf_str(o, " regs "); buf_u32(o, nr);
+        buf_str(o, " spills "); ir_put_u128(o, e.n_spill as u128);
         buf_str(o, " reloads "); ir_put_u128(o, e.n_reload as u128);
         buf_str(o, " loads "); ir_put_u128(o, e.n_load as u128);
         buf_str(o, " stores "); ir_put_u128(o, e.n_store as u128);
@@ -408,6 +458,259 @@ fn x6_depths(e: *x64e) -> u32 {
     return maxd;
 }
 
+// ---- register allocation (X64Emitter.AllocateRegs, whose comment says why) ----
+
+fn x6_bit(i: u32) -> u32 { return (1 as u32) << i; }
+fn x6_wt(e: *x64e) -> *u64 { return e.cwt.data as *u64; }
+
+fn x6_list_del(l: *list, q: u32) -> void {
+    let i: u32 = q;
+    while (i + 1 < l.len) { l.items[i] = l.items[i + 1]; i += 1; }
+    l.len -= 1;
+}
+
+// A slot named other than as the address of a load or a store: it escapes.
+fn x6_escape(e: *x64e, v: u32) -> void {
+    if (v == IR_NONE) { return; }
+    let x: *irval = x6_v(e, v);
+    if (x.kind == IV_SLOT) { e.swidth.items[x.id] = IR_NONE; }
+}
+
+// A load or a store of type t at v.
+fn x6_access(e: *x64e, v: u32, t: u32) -> void {
+    let x: *irval = x6_v(e, v);
+    if (x.kind != IV_SLOT) { return; }
+    let n: u32 = x6_bytes(t);
+    let w: u32 = e.swidth.items[x.id];
+    if (t == IR_I128 || n != ir_slot(&e.l.f, x.id).size || (w != 0 && w != n)) { e.swidth.items[x.id] = IR_NONE; }
+    else { e.swidth.items[x.id] = n; }
+}
+
+// A new candidate, named first at pos; its number.
+fn x6_cand(e: *x64e, slot: bool, id: u32, pos: u32) -> u32 {
+    let k: u32 = e.cstart.len;
+    list_push(&e.cstart, pos);
+    list_push(&e.cend, pos);
+    buf_reserve(&e.cwt, 8);
+    e.cwt.len += 8;
+    x6_wt(e)[k] = 0;
+    if (slot) { list_push(&e.cslot, 1); } else { list_push(&e.cslot, 0); }
+    list_push(&e.cid, id);
+    return k;
+}
+
+fn x6_hit(e: *x64e, k: u32, pos: u32) -> void {
+    e.cend.items[k] = pos;
+    let w: *u64 = x6_wt(e);
+    w[k] = w[k] + e.aw;
+}
+
+fn x6_touch_reg(e: *x64e, reg: u32, ty: u32, pos: u32) -> void {
+    if (ty == IR_I128) { return; }
+    let k: u32 = e.vidx.items[reg];
+    if (k == IR_NONE) { k = x6_cand(e, false, reg, pos); e.vidx.items[reg] = k; }
+    x6_hit(e, k, pos);
+}
+
+fn x6_touch(e: *x64e, v: u32, pos: u32) -> void {
+    if (v == IR_NONE) { return; }
+    let x: *irval = x6_v(e, v);
+    if (x.kind == IV_REG) { x6_touch_reg(e, x.id, x.ty, pos); return; }
+    if (x.kind != IV_SLOT || e.swidth.items[x.id] == 0 || e.swidth.items[x.id] == IR_NONE) { return; }
+    let k: u32 = e.sidx.items[x.id];
+    if (k == IR_NONE) { k = x6_cand(e, true, x.id, pos); e.sidx.items[x.id] = k; }
+    x6_hit(e, k, pos);
+}
+
+fn x6_opnd(e: *x64e, v: u32, touch: bool, pos: u32) -> void {
+    if (touch) { x6_touch(e, v, pos); } else { x6_escape(e, v); }
+}
+
+// The values an instruction reads, in X64Emitter.Operands's order.
+fn x6_opnds(e: *x64e, i: *irins, touch: bool, pos: u32) -> void {
+    let f: *irfn = &e.l.f;
+    let op: u32 = i.op;
+    if (op == IO_TLSBASE) { return; }
+    let k: u32 = 0;
+    if (op == IO_SYSCALL) {
+        while (k < i.nargs) { x6_opnd(e, f.args.items[i.args + k * 2], touch, pos); k += 1; }
+        return;
+    }
+    x6_opnd(e, i.a, touch, pos);
+    if (op == IO_BIN || op == IO_CMP || op == IO_STORE || op == IO_COPY || op == IO_PTRADD) { x6_opnd(e, i.b, touch, pos); }
+    else if (op == IO_CALL) {
+        while (k < i.nargs) { x6_opnd(e, f.args.items[i.args + k * 2], touch, pos); k += 1; }
+        x6_opnd(e, i.b, touch, pos);
+    } else if (op == IO_ATOMIC) { x6_opnd(e, i.b, touch, pos); x6_opnd(e, i.n, touch, pos); }
+}
+
+fn x6_topnd(e: *x64e, b: *irblk, touch: bool, pos: u32) -> void {
+    let t: u32 = b.term;
+    if (t == IT_BRIF || t == IT_SWITCH || t == IT_RET || t == IT_RETAGG) { x6_opnd(e, b.ta, touch, pos); }
+}
+
+// Into e.vreg, e.sreg and e.used; after x6_depths.
+fn x6_alloc_regs(e: *x64e) -> void {
+    let f: *irfn = &e.l.f;
+    e.vreg.len = 0; e.sreg.len = 0; e.used = 0;
+    let i: u32 = 0;
+    while (i < f.nregs) { list_push(&e.vreg, IR_NONE); i += 1; }
+    i = 0;
+    while (i < ir_nslots(f)) { list_push(&e.sreg, IR_NONE); i += 1; }
+    if (!e.alloc) { return; }
+
+    e.swidth.len = 0; e.sidx.len = 0; e.vidx.len = 0;
+    i = 0;
+    while (i < ir_nslots(f)) { list_push(&e.swidth, 0); list_push(&e.sidx, IR_NONE); i += 1; }
+    i = 0;
+    while (i < f.nregs) { list_push(&e.vidx, IR_NONE); i += 1; }
+    let r: u32 = 0;
+    while (r < ir_nblks(f)) {
+        let b: *irblk = ir_blk(f, r);
+        if (b.id != IR_NONE) {
+            let j: u32 = b.first;
+            while (j < ir_blk_end(f, r)) {
+                let ins: *irins = ir_ins(f, j);
+                if (ins.op == IO_LOAD) { x6_access(e, ins.a, x6_ty(e, ins.dst)); }
+                else if (ins.op == IO_STORE) { x6_escape(e, ins.a); x6_access(e, ins.b, x6_ty(e, ins.a)); }
+                else { x6_opnds(e, ins, false, 0); }
+                j += 1;
+            }
+            x6_topnd(e, b, false, 0);
+        }
+        r += 1;
+    }
+
+    // The candidates, numbered in the order first named.
+    e.cstart.len = 0; e.cend.len = 0; e.cwt.len = 0; e.cslot.len = 0; e.cid.len = 0;
+    e.bstart.len = 0; e.bend.len = 0;
+    e.aw = 1;
+    let np: u32 = ir_nparams(f);
+    i = 0;
+    while (i < np) {
+        let p: *irparam = ir_param(f, i);
+        let t: u32 = p.ty;
+        if (p.agg > 0) { t = IR_PTR; }
+        x6_touch_reg(e, p.reg, t, 0);
+        i += 1;
+    }
+    let at: u32 = 0;
+    let kp: u32 = 0;
+    r = 0;
+    while (r < ir_nblks(f)) {
+        let b: *irblk = ir_blk(f, r);
+        if (b.id != IR_NONE) {
+            let dd: u32 = e.depth.items[kp];
+            if (dd > 7) { dd = 7; }
+            e.aw = (1 as u64) << (3 * dd);
+            kp += 1;
+            list_push(&e.bstart, at + 1);
+            let j: u32 = b.first;
+            while (j < ir_blk_end(f, r)) {
+                at += 1;
+                let ins: *irins = ir_ins(f, j);
+                x6_opnds(e, ins, true, at);
+                x6_touch(e, ins.dst, at);
+                j += 1;
+            }
+            at += 1;
+            x6_topnd(e, b, true, at);
+            list_push(&e.bend, at);
+        }
+        r += 1;
+    }
+
+    // Stretched over the loops they reach into, until nothing grows.
+    let n: u32 = e.cstart.len;
+    let grew: bool = true;
+    while (grew) {
+        grew = false;
+        let j: u32 = 0;
+        while (j < e.lend.len) {
+            if (e.lend.items[j] != IR_NONE) {
+                let ls: u32 = e.bstart.items[j];
+                let le: u32 = e.bend.items[e.lend.items[j]];
+                let k: u32 = 0;
+                while (k < n) {
+                    let s: u32 = e.cstart.items[k];
+                    let t: u32 = e.cend.items[k];
+                    if (s <= le && t >= ls && (e.cslot.items[k] != 0 || s < ls || t > le)) {
+                        if (s > ls) { e.cstart.items[k] = ls; grew = true; }
+                        if (t < le) { e.cend.items[k] = le; grew = true; }
+                    }
+                    k += 1;
+                }
+            }
+            j += 1;
+        }
+    }
+
+    // By start, ties by number: an insertion sort, which is stable.
+    e.order.len = 0;
+    let k: u32 = 0;
+    while (k < n) {
+        list_push(&e.order, 0);
+        let q: u32 = k;
+        while (q > 0 && e.cstart.items[e.order.items[q - 1]] > e.cstart.items[k]) { e.order.items[q] = e.order.items[q - 1]; q -= 1; }
+        e.order.items[q] = k;
+        k += 1;
+    }
+
+    e.cphys.len = 0;
+    k = 0;
+    while (k < n) { list_push(&e.cphys, IR_NONE); k += 1; }
+    e.active.len = 0;
+    let busy: u32 = 0;
+    let oi: u32 = 0;
+    while (oi < n) {
+        let c: u32 = e.order.items[oi];
+        oi += 1;
+        let q: u32 = 0;
+        while (q < e.active.len) {
+            let a: u32 = e.active.items[q];
+            if (e.cend.items[a] < e.cstart.items[c]) { busy = busy ^ x6_bit(e.cphys.items[a]); x6_list_del(&e.active, q); }
+            else { q += 1; }
+        }
+        let free: u32 = IR_NONE;
+        let pr: u32 = 0;
+        while (pr < X6_NCALLEE) { if ((busy & x6_bit(pr)) == 0) { free = pr; break; } pr += 1; }
+        if (free != IR_NONE) {
+            e.cphys.items[c] = free;
+            busy = busy | x6_bit(free);
+            e.used = e.used | x6_bit(free);
+            list_push(&e.active, c);
+            continue;
+        }
+        let victim: u32 = c;
+        let wt: *u64 = x6_wt(e);
+        q = 0;
+        while (q < e.active.len) { if (wt[e.active.items[q]] < wt[victim]) { victim = e.active.items[q]; } q += 1; }
+        if (victim == c) { continue; }
+        e.cphys.items[c] = e.cphys.items[victim];
+        e.cphys.items[victim] = IR_NONE;
+        q = 0;
+        while (q < e.active.len) { if (e.active.items[q] == victim) { x6_list_del(&e.active, q); break; } q += 1; }
+        list_push(&e.active, c);
+    }
+    k = 0;
+    while (k < n) {
+        let p: u32 = e.cphys.items[k];
+        if (p != IR_NONE) {
+            if (e.cslot.items[k] != 0) { e.sreg.items[e.cid.items[k]] = p; } else { e.vreg.items[e.cid.items[k]] = p; }
+        }
+        k += 1;
+    }
+}
+
+// The callee-saved registers this function used, given back before it returns.
+fn x6_restore(e: *x64e) -> void {
+    let k: u32 = 0;
+    while (k < X6_NCALLEE) {
+        if ((e.used & x6_bit(k)) != 0) { xb(e); xs(e, "movq "); x6_frame(e, e.save.items[k], 0); xs(e, ", "); xs(e, x6_c8[k]); xe(e); }
+        k += 1;
+    }
+}
+
 // ---- instructions ----
 
 fn x6_ins(e: *x64e, i: *irins) -> void {
@@ -417,7 +720,19 @@ fn x6_ins(e: *x64e, i: *irins) -> void {
     } else if (op == IO_UN) { x6_unary(e, i); }
     else if (op == IO_CMP) { x6_compare(e, i); }
     else if (op == IO_CONV) { x6_convert(e, i); }
-    else if (op == IO_LOAD) {
+    else if (op == IO_LOAD && x6_v(e, i.a).kind == IV_SLOT && e.sreg.items[x6_v(e, i.a).id] != IR_NONE) {
+        // widened as a load from memory is, so a reader sees what it saw before
+        let p: u32 = e.sreg.items[x6_v(e, i.a).id];
+        let n: u32 = x6_bytes(x6_ty(e, i.dst));
+        if (n == 1) { xb(e); xs(e, "movzbl "); xs(e, x6_c1[p]); xs(e, ", %eax"); xe(e); }
+        else if (n == 2) { xb(e); xs(e, "movzwl "); xs(e, x6_c2[p]); xs(e, ", %eax"); xe(e); }
+        else if (n == 4) { xb(e); xs(e, "movl "); xs(e, x6_c4[p]); xs(e, ", %eax"); xe(e); }
+        else { xb(e); xs(e, "movq "); xs(e, x6_c8[p]); xs(e, ", %rax"); xe(e); }
+        x6_put(e, i.dst, XR_AX);
+    } else if (op == IO_STORE && x6_v(e, i.b).kind == IV_SLOT && e.sreg.items[x6_v(e, i.b).id] != IR_NONE) {
+        x6_get(e, i.a, XR_AX);
+        xb(e); xs(e, "movq %rax, "); xs(e, x6_c8[e.sreg.items[x6_v(e, i.b).id]]); xe(e);
+    } else if (op == IO_LOAD) {
         if (x6_v(e, i.a).kind == IV_SLOT) { e.n_load += e.w; }
         x6_get(e, i.a, XR_CX);
         let t: u32 = x6_ty(e, i.dst);
@@ -786,6 +1101,7 @@ fn x6_term(e: *x64e, b: *irblk, next: u32) -> void {
             x6_get(e, b.ta, XR_AX);
             if (x6_ty(e, b.ta) == IR_I128) { x6_get_hi(e, b.ta, XR_DX); }
         }
+        x6_restore(e);
         xt(e, "leave");
         xt(e, "ret");
     } else if (b.term == IT_RETAGG) {
@@ -802,6 +1118,7 @@ fn x6_term(e: *x64e, b: *irblk, next: u32) -> void {
             xb(e); xs(e, "movq "); x6_frame(e, e.scratch, 0); xs(e, ", %rax"); xe(e);
             xb(e); xs(e, "movq "); x6_frame(e, e.scratch, 8); xs(e, ", %rdx"); xe(e);
         }
+        x6_restore(e);
         xt(e, "leave");
         xt(e, "ret");
     }

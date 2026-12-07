@@ -43,6 +43,10 @@ public class AsmCommand : Command<AsmCommand.Settings>
         [Description("as `compile --object`: every function and global exported, no entry point")]
         public bool Object { get; set; }
 
+        [CommandOption("--no-regalloc")]
+        [Description("no register allocation: every value in the frame, as before roadmap 2.8a′4c (CX_X_CODEGEN.md §2 rule 4)")]
+        public bool NoRegAlloc { get; set; }
+
         [CommandOption("--regs")]
         [Description("the register report in place of the assembly: a line per function (X64Emitter.Regs)")]
         public bool Regs { get; set; }
@@ -74,7 +78,7 @@ public class AsmCommand : Command<AsmCommand.Settings>
                 if (!fe.Diag.HasErrors && problems.Count == 0)
                 {
                     var regs = s.Regs ? new StringBuilder() : null;
-                    asm = new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Regs = regs }.Emit();
+                    asm = new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Regs = regs, Allocate = !s.NoRegAlloc }.Emit();
                     if (regs != null) asm = regs.ToString();
                 }
             }

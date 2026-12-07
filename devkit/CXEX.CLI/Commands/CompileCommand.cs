@@ -55,6 +55,10 @@ public class CompileCommand : Command<CompileCommand.Settings>
         [Description("also keep the intermediate .s next to the output")]
         public bool EmitAsm { get; set; }
 
+        [CommandOption("--no-regalloc")]
+        [Description("no register allocation: every value in the frame, as before roadmap 2.8a′4c (CX_X_CODEGEN.md §2 rule 4)")]
+        public bool NoRegAlloc { get; set; }
+
         [CommandOption("--object")]
         [Description("write a linkable object instead of a program: every function and global exported, no entry point, no link step. OUTPUT is the .o")]
         public bool Object { get; set; }
@@ -117,7 +121,7 @@ public class CompileCommand : Command<CompileCommand.Settings>
                 return 1;
             }
         }
-        string asm = diag.HasErrors ? "" : new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude }.Emit();
+        string asm = diag.HasErrors ? "" : new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Allocate = !s.NoRegAlloc }.Emit();
 
         /* Codegen reports too, and its diagnostics were being thrown away: the
            only HasErrors check was above, before the emitter had run. Anything

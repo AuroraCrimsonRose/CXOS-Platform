@@ -16,11 +16,11 @@ namespace CXEX.Lang.CodeGen;
 /// <para>It reads IR.md, never the tree: every decision about width, sign and
 /// order was made by the lowering, and all that is left here is choosing
 /// instructions. It chooses them the simplest way that is right. Every
-/// virtual register has a home in the frame, written once by the instruction
-/// that defines it, and every instruction loads its operands from homes into
-/// scratch registers (rax, rcx, rdx, rsi, rdi, r8-r11), works, and stores.
-/// No callee-saved register is ever touched, so nothing needs saving. A
-/// register allocator is an optimisation for later, on the IR.</para>
+/// instruction loads its operands into scratch registers (rax, rcx, rdx,
+/// rsi, rdi, r8-r11), works, and puts its result where its value lives: a
+/// callee-saved register when <see cref="AllocateRegs"/> gave it one (saved
+/// in the prologue, given back before each return), else a home in the
+/// frame, written once by the instruction that defines it.</para>
 ///
 /// <para>A value narrower than 64 bits is kept in the low bits of its home;
 /// the bits above are unspecified, and every instruction that could see them
@@ -65,8 +65,18 @@ public sealed class X64Emitter
        from the code. */
     public StringBuilder? Regs { get; init; }
 
+    /* Register allocation (roadmap 2.8a′4c; CX_X_CODEGEN.md §4): on by
+       default; off, every value lives in the frame as before the step, so a
+       wrong result can be bisected to the allocator (`--no-regalloc`). */
+    public bool Allocate { get; init; } = true;
+
     private static readonly string[] ArgRegs = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
     private static readonly string[] SyscallRegs = { "rdi", "rsi", "rdx", "r10", "r8" };
+    /* What the allocator hands out: System V's callee-saved registers but
+       rbp, the frame pointer. No scratch register is among them, so nothing
+       the emitter does between two uses of a value can clobber it, and a
+       call keeps them, so a value lives across one at no cost (§4.2). */
+    private static readonly string[] Callee = { "rbx", "r12", "r13", "r14", "r15" };
 
     public X64Emitter(IrModule m)
     {
@@ -174,9 +184,13 @@ public sealed class X64Emitter
         int size = 0;
         int Alloc(int n, int align) { size = Round(size + n, align); return -size; }
 
+        var ends = LoopEnds(f);
+        var depth = Depths(ends);
+        AllocateRegs(f, ends, depth);
         _slot = new int[f.Slots.Count];
-        foreach (var s in f.Slots) _slot[s.Id] = Alloc(s.Size, Math.Max(s.Align, 1));
-        void Home(IrReg r) { if (!_home.ContainsKey(r.Id)) _home[r.Id] = r.Type == IrType.I128 ? Alloc(16, 16) : Alloc(8, 8); }
+        foreach (var s in f.Slots)
+            if (_sreg[s.Id] < 0) _slot[s.Id] = Alloc(s.Size, Math.Max(s.Align, 1));
+        void Home(IrReg r) { if (!_home.ContainsKey(r.Id) && !_vreg.ContainsKey(r.Id)) _home[r.Id] = r.Type == IrType.I128 ? Alloc(16, 16) : Alloc(8, 8); }
         foreach (var r in f.ParamRegs) Home(r);
         foreach (var b in f.Blocks)
             foreach (var i in b.Instrs)
@@ -184,6 +198,9 @@ public sealed class X64Emitter
         _stage = Alloc(8 * ArgRegs.Length, 8);
         _scratch = Alloc(16, 16);
         _sret = Alloc(8, 8);
+        _save = new int[Callee.Length];
+        for (int k = 0; k < Callee.Length; k++)
+            if (_used[k]) _save[k] = Alloc(8, 8);
 
         var locs = Assign(f.Params.Select(p => (p.Type, p.AggSize)), _hasSret, out _);
         var copies = new int[f.Params.Count];
@@ -202,6 +219,8 @@ public sealed class X64Emitter
         /* Nothing calls _start: the stack is 16-aligned at entry, so after
            the push it is not, and a call from here would be misaligned. */
         if (entry) T("andq $-16, %rsp");
+        for (int k = 0; k < Callee.Length; k++)
+            if (_used[k]) T($"movq %{Callee[k]}, {_save[k]}(%rbp)");
         if (_hasSret) T($"movq %rdi, {_sret}(%rbp)");
 
         for (int i = 0; i < f.Params.Count; i++)
@@ -223,7 +242,8 @@ public sealed class X64Emitter
                 Put(r, "rax");
                 continue;
             }
-            if (loc.Reg >= 0)
+            if (loc.Reg >= 0 && _vreg.TryGetValue(r.Id, out int pr)) T($"movq %{ArgRegs[loc.Reg]}, %{Callee[pr]}");
+            else if (loc.Reg >= 0)
             {
                 T($"movq %{ArgRegs[loc.Reg]}, {H(r)}");
                 _spills += _w;
@@ -237,7 +257,6 @@ public sealed class X64Emitter
             }
         }
 
-        var depth = LoopDepths(f);
         for (int bi = 0; bi < f.Blocks.Count; bi++)
         {
             var b = f.Blocks[bi];
@@ -246,7 +265,7 @@ public sealed class X64Emitter
             foreach (var i in b.Instrs) EmitInstr(i);
             EmitTerm(b.Term!, bi + 1 < f.Blocks.Count ? f.Blocks[bi + 1].Id : -1);
         }
-        Regs?.Append($"fn {f.Name} vregs {_home.Count} regs 0 spills {_spills} reloads {_reloads} loads {_loads} stores {_stores} depth {depth.DefaultIfEmpty(0).Max()}\n");
+        Regs?.Append($"fn {f.Name} vregs {_home.Count} regs {_used.Count(u => u)} spills {_spills} reloads {_reloads} loads {_loads} stores {_stores} depth {depth.DefaultIfEmpty(0).Max()}\n");
         _w = 1; _spills = _reloads = _loads = _stores = 0;
     }
 
@@ -260,7 +279,7 @@ public sealed class X64Emitter
        containing it. X has no goto, so every back edge closes a natural loop
        whose header comes first; grouping by header keeps a `continue`, a
        second edge back to the same header, from counting as a second loop. */
-    private static int[] LoopDepths(IrFunction f)
+    private static int[] LoopEnds(IrFunction f)
     {
         var pos = new Dictionary<int, int>();
         for (int i = 0; i < f.Blocks.Count; i++) pos[f.Blocks[i].Id] = i;
@@ -272,10 +291,223 @@ public sealed class X64Emitter
                 int j = pos[t];
                 if (j <= i && i > end[j]) end[j] = i;
             }
-        var depth = new int[f.Blocks.Count];
-        for (int j = 0; j < f.Blocks.Count; j++)
+        return end;
+    }
+
+    private static int[] Depths(int[] end)
+    {
+        var depth = new int[end.Length];
+        for (int j = 0; j < end.Length; j++)
             for (int k = j; k <= end[j]; k++) depth[k]++;
         return depth;
+    }
+
+    // ---- register allocation (CX_X_CODEGEN.md §4) ----
+    private Dictionary<int, int> _vreg = null!;   // register id -> its Callee index, when it has one
+    private int[] _sreg = null!;                  // slot id -> its Callee index, or -1
+    private bool[] _used = null!;                 // per Callee register: given to some value
+    private int[] _save = null!;                  // per Callee register used: where the caller's value waits
+
+    /* What may be allocated (§4.1 (b)): a virtual register of up to 64 bits,
+       and a slot whose address never escapes: every use of it is the address
+       of a load or a store, all of one width, the slot's whole size. Anything
+       else naming the slot (a copy, a pointer add, an argument, an atomic, a
+       stored value) lets its address out, and a register would then disagree
+       with the memory that address reads: a miscompile.
+
+       Linear scan (Poletto and Sarkar, 1999): every instruction and
+       terminator is numbered in block order (the parameters are 0), and each
+       candidate's interval runs from where it is first named to where it is
+       last. An interval reaching into a loop from outside is stretched over
+       the whole loop, since the back edge carries the value round; a slot's
+       interval is stretched over any loop it touches at all, since a slot
+       can be read in one iteration before it is written in it. Repeated
+       until nothing grows, for loops inside loops. Then by start (ties by the
+       order first named) each interval takes the lowest free register, those
+       ending before it starts being freed; with none free, the interval of
+       least weight (its uses, each 8 to its loop depth) among those live and
+       the new one lives in memory instead, whole (ties: the new one). */
+    private void AllocateRegs(IrFunction f, int[] ends, int[] depth)
+    {
+        _vreg = new();
+        _sreg = new int[f.Slots.Count];
+        Array.Fill(_sreg, -1);
+        _used = new bool[Callee.Length];
+        if (!Allocate) return;
+
+        var size = new int[f.Slots.Count];
+        foreach (var s in f.Slots) size[s.Id] = s.Size;
+        var width = new int[f.Slots.Count];   // 0 not seen, -1 escapes, else every access's width
+        void Escape(IrValue? v) { if (v is IrSlotRef s) width[s.Id] = -1; }
+        void Access(IrValue v, IrType t)
+        {
+            if (v is not IrSlotRef s) return;
+            int n = t == IrType.I128 ? -1 : Bytes(t);
+            if (n != size[s.Id] || (width[s.Id] != 0 && width[s.Id] != n)) width[s.Id] = -1;
+            else width[s.Id] = n;
+        }
+        foreach (var b in f.Blocks)
+        {
+            foreach (var i in b.Instrs)
+                switch (i)
+                {
+                    case IrLoad ld: Access(ld.Addr, ld.Dst.Type); break;
+                    case IrStore st: Escape(st.Value); Access(st.Addr, TypeOf(st.Value)); break;
+                    default: foreach (var v in Operands(i)) Escape(v); break;
+                }
+            foreach (var v in TermOperands(b.Term!)) Escape(v);
+        }
+
+        // The candidates, numbered in the order first named.
+        var vIndex = new Dictionary<int, int>();
+        var sIndex = new int[f.Slots.Count];
+        Array.Fill(sIndex, -1);
+        var start = new List<int>();
+        var end = new List<int>();
+        var weight = new List<long>();
+        var isSlot = new List<bool>();
+        var id = new List<int>();
+        long w = 1;
+        void Touch(IrValue? v, int pos)
+        {
+            int k;
+            if (v is IrReg r && r.Type != IrType.I128)
+            {
+                if (!vIndex.TryGetValue(r.Id, out k))
+                {
+                    k = start.Count; vIndex[r.Id] = k;
+                    start.Add(pos); end.Add(pos); weight.Add(0); isSlot.Add(false); id.Add(r.Id);
+                }
+            }
+            else if (v is IrSlotRef s && width[s.Id] > 0)
+            {
+                k = sIndex[s.Id];
+                if (k < 0)
+                {
+                    k = start.Count; sIndex[s.Id] = k;
+                    start.Add(pos); end.Add(pos); weight.Add(0); isSlot.Add(true); id.Add(s.Id);
+                }
+            }
+            else return;
+            end[k] = pos;
+            weight[k] += w;
+        }
+        foreach (var r in f.ParamRegs) Touch(r, 0);
+        var bStart = new int[f.Blocks.Count];
+        var bEnd = new int[f.Blocks.Count];
+        int at = 0;
+        for (int bi = 0; bi < f.Blocks.Count; bi++)
+        {
+            var b = f.Blocks[bi];
+            w = 1L << (3 * Math.Min(depth[bi], 7));
+            bStart[bi] = at + 1;
+            foreach (var i in b.Instrs)
+            {
+                at++;
+                foreach (var v in Operands(i)) Touch(v, at);
+                Touch(DstOf(i), at);
+            }
+            at++;
+            foreach (var v in TermOperands(b.Term!)) Touch(v, at);
+            bEnd[bi] = at;
+        }
+
+        int n = start.Count;
+        for (bool grew = true; grew;)
+        {
+            grew = false;
+            for (int j = 0; j < ends.Length; j++)
+            {
+                if (ends[j] < 0) continue;
+                int ls = bStart[j], le = bEnd[ends[j]];
+                for (int k = 0; k < n; k++)
+                {
+                    if (start[k] > le || end[k] < ls) continue;                    // apart
+                    if (!isSlot[k] && start[k] >= ls && end[k] <= le) continue;   // a register wholly inside
+                    if (start[k] > ls) { start[k] = ls; grew = true; }
+                    if (end[k] < le) { end[k] = le; grew = true; }
+                }
+            }
+        }
+
+        // By start, ties by number: an insertion sort, which is stable.
+        var order = new int[n];
+        for (int k = 0; k < n; k++)
+        {
+            int q = k;
+            while (q > 0 && start[order[q - 1]] > start[k]) { order[q] = order[q - 1]; q--; }
+            order[q] = k;
+        }
+
+        var phys = new int[n];
+        Array.Fill(phys, -1);
+        var active = new List<int>();
+        var busy = new bool[Callee.Length];
+        foreach (int k in order)
+        {
+            for (int q = 0; q < active.Count;)
+            {
+                int a = active[q];
+                if (end[a] < start[k]) { busy[phys[a]] = false; active.RemoveAt(q); }
+                else q++;
+            }
+            int free = -1;
+            for (int r = 0; r < Callee.Length; r++) if (!busy[r]) { free = r; break; }
+            if (free >= 0)
+            {
+                phys[k] = free; busy[free] = true; _used[free] = true; active.Add(k);
+                continue;
+            }
+            int victim = k;
+            foreach (int a in active) if (weight[a] < weight[victim]) victim = a;
+            if (victim == k) continue;
+            phys[k] = phys[victim];
+            phys[victim] = -1;
+            active.Remove(victim);
+            active.Add(k);
+        }
+        for (int k = 0; k < n; k++)
+        {
+            if (phys[k] < 0) continue;
+            if (isSlot[k]) _sreg[id[k]] = phys[k];
+            else _vreg[id[k]] = phys[k];
+        }
+    }
+
+    /* The values an instruction reads, in a fixed order, the one candidates
+       are numbered in (x64.xfxn's x6_scan visits them in the same). */
+    private static IEnumerable<IrValue?> Operands(IrInstr i) => i switch
+    {
+        IrBinary x => new[] { x.A, x.B },
+        IrUnary x => new[] { x.A },
+        IrCompare x => new[] { x.A, x.B },
+        IrConvert x => new[] { x.A },
+        IrLoad x => new[] { x.Addr },
+        IrStore x => new[] { x.Value, x.Addr },
+        IrCopy x => new[] { x.Dst, x.Src },
+        IrZero x => new[] { x.Dst },
+        IrPtrAdd x => new[] { x.Base, x.Offset },
+        IrCall x => new[] { x.Callee }.Concat(x.Args.Select(a => a.Value)).Append(x.AggDst),
+        IrSyscall x => x.Args,
+        IrAtomic x => new[] { x.Addr, x.A, x.B },
+        _ => Array.Empty<IrValue?>(),
+    };
+
+    private static IEnumerable<IrValue?> TermOperands(IrTerm t) => t switch
+    {
+        IrBranch b => new[] { b.Cond },
+        IrSwitch s => new[] { s.Value },
+        IrRet r => new[] { r.Value },
+        IrRetAgg r => new[] { r.Src },
+        _ => Array.Empty<IrValue?>(),
+    };
+
+    /* The callee-saved registers this function used, given back before it
+       returns. */
+    private void Restore()
+    {
+        for (int k = 0; k < Callee.Length; k++)
+            if (_used[k]) T($"movq {_save[k]}(%rbp), %{Callee[k]}");
     }
 
     private static IEnumerable<int> Targets(IrTerm t) => t switch
@@ -311,10 +543,16 @@ public sealed class X64Emitter
     {
         switch (v)
         {
+            case IrReg r when _vreg.TryGetValue(r.Id, out int p): T($"movq %{Callee[p]}, %{reg}"); break;
             case IrReg r: T($"movq {H(r)}, %{reg}"); _reloads += _w; break;
             case IrConst c: Const((ulong)(c.Value & ulong.MaxValue), reg); break;
             case IrSym s: T($"leaq {s.Name}(%rip), %{reg}"); break;
-            case IrSlotRef s: T($"leaq {_slot[s.Id]}(%rbp), %{reg}"); break;
+            case IrSlotRef s:
+                /* AllocateRegs gives no slot whose address is taken a
+                   register; one that had one would be a miscompile. */
+                if (_sreg[s.Id] >= 0) throw new InvalidOperationException($"{_f.Name}: slot {s.Id} has a register and its address is taken");
+                T($"leaq {_slot[s.Id]}(%rbp), %{reg}");
+                break;
         }
     }
 
@@ -336,7 +574,12 @@ public sealed class X64Emitter
         else T($"movabsq ${v}, %{reg}");
     }
 
-    private void Put(IrReg d, string reg) { T($"movq %{reg}, {H(d)}"); _spills += _w; }
+    private void Put(IrReg d, string reg)
+    {
+        if (_vreg.TryGetValue(d.Id, out int p)) { T($"movq %{reg}, %{Callee[p]}"); return; }
+        T($"movq %{reg}, {H(d)}");
+        _spills += _w;
+    }
     private void PutHi(IrReg d, string reg) { T($"movq %{reg}, {H(d, 8)}"); _spills += _w; }
 
     /* A scratch register by width: R("rax", 1) is %al. */
@@ -367,6 +610,27 @@ public sealed class X64Emitter
             case IrUnary u: Unary(u); break;
             case IrCompare c: Compare(c); break;
             case IrConvert c: Convert(c); break;
+
+            case IrLoad { Addr: IrSlotRef rs } ld when _sreg[rs.Id] >= 0:
+            {
+                /* Widened as a load from memory is, so a reader sees what it
+                   saw before the step. */
+                string pr = Callee[_sreg[rs.Id]];
+                switch (Bytes(ld.Dst.Type))
+                {
+                    case 1: T($"movzbl {R(pr, 1)}, %eax"); break;
+                    case 2: T($"movzwl {R(pr, 2)}, %eax"); break;
+                    case 4: T($"movl {R(pr, 4)}, %eax"); break;
+                    default: T($"movq %{pr}, %rax"); break;
+                }
+                Put(ld.Dst, "rax");
+                break;
+            }
+
+            case IrStore { Addr: IrSlotRef rs } st when _sreg[rs.Id] >= 0:
+                Get(st.Value, "rax");
+                T($"movq %rax, %{Callee[_sreg[rs.Id]]}");
+                break;
 
             case IrLoad ld:
                 if (ld.Addr is IrSlotRef) _loads += _w;
@@ -815,6 +1079,7 @@ public sealed class X64Emitter
                     Get(r.Value, "rax");
                     if (TypeOf(r.Value) == IrType.I128) GetHi(r.Value, "rdx");
                 }
+                Restore();
                 T("leave");
                 T("ret");
                 break;
@@ -835,6 +1100,7 @@ public sealed class X64Emitter
                     T($"movq {_scratch}(%rbp), %rax");
                     T($"movq {_scratch + 8}(%rbp), %rdx");
                 }
+                Restore();
                 T("leave");
                 T("ret");
                 break;
