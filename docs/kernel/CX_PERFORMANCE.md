@@ -39,6 +39,7 @@ One full test boot (4 CPUs, `--full`), guest seconds:
 | RSA remainder | 1727 | 1050 | 676 | Knuth's Algorithm D, a word a step, in place of bit-serial reduction |
 | `-O2` | 1122 | 764 | 358 | The kernel had been at clang's -O0; signature checks were 270 s of the boot, SHA-256 about 40 s a megabyte. Gallery 200 s |
 | Boot pages poisoned | 1125 | | | Test builds fill free memory once at boot (`CX_PHYS_MEMORY.md` §3) |
+| One verification a launch | 1092 | 744 | 348 | `keyvault_trust_of` verified each image twice (once for integrity, again to find the signer); `cxex_verify_signer` answers both |
 
 The X programs are not optimised at all: the X compiler gives every value a
 stack home (`language/CX_X_CODEGEN.md`). The X tests are now two thirds of

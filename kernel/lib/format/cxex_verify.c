@@ -69,12 +69,17 @@ int cxex_verify_self(const uint8_t *file, size_t len) {
     return verify_self(file, len, &h, &sig);
 }
 
-const uint8_t *cxex_signer_key(const uint8_t *file, size_t len, uint16_t *out_len) {
+int cxex_verify_signer(const uint8_t *file, size_t len,
+                       const uint8_t **key, uint16_t *key_len) {
     struct cxex_header h;
     struct cxex_sig sig;
-    if (verify_self(file, len, &h, &sig) != CXEX_VERIFY_OK) return 0;
-    if (out_len) *out_len = sig.pubkey_len;
-    return file + sig.pubkey_file_offset;
+    if (key) *key = 0;
+    if (key_len) *key_len = 0;
+    int rc = verify_self(file, len, &h, &sig);
+    if (rc != CXEX_VERIFY_OK) return rc;
+    if (key) *key = file + sig.pubkey_file_offset;
+    if (key_len) *key_len = sig.pubkey_len;
+    return CXEX_VERIFY_OK;
 }
 
 int cxex_verify(const uint8_t *file, size_t len,

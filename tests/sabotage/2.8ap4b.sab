@@ -60,3 +60,34 @@ edit = os/executive/executive.c
 ===
     __asm__ volatile ("call *%1" : "=a"(r) : "r"(STUB(n)), "D"(a1), "S"(a2) : "memory");
 >>>
+
+# ---- One verification a launch: keyvault_trust_of verified the image, then
+# asked cxex_signer_key for the signer, which verified it all over again
+# (the whole image hashed and the RSA check twice). cxex_verify_signer does
+# both at once, so its result is now the only thing between a tampered image
+# and a trust level. ----
+
+[trust-ignores-integrity]
+# the trust decision goes on past a failed verification: a text file run by
+# path is called "unverified author" rather than refused, and reaches the
+# header parse. SYS_SPAWN's tampered .xuex stays refused even so - unverified
+# is below the publisher a user program needs - so that test stays green.
+expect = file syscalls (SYS_FILE_*) @ file syscall test failed at step 98
+edit = kernel/cpu/keyvault.c
+<<<
+    if (rc != CXEX_VERIFY_OK) return rc;    /* negative: unsigned, tampered, ... */
+===
+    (void)rc;
+>>>
+
+[signer-ignores-integrity]
+# the signer's key handed back, and OK said, whatever the check found
+expect = SYS_SPAWN verifies its image
+edit = kernel/lib/format/cxex_verify.c
+<<<
+    if (rc != CXEX_VERIFY_OK) return rc;
+    if (key) *key = file + sig.pubkey_file_offset;
+===
+    (void)rc;
+    if (key) *key = file + sig.pubkey_file_offset;
+>>>

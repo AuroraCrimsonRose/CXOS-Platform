@@ -55,11 +55,13 @@ int cxex_verify_trusted(const uint8_t *file, size_t len);
  * basis would be made blind. Returns CXEX_VERIFY_OK or a negative result. */
 int cxex_verify_self(const uint8_t *file, size_t len);
 
-/* The signer's .xkpk, carried inside the image, or NULL if the image does not
-   verify against it. The bytes live in `file` and are valid as long as it is.
-   Use it to ask WHO signed something once cxex_verify_self has established
-   that the signature holds. */
-const uint8_t *cxex_signer_key(const uint8_t *file, size_t len, uint16_t *out_len);
+/* cxex_verify_self, and on success the signer's .xkpk, carried inside the
+   image, for asking WHO signed it. `*key` points into `file` and is valid as
+   long as it is; on any failure it is NULL and the result is negative.
+   One verification answers both questions: the hash and the RSA check are
+   most of a launch's signature cost, so asking them twice doubles it. */
+int cxex_verify_signer(const uint8_t *file, size_t len,
+                       const uint8_t **key, uint16_t *key_len);
 
 /* Human-readable message for a cxex_verify result (for logging). */
 const char *cxex_verify_strerror(int result);

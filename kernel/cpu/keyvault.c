@@ -76,12 +76,10 @@ int keyvault_trust_of(const uint8_t *file, size_t len, uint64_t *signer) {
     /* INTEGRITY first, always, and against the key the image itself carries.
        Nothing below this line is worth asking until the bytes are known to be
        what the signer signed. */
-    int rc = cxex_verify_self(file, len);
-    if (rc != CXEX_VERIFY_OK) return rc;    /* negative: unsigned, tampered, ... */
-
+    const uint8_t *key = 0;
     uint16_t keylen = 0;
-    const uint8_t *key = cxex_signer_key(file, len, &keylen);
-    if (!key) return CXEX_VERIFY_BAD_KEY;
+    int rc = cxex_verify_signer(file, len, &key, &keylen);
+    if (rc != CXEX_VERIFY_OK) return rc;    /* negative: unsigned, tampered, ... */
 
     /* Of the key itself, not the image's own fingerprint field: this is what
        a title bar will name, so it is what the signature was checked with. */

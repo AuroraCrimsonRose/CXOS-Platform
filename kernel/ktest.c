@@ -1387,7 +1387,8 @@ static int test_cxex_signature(void) {
     if (keyvault_trust_of(img, (size_t)e.size, &signer) < 0)     goto done;
 
     uint16_t pklen = 0;
-    const uint8_t *pk = cxex_signer_key(img, (size_t)e.size, &pklen);
+    const uint8_t *pk = 0;
+    if (cxex_verify_signer(img, (size_t)e.size, &pk, &pklen) != CXEX_VERIFY_OK) goto done;
     if (!pk || pklen == 0) goto done;
 
     /* The signer a title bar will name is this key's, and it is not nothing. */
