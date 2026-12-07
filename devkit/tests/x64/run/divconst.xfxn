@@ -1,0 +1,470 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// Division by a constant (roadmap 2.8a′4c, language/CX_X_CODEGEN.md §5): a
+// literal divisor is a shift or a multiply by a magic number, each checked
+// against the divide instruction (the reference divides by a parameter) over
+// the dividends that break a wrong magic number: the ends of the type, the
+// multiples of the divisor next to them, and pseudo-random ones. A failure
+// returns its check: the type's base plus the divisor's index.
+// Each type's d_ and t_ list its divisors in the same order: add one to both.
+
+global MAX_u8: u8 = 255;
+global MIN_u8: u8 = 0;
+global MAX_u16: u16 = 65535;
+global MIN_u16: u16 = 0;
+global MAX_u32: u32 = 0xFFFFFFFF;
+global MIN_u32: u32 = 0;
+global MAX_u64: u64 = 0xFFFFFFFFFFFFFFFF;
+global MIN_u64: u64 = 0;
+global MAX_i8: i8 = 127;
+global MIN_i8: i8 = -128;
+global MAX_i16: i16 = 32767;
+global MIN_i16: i16 = -32768;
+global MAX_i32: i32 = 2147483647;
+global MIN_i32: i32 = -2147483648;
+global MAX_i64: i64 = 9223372036854775807;
+global MIN_i64: i64 = -9223372036854775808;
+
+fn rq_u32(x: u32, d: u32) -> u32 { return x / d; }
+fn rr_u32(x: u32, d: u32) -> u32 { return x % d; }
+fn d_u32(k: u32) -> u32 {
+    if (k == 0) { return 1; }
+    if (k == 1) { return 2; }
+    if (k == 2) { return 3; }
+    if (k == 3) { return 5; }
+    if (k == 4) { return 6; }
+    if (k == 5) { return 7; }
+    if (k == 6) { return 10; }
+    if (k == 7) { return 25; }
+    if (k == 8) { return 60; }
+    if (k == 9) { return 100; }
+    if (k == 10) { return 255; }
+    if (k == 11) { return 641; }
+    if (k == 12) { return 1000; }
+    if (k == 13) { return 4096; }
+    if (k == 14) { return 65535; }
+    if (k == 15) { return 65537; }
+    if (k == 16) { return 1000000007; }
+    if (k == 17) { return 2147483648; }
+    if (k == 18) { return 2147483649; }
+    if (k == 19) { return 4294967294; }
+    if (k == 20) { return 4294967295; }
+    return 1;
+}
+fn t_u32(k: u32, x: u32) -> bool {
+    if (k == 0) { return x / 1 == rq_u32(x, d_u32(k)) && x % 1 == rr_u32(x, d_u32(k)); }
+    if (k == 1) { return x / 2 == rq_u32(x, d_u32(k)) && x % 2 == rr_u32(x, d_u32(k)); }
+    if (k == 2) { return x / 3 == rq_u32(x, d_u32(k)) && x % 3 == rr_u32(x, d_u32(k)); }
+    if (k == 3) { return x / 5 == rq_u32(x, d_u32(k)) && x % 5 == rr_u32(x, d_u32(k)); }
+    if (k == 4) { return x / 6 == rq_u32(x, d_u32(k)) && x % 6 == rr_u32(x, d_u32(k)); }
+    if (k == 5) { return x / 7 == rq_u32(x, d_u32(k)) && x % 7 == rr_u32(x, d_u32(k)); }
+    if (k == 6) { return x / 10 == rq_u32(x, d_u32(k)) && x % 10 == rr_u32(x, d_u32(k)); }
+    if (k == 7) { return x / 25 == rq_u32(x, d_u32(k)) && x % 25 == rr_u32(x, d_u32(k)); }
+    if (k == 8) { return x / 60 == rq_u32(x, d_u32(k)) && x % 60 == rr_u32(x, d_u32(k)); }
+    if (k == 9) { return x / 100 == rq_u32(x, d_u32(k)) && x % 100 == rr_u32(x, d_u32(k)); }
+    if (k == 10) { return x / 255 == rq_u32(x, d_u32(k)) && x % 255 == rr_u32(x, d_u32(k)); }
+    if (k == 11) { return x / 641 == rq_u32(x, d_u32(k)) && x % 641 == rr_u32(x, d_u32(k)); }
+    if (k == 12) { return x / 1000 == rq_u32(x, d_u32(k)) && x % 1000 == rr_u32(x, d_u32(k)); }
+    if (k == 13) { return x / 4096 == rq_u32(x, d_u32(k)) && x % 4096 == rr_u32(x, d_u32(k)); }
+    if (k == 14) { return x / 65535 == rq_u32(x, d_u32(k)) && x % 65535 == rr_u32(x, d_u32(k)); }
+    if (k == 15) { return x / 65537 == rq_u32(x, d_u32(k)) && x % 65537 == rr_u32(x, d_u32(k)); }
+    if (k == 16) { return x / 1000000007 == rq_u32(x, d_u32(k)) && x % 1000000007 == rr_u32(x, d_u32(k)); }
+    if (k == 17) { return x / 2147483648 == rq_u32(x, d_u32(k)) && x % 2147483648 == rr_u32(x, d_u32(k)); }
+    if (k == 18) { return x / 2147483649 == rq_u32(x, d_u32(k)) && x % 2147483649 == rr_u32(x, d_u32(k)); }
+    if (k == 19) { return x / 4294967294 == rq_u32(x, d_u32(k)) && x % 4294967294 == rr_u32(x, d_u32(k)); }
+    if (k == 20) { return x / 4294967295 == rq_u32(x, d_u32(k)) && x % 4294967295 == rr_u32(x, d_u32(k)); }
+    return false;
+}
+fn c_u32() -> u32 {
+    let k: u32 = 0;
+    while (k < 21) {
+        let d: u32 = d_u32(k);
+        let q: u32 = rq_u32(MAX_u32, d);
+        let e: [24]u32 = [0, 1, 2, 3, MAX_u32, MAX_u32 - 1, MAX_u32 - 2, MIN_u32, MIN_u32 + 1, MIN_u32 + 2, d - 1, d, d + 1, d + d - 1, d + d, q * d, q * d - 1, q * d + d - 1, 0 - d, 1 - d, 0 - d - 1, rq_u32(MIN_u32, d) * d, rq_u32(MIN_u32, d) * d + 1, MAX_u32 / 2];
+        let i: u32 = 0;
+        while (i < 24) { if (!t_u32(k, e[i])) { return 1 + k; } i += 1; }
+        let s: u64 = 0x9E3779B97F4A7C15 + (k as u64);
+        i = 0;
+        while (i < 3000) {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            let x: u32 = ((s >> (i % 40)) as u32);
+            if (!t_u32(k, x) || !t_u32(k, x - (x % d))) { return 1 + k; }
+            i += 1;
+        }
+        k += 1;
+    }
+    return 0;
+}
+fn rq_u64(x: u64, d: u64) -> u64 { return x / d; }
+fn rr_u64(x: u64, d: u64) -> u64 { return x % d; }
+fn d_u64(k: u32) -> u64 {
+    if (k == 0) { return 1; }
+    if (k == 1) { return 2; }
+    if (k == 2) { return 3; }
+    if (k == 3) { return 7; }
+    if (k == 4) { return 10; }
+    if (k == 5) { return 255; }
+    if (k == 6) { return 641; }
+    if (k == 7) { return 1000000007; }
+    if (k == 8) { return 4294967296; }
+    if (k == 9) { return 4294967297; }
+    if (k == 10) { return 6700417; }
+    if (k == 11) { return 3074457345618258603; }
+    if (k == 12) { return 0x7FFFFFFFFFFFFFFF; }
+    if (k == 13) { return 0x8000000000000000; }
+    if (k == 14) { return 0x8000000000000001; }
+    if (k == 15) { return 0xFFFFFFFFFFFFFFFE; }
+    if (k == 16) { return 0xFFFFFFFFFFFFFFFF; }
+    return 1;
+}
+fn t_u64(k: u32, x: u64) -> bool {
+    if (k == 0) { return x / 1 == rq_u64(x, d_u64(k)) && x % 1 == rr_u64(x, d_u64(k)); }
+    if (k == 1) { return x / 2 == rq_u64(x, d_u64(k)) && x % 2 == rr_u64(x, d_u64(k)); }
+    if (k == 2) { return x / 3 == rq_u64(x, d_u64(k)) && x % 3 == rr_u64(x, d_u64(k)); }
+    if (k == 3) { return x / 7 == rq_u64(x, d_u64(k)) && x % 7 == rr_u64(x, d_u64(k)); }
+    if (k == 4) { return x / 10 == rq_u64(x, d_u64(k)) && x % 10 == rr_u64(x, d_u64(k)); }
+    if (k == 5) { return x / 255 == rq_u64(x, d_u64(k)) && x % 255 == rr_u64(x, d_u64(k)); }
+    if (k == 6) { return x / 641 == rq_u64(x, d_u64(k)) && x % 641 == rr_u64(x, d_u64(k)); }
+    if (k == 7) { return x / 1000000007 == rq_u64(x, d_u64(k)) && x % 1000000007 == rr_u64(x, d_u64(k)); }
+    if (k == 8) { return x / 4294967296 == rq_u64(x, d_u64(k)) && x % 4294967296 == rr_u64(x, d_u64(k)); }
+    if (k == 9) { return x / 4294967297 == rq_u64(x, d_u64(k)) && x % 4294967297 == rr_u64(x, d_u64(k)); }
+    if (k == 10) { return x / 6700417 == rq_u64(x, d_u64(k)) && x % 6700417 == rr_u64(x, d_u64(k)); }
+    if (k == 11) { return x / 3074457345618258603 == rq_u64(x, d_u64(k)) && x % 3074457345618258603 == rr_u64(x, d_u64(k)); }
+    if (k == 12) { return x / 0x7FFFFFFFFFFFFFFF == rq_u64(x, d_u64(k)) && x % 0x7FFFFFFFFFFFFFFF == rr_u64(x, d_u64(k)); }
+    if (k == 13) { return x / 0x8000000000000000 == rq_u64(x, d_u64(k)) && x % 0x8000000000000000 == rr_u64(x, d_u64(k)); }
+    if (k == 14) { return x / 0x8000000000000001 == rq_u64(x, d_u64(k)) && x % 0x8000000000000001 == rr_u64(x, d_u64(k)); }
+    if (k == 15) { return x / 0xFFFFFFFFFFFFFFFE == rq_u64(x, d_u64(k)) && x % 0xFFFFFFFFFFFFFFFE == rr_u64(x, d_u64(k)); }
+    if (k == 16) { return x / 0xFFFFFFFFFFFFFFFF == rq_u64(x, d_u64(k)) && x % 0xFFFFFFFFFFFFFFFF == rr_u64(x, d_u64(k)); }
+    return false;
+}
+fn c_u64() -> u32 {
+    let k: u32 = 0;
+    while (k < 17) {
+        let d: u64 = d_u64(k);
+        let q: u64 = rq_u64(MAX_u64, d);
+        let e: [24]u64 = [0, 1, 2, 3, MAX_u64, MAX_u64 - 1, MAX_u64 - 2, MIN_u64, MIN_u64 + 1, MIN_u64 + 2, d - 1, d, d + 1, d + d - 1, d + d, q * d, q * d - 1, q * d + d - 1, 0 - d, 1 - d, 0 - d - 1, rq_u64(MIN_u64, d) * d, rq_u64(MIN_u64, d) * d + 1, MAX_u64 / 2];
+        let i: u32 = 0;
+        while (i < 24) { if (!t_u64(k, e[i])) { return 30 + k; } i += 1; }
+        let s: u64 = 0x9E3779B97F4A7C15 + (k as u64);
+        i = 0;
+        while (i < 3000) {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            let x: u64 = ((s >> (i % 40)) as u64);
+            if (!t_u64(k, x) || !t_u64(k, x - (x % d))) { return 30 + k; }
+            i += 1;
+        }
+        k += 1;
+    }
+    return 0;
+}
+fn rq_i32(x: i32, d: i32) -> i32 { return x / d; }
+fn rr_i32(x: i32, d: i32) -> i32 { return x % d; }
+fn d_i32(k: u32) -> i32 {
+    if (k == 0) { return 1; }
+    if (k == 1) { return 2; }
+    if (k == 2) { return 3; }
+    if (k == 3) { return 5; }
+    if (k == 4) { return 7; }
+    if (k == 5) { return 10; }
+    if (k == 6) { return 255; }
+    if (k == 7) { return 641; }
+    if (k == 8) { return 1000; }
+    if (k == 9) { return 4096; }
+    if (k == 10) { return 1073741824; }
+    if (k == 11) { return 2147483647; }
+    if (k == 12) { return -2; }
+    if (k == 13) { return -3; }
+    if (k == 14) { return -7; }
+    if (k == 15) { return -10; }
+    if (k == 16) { return -4096; }
+    if (k == 17) { return -1000000007; }
+    if (k == 18) { return -2147483647; }
+    if (k == 19) { return -2147483648; }
+    return 1;
+}
+fn t_i32(k: u32, x: i32) -> bool {
+    if (k == 0) { return x / 1 == rq_i32(x, d_i32(k)) && x % 1 == rr_i32(x, d_i32(k)); }
+    if (k == 1) { return x / 2 == rq_i32(x, d_i32(k)) && x % 2 == rr_i32(x, d_i32(k)); }
+    if (k == 2) { return x / 3 == rq_i32(x, d_i32(k)) && x % 3 == rr_i32(x, d_i32(k)); }
+    if (k == 3) { return x / 5 == rq_i32(x, d_i32(k)) && x % 5 == rr_i32(x, d_i32(k)); }
+    if (k == 4) { return x / 7 == rq_i32(x, d_i32(k)) && x % 7 == rr_i32(x, d_i32(k)); }
+    if (k == 5) { return x / 10 == rq_i32(x, d_i32(k)) && x % 10 == rr_i32(x, d_i32(k)); }
+    if (k == 6) { return x / 255 == rq_i32(x, d_i32(k)) && x % 255 == rr_i32(x, d_i32(k)); }
+    if (k == 7) { return x / 641 == rq_i32(x, d_i32(k)) && x % 641 == rr_i32(x, d_i32(k)); }
+    if (k == 8) { return x / 1000 == rq_i32(x, d_i32(k)) && x % 1000 == rr_i32(x, d_i32(k)); }
+    if (k == 9) { return x / 4096 == rq_i32(x, d_i32(k)) && x % 4096 == rr_i32(x, d_i32(k)); }
+    if (k == 10) { return x / 1073741824 == rq_i32(x, d_i32(k)) && x % 1073741824 == rr_i32(x, d_i32(k)); }
+    if (k == 11) { return x / 2147483647 == rq_i32(x, d_i32(k)) && x % 2147483647 == rr_i32(x, d_i32(k)); }
+    if (k == 12) { return x / -2 == rq_i32(x, d_i32(k)) && x % -2 == rr_i32(x, d_i32(k)); }
+    if (k == 13) { return x / -3 == rq_i32(x, d_i32(k)) && x % -3 == rr_i32(x, d_i32(k)); }
+    if (k == 14) { return x / -7 == rq_i32(x, d_i32(k)) && x % -7 == rr_i32(x, d_i32(k)); }
+    if (k == 15) { return x / -10 == rq_i32(x, d_i32(k)) && x % -10 == rr_i32(x, d_i32(k)); }
+    if (k == 16) { return x / -4096 == rq_i32(x, d_i32(k)) && x % -4096 == rr_i32(x, d_i32(k)); }
+    if (k == 17) { return x / -1000000007 == rq_i32(x, d_i32(k)) && x % -1000000007 == rr_i32(x, d_i32(k)); }
+    if (k == 18) { return x / -2147483647 == rq_i32(x, d_i32(k)) && x % -2147483647 == rr_i32(x, d_i32(k)); }
+    if (k == 19) { return x / -2147483648 == rq_i32(x, d_i32(k)) && x % -2147483648 == rr_i32(x, d_i32(k)); }
+    return false;
+}
+fn c_i32() -> u32 {
+    let k: u32 = 0;
+    while (k < 20) {
+        let d: i32 = d_i32(k);
+        let q: i32 = rq_i32(MAX_i32, d);
+        let e: [24]i32 = [0, 1, 2, 3, MAX_i32, MAX_i32 - 1, MAX_i32 - 2, MIN_i32, MIN_i32 + 1, MIN_i32 + 2, d - 1, d, d + 1, d + d - 1, d + d, q * d, q * d - 1, q * d + d - 1, 0 - d, 1 - d, 0 - d - 1, rq_i32(MIN_i32, d) * d, rq_i32(MIN_i32, d) * d + 1, MAX_i32 / 2];
+        let i: u32 = 0;
+        while (i < 24) { if (!t_i32(k, e[i])) { return 60 + k; } i += 1; }
+        let s: u64 = 0x9E3779B97F4A7C15 + (k as u64);
+        i = 0;
+        while (i < 3000) {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            let x: i32 = ((s >> (i % 40)) as i32);
+            if (!t_i32(k, x) || !t_i32(k, x - (x % d))) { return 60 + k; }
+            i += 1;
+        }
+        k += 1;
+    }
+    return 0;
+}
+fn rq_i64(x: i64, d: i64) -> i64 { return x / d; }
+fn rr_i64(x: i64, d: i64) -> i64 { return x % d; }
+fn d_i64(k: u32) -> i64 {
+    if (k == 0) { return 1; }
+    if (k == 1) { return 2; }
+    if (k == 2) { return 3; }
+    if (k == 3) { return 5; }
+    if (k == 4) { return 7; }
+    if (k == 5) { return 10; }
+    if (k == 6) { return 255; }
+    if (k == 7) { return 641; }
+    if (k == 8) { return 1000000007; }
+    if (k == 9) { return 4294967296; }
+    if (k == 10) { return 6148914691236517205; }
+    if (k == 11) { return 4611686018427387904; }
+    if (k == 12) { return 9223372036854775807; }
+    if (k == 13) { return -2; }
+    if (k == 14) { return -3; }
+    if (k == 15) { return -7; }
+    if (k == 16) { return -1000000007; }
+    if (k == 17) { return -4294967296; }
+    if (k == 18) { return -9223372036854775807; }
+    if (k == 19) { return -9223372036854775808; }
+    return 1;
+}
+fn t_i64(k: u32, x: i64) -> bool {
+    if (k == 0) { return x / 1 == rq_i64(x, d_i64(k)) && x % 1 == rr_i64(x, d_i64(k)); }
+    if (k == 1) { return x / 2 == rq_i64(x, d_i64(k)) && x % 2 == rr_i64(x, d_i64(k)); }
+    if (k == 2) { return x / 3 == rq_i64(x, d_i64(k)) && x % 3 == rr_i64(x, d_i64(k)); }
+    if (k == 3) { return x / 5 == rq_i64(x, d_i64(k)) && x % 5 == rr_i64(x, d_i64(k)); }
+    if (k == 4) { return x / 7 == rq_i64(x, d_i64(k)) && x % 7 == rr_i64(x, d_i64(k)); }
+    if (k == 5) { return x / 10 == rq_i64(x, d_i64(k)) && x % 10 == rr_i64(x, d_i64(k)); }
+    if (k == 6) { return x / 255 == rq_i64(x, d_i64(k)) && x % 255 == rr_i64(x, d_i64(k)); }
+    if (k == 7) { return x / 641 == rq_i64(x, d_i64(k)) && x % 641 == rr_i64(x, d_i64(k)); }
+    if (k == 8) { return x / 1000000007 == rq_i64(x, d_i64(k)) && x % 1000000007 == rr_i64(x, d_i64(k)); }
+    if (k == 9) { return x / 4294967296 == rq_i64(x, d_i64(k)) && x % 4294967296 == rr_i64(x, d_i64(k)); }
+    if (k == 10) { return x / 6148914691236517205 == rq_i64(x, d_i64(k)) && x % 6148914691236517205 == rr_i64(x, d_i64(k)); }
+    if (k == 11) { return x / 4611686018427387904 == rq_i64(x, d_i64(k)) && x % 4611686018427387904 == rr_i64(x, d_i64(k)); }
+    if (k == 12) { return x / 9223372036854775807 == rq_i64(x, d_i64(k)) && x % 9223372036854775807 == rr_i64(x, d_i64(k)); }
+    if (k == 13) { return x / -2 == rq_i64(x, d_i64(k)) && x % -2 == rr_i64(x, d_i64(k)); }
+    if (k == 14) { return x / -3 == rq_i64(x, d_i64(k)) && x % -3 == rr_i64(x, d_i64(k)); }
+    if (k == 15) { return x / -7 == rq_i64(x, d_i64(k)) && x % -7 == rr_i64(x, d_i64(k)); }
+    if (k == 16) { return x / -1000000007 == rq_i64(x, d_i64(k)) && x % -1000000007 == rr_i64(x, d_i64(k)); }
+    if (k == 17) { return x / -4294967296 == rq_i64(x, d_i64(k)) && x % -4294967296 == rr_i64(x, d_i64(k)); }
+    if (k == 18) { return x / -9223372036854775807 == rq_i64(x, d_i64(k)) && x % -9223372036854775807 == rr_i64(x, d_i64(k)); }
+    if (k == 19) { return x / -9223372036854775808 == rq_i64(x, d_i64(k)) && x % -9223372036854775808 == rr_i64(x, d_i64(k)); }
+    return false;
+}
+fn c_i64() -> u32 {
+    let k: u32 = 0;
+    while (k < 20) {
+        let d: i64 = d_i64(k);
+        let q: i64 = rq_i64(MAX_i64, d);
+        let e: [24]i64 = [0, 1, 2, 3, MAX_i64, MAX_i64 - 1, MAX_i64 - 2, MIN_i64, MIN_i64 + 1, MIN_i64 + 2, d - 1, d, d + 1, d + d - 1, d + d, q * d, q * d - 1, q * d + d - 1, 0 - d, 1 - d, 0 - d - 1, rq_i64(MIN_i64, d) * d, rq_i64(MIN_i64, d) * d + 1, MAX_i64 / 2];
+        let i: u32 = 0;
+        while (i < 24) { if (!t_i64(k, e[i])) { return 90 + k; } i += 1; }
+        let s: u64 = 0x9E3779B97F4A7C15 + (k as u64);
+        i = 0;
+        while (i < 3000) {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            let x: i64 = ((s >> (i % 40)) as i64);
+            if (!t_i64(k, x) || !t_i64(k, x - (x % d))) { return 90 + k; }
+            i += 1;
+        }
+        k += 1;
+    }
+    return 0;
+}
+fn rq_u8(x: u8, d: u8) -> u8 { return x / d; }
+fn rr_u8(x: u8, d: u8) -> u8 { return x % d; }
+fn d_u8(k: u32) -> u8 {
+    if (k == 0) { return 1; }
+    if (k == 1) { return 2; }
+    if (k == 2) { return 3; }
+    if (k == 3) { return 7; }
+    if (k == 4) { return 10; }
+    if (k == 5) { return 255; }
+    return 1;
+}
+fn t_u8(k: u32, x: u8) -> bool {
+    if (k == 0) { return x / 1 == rq_u8(x, d_u8(k)) && x % 1 == rr_u8(x, d_u8(k)); }
+    if (k == 1) { return x / 2 == rq_u8(x, d_u8(k)) && x % 2 == rr_u8(x, d_u8(k)); }
+    if (k == 2) { return x / 3 == rq_u8(x, d_u8(k)) && x % 3 == rr_u8(x, d_u8(k)); }
+    if (k == 3) { return x / 7 == rq_u8(x, d_u8(k)) && x % 7 == rr_u8(x, d_u8(k)); }
+    if (k == 4) { return x / 10 == rq_u8(x, d_u8(k)) && x % 10 == rr_u8(x, d_u8(k)); }
+    if (k == 5) { return x / 255 == rq_u8(x, d_u8(k)) && x % 255 == rr_u8(x, d_u8(k)); }
+    return false;
+}
+fn c_u8() -> u32 {
+    let k: u32 = 0;
+    while (k < 6) {
+        let d: u8 = d_u8(k);
+        let q: u8 = rq_u8(MAX_u8, d);
+        let e: [24]u8 = [0, 1, 2, 3, MAX_u8, MAX_u8 - 1, MAX_u8 - 2, MIN_u8, MIN_u8 + 1, MIN_u8 + 2, d - 1, d, d + 1, d + d - 1, d + d, q * d, q * d - 1, q * d + d - 1, 0 - d, 1 - d, 0 - d - 1, rq_u8(MIN_u8, d) * d, rq_u8(MIN_u8, d) * d + 1, MAX_u8 / 2];
+        let i: u32 = 0;
+        while (i < 24) { if (!t_u8(k, e[i])) { return 130 + k; } i += 1; }
+        let s: u64 = 0x9E3779B97F4A7C15 + (k as u64);
+        i = 0;
+        while (i < 3000) {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            let x: u8 = ((s >> (i % 40)) as u8);
+            if (!t_u8(k, x) || !t_u8(k, x - (x % d))) { return 130 + k; }
+            i += 1;
+        }
+        k += 1;
+    }
+    return 0;
+}
+fn rq_u16(x: u16, d: u16) -> u16 { return x / d; }
+fn rr_u16(x: u16, d: u16) -> u16 { return x % d; }
+fn d_u16(k: u32) -> u16 {
+    if (k == 0) { return 3; }
+    if (k == 1) { return 7; }
+    if (k == 2) { return 1000; }
+    if (k == 3) { return 65535; }
+    return 1;
+}
+fn t_u16(k: u32, x: u16) -> bool {
+    if (k == 0) { return x / 3 == rq_u16(x, d_u16(k)) && x % 3 == rr_u16(x, d_u16(k)); }
+    if (k == 1) { return x / 7 == rq_u16(x, d_u16(k)) && x % 7 == rr_u16(x, d_u16(k)); }
+    if (k == 2) { return x / 1000 == rq_u16(x, d_u16(k)) && x % 1000 == rr_u16(x, d_u16(k)); }
+    if (k == 3) { return x / 65535 == rq_u16(x, d_u16(k)) && x % 65535 == rr_u16(x, d_u16(k)); }
+    return false;
+}
+fn c_u16() -> u32 {
+    let k: u32 = 0;
+    while (k < 4) {
+        let d: u16 = d_u16(k);
+        let q: u16 = rq_u16(MAX_u16, d);
+        let e: [24]u16 = [0, 1, 2, 3, MAX_u16, MAX_u16 - 1, MAX_u16 - 2, MIN_u16, MIN_u16 + 1, MIN_u16 + 2, d - 1, d, d + 1, d + d - 1, d + d, q * d, q * d - 1, q * d + d - 1, 0 - d, 1 - d, 0 - d - 1, rq_u16(MIN_u16, d) * d, rq_u16(MIN_u16, d) * d + 1, MAX_u16 / 2];
+        let i: u32 = 0;
+        while (i < 24) { if (!t_u16(k, e[i])) { return 140 + k; } i += 1; }
+        let s: u64 = 0x9E3779B97F4A7C15 + (k as u64);
+        i = 0;
+        while (i < 3000) {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            let x: u16 = ((s >> (i % 40)) as u16);
+            if (!t_u16(k, x) || !t_u16(k, x - (x % d))) { return 140 + k; }
+            i += 1;
+        }
+        k += 1;
+    }
+    return 0;
+}
+fn rq_i8(x: i8, d: i8) -> i8 { return x / d; }
+fn rr_i8(x: i8, d: i8) -> i8 { return x % d; }
+fn d_i8(k: u32) -> i8 {
+    if (k == 0) { return 3; }
+    if (k == 1) { return -7; }
+    if (k == 2) { return 100; }
+    if (k == 3) { return -128; }
+    return 1;
+}
+fn t_i8(k: u32, x: i8) -> bool {
+    if (k == 0) { return x / 3 == rq_i8(x, d_i8(k)) && x % 3 == rr_i8(x, d_i8(k)); }
+    if (k == 1) { return x / -7 == rq_i8(x, d_i8(k)) && x % -7 == rr_i8(x, d_i8(k)); }
+    if (k == 2) { return x / 100 == rq_i8(x, d_i8(k)) && x % 100 == rr_i8(x, d_i8(k)); }
+    if (k == 3) { return x / -128 == rq_i8(x, d_i8(k)) && x % -128 == rr_i8(x, d_i8(k)); }
+    return false;
+}
+fn c_i8() -> u32 {
+    let k: u32 = 0;
+    while (k < 4) {
+        let d: i8 = d_i8(k);
+        let q: i8 = rq_i8(MAX_i8, d);
+        let e: [24]i8 = [0, 1, 2, 3, MAX_i8, MAX_i8 - 1, MAX_i8 - 2, MIN_i8, MIN_i8 + 1, MIN_i8 + 2, d - 1, d, d + 1, d + d - 1, d + d, q * d, q * d - 1, q * d + d - 1, 0 - d, 1 - d, 0 - d - 1, rq_i8(MIN_i8, d) * d, rq_i8(MIN_i8, d) * d + 1, MAX_i8 / 2];
+        let i: u32 = 0;
+        while (i < 24) { if (!t_i8(k, e[i])) { return 150 + k; } i += 1; }
+        let s: u64 = 0x9E3779B97F4A7C15 + (k as u64);
+        i = 0;
+        while (i < 3000) {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            let x: i8 = ((s >> (i % 40)) as i8);
+            if (!t_i8(k, x) || !t_i8(k, x - (x % d))) { return 150 + k; }
+            i += 1;
+        }
+        k += 1;
+    }
+    return 0;
+}
+fn rq_i16(x: i16, d: i16) -> i16 { return x / d; }
+fn rr_i16(x: i16, d: i16) -> i16 { return x % d; }
+fn d_i16(k: u32) -> i16 {
+    if (k == 0) { return 3; }
+    if (k == 1) { return -10; }
+    if (k == 2) { return 1000; }
+    if (k == 3) { return -32768; }
+    return 1;
+}
+fn t_i16(k: u32, x: i16) -> bool {
+    if (k == 0) { return x / 3 == rq_i16(x, d_i16(k)) && x % 3 == rr_i16(x, d_i16(k)); }
+    if (k == 1) { return x / -10 == rq_i16(x, d_i16(k)) && x % -10 == rr_i16(x, d_i16(k)); }
+    if (k == 2) { return x / 1000 == rq_i16(x, d_i16(k)) && x % 1000 == rr_i16(x, d_i16(k)); }
+    if (k == 3) { return x / -32768 == rq_i16(x, d_i16(k)) && x % -32768 == rr_i16(x, d_i16(k)); }
+    return false;
+}
+fn c_i16() -> u32 {
+    let k: u32 = 0;
+    while (k < 4) {
+        let d: i16 = d_i16(k);
+        let q: i16 = rq_i16(MAX_i16, d);
+        let e: [24]i16 = [0, 1, 2, 3, MAX_i16, MAX_i16 - 1, MAX_i16 - 2, MIN_i16, MIN_i16 + 1, MIN_i16 + 2, d - 1, d, d + 1, d + d - 1, d + d, q * d, q * d - 1, q * d + d - 1, 0 - d, 1 - d, 0 - d - 1, rq_i16(MIN_i16, d) * d, rq_i16(MIN_i16, d) * d + 1, MAX_i16 / 2];
+        let i: u32 = 0;
+        while (i < 24) { if (!t_i16(k, e[i])) { return 160 + k; } i += 1; }
+        let s: u64 = 0x9E3779B97F4A7C15 + (k as u64);
+        i = 0;
+        while (i < 3000) {
+            s = s * 6364136223846793005 + 1442695040888963407;
+            let x: i16 = ((s >> (i % 40)) as i16);
+            if (!t_i16(k, x) || !t_i16(k, x - (x % d))) { return 160 + k; }
+            i += 1;
+        }
+        k += 1;
+    }
+    return 0;
+}
+// A signed -1 keeps the divide (MIN / -1 must still trap, so it is not
+// tried here): the rest of its results, checked as the others are.
+fn c_minus1() -> u32 {
+    let a: [6]i64 = [0, 1, -1, 7, -9223372036854775807, 9223372036854775807];
+    let i: u32 = 0;
+    while (i < 6) {
+        let x: i64 = a[i];
+        if (x / -1 != rq_i64(x, -1) || x % -1 != 0) { return 200 + i; }
+        let y: i32 = x as i32;
+        if (y != -2147483647 - 1 && (y / -1 != rq_i32(y, -1) || y % -1 != 0)) { return 210 + i; }
+        i += 1;
+    }
+    return 0;
+}
+
+fn main() -> i32 {
+    let r: u32 = c_u32();
+    if (r == 0) { r = c_u64(); }
+    if (r == 0) { r = c_i32(); }
+    if (r == 0) { r = c_i64(); }
+    if (r == 0) { r = c_u8(); }
+    if (r == 0) { r = c_u16(); }
+    if (r == 0) { r = c_i8(); }
+    if (r == 0) { r = c_i16(); }
+    if (r == 0) { r = c_minus1(); }
+    return r as i32;
+}

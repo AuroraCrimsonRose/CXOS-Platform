@@ -235,6 +235,38 @@ public class X64BackEndTests
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(body, @"leaq -\d+\(%rbp\)").Count);   // y's store, &y, y's load
     }
 
+    /* Division by a constant (2.8a′4c; CX_X_CODEGEN.md §5) is a shift or a
+       multiply: no divide instruction is left for a literal divisor, except
+       0 (it must still fault) and a signed -1 (its overflow must still
+       trap). x64/run/divconst.xfxn runs the results against the divide;
+       here the choice is pinned, with two magic numbers any reference
+       gives: u64 / 7 needs 65 bits (the add form, shift 2), i32 / 7 is
+       0x92492493 at 2^34. */
+    [Fact]
+    public void A_constant_divisor_is_a_multiply_not_a_divide()
+    {
+        const string src =
+            "fn u7(x: u64) -> u64 { return x / 7; }\n" +
+            "fn s7(x: i32) -> i32 { return x / 7; }\n" +
+            "fn many(x: u32, y: i64, z: u8, w: i16) -> u64 { return ((x / 255 + x % 1000 + x / 4096 + x % 65536) as u64) + " +
+            "((y / -3 + y % 1000000007 + y / 4611686018427387904 + y % -9223372036854775807) as u64) + ((z / 3 + z % 10) as u64) + ((w / -10) as u64); }\n" +
+            "fn zero(x: u32) -> u32 { return x / 0; }\n" +
+            "fn minus(x: i64) -> i64 { return x / -1; }\n" +
+            "fn _start() -> void { }\n";
+        var (_, ir) = Lower(src, XTarget.X86_64);
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false }.Emit();
+        string Body(string f) { int at = asm.IndexOf(f + ":\n", StringComparison.Ordinal); return asm[at..asm.IndexOf(".text", at, StringComparison.Ordinal)]; }
+        var div = new System.Text.RegularExpressions.Regex(@"\bi?div[lq]\b");
+
+        foreach (string f in new[] { "u7", "s7", "many" })
+            Assert.False(div.IsMatch(Body(f)), $"{f} still divides:\n{Body(f)}");
+        Assert.Contains("divl %ecx", Body("zero"));
+        Assert.Contains("idivq %rcx", Body("minus"));
+        Assert.Contains("    movabsq $2635249153387078803, %rcx\n    mulq %rcx\n", Body("u7"));
+        Assert.Contains("    shrq $2, %rax\n", Body("u7"));
+        Assert.Contains("    movl $2454267027, %ecx\n    imulq %rcx, %rax\n    sarq $34, %rax\n", Body("s7"));
+    }
+
     /* x86_32 has no back end since roadmap step 6d3c: `compile` and `asm`
        refuse it by name rather than emitting anything, and a dump verb with
        no --target works for x86-64. `cxk ir` shows the default, since it

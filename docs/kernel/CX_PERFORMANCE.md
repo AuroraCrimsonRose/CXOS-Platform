@@ -43,6 +43,7 @@ One full test boot (4 CPUs, `--full`), guest seconds:
 | SHA-256 unrolled | 1084 | 739 | 344 | Signature checks measured first: 35.6 s, 28.7 s of it SHA-256 at ~70 instructions a byte; now ~46 (blocks hashed in place, rounds unrolled, rotates nested). RSA is 0.14 s a check |
 | Verified images remembered | 1075 | 729 | 346 | A launch by path does not hash a file again that nothing has written since it was verified (`cpu/vcache.h`); at most ~11 s was repeat launches |
 | X register allocation | 1034 | 698 | 336 | Linear scan over rbx and r12 to r15 (`language/CX_X_CODEGEN.md` §3.2): homes over the tree 158516 to 68015, weighted slot loads to three eighths. Every operation still goes through rax and rcx, and loops wanting more than five registers still spill |
+| Division by a constant | 1035 | 700 | 335 | A literal divisor is a multiply and a shift (`language/CX_X_CODEGEN.md` §3.3), the blend's `/ 255` among them. Invisible here by construction: `-icount` charges every instruction the same, so a `div` (tens of cycles on the FX-8350) costs one tick and its three to six replacements cost more. Guest time cannot show a latency win; only the rig can |
 
 The X compiler allocates only the callee-saved registers and does no other
 optimisation (`language/CX_X_CODEGEN.md`). The X tests are two thirds of the

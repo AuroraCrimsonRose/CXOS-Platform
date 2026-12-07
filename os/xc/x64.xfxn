@@ -805,10 +805,171 @@ fn x6_extend(e: *x64e, r: u32, n: u32, signed: bool) -> void {
     xs(e, x6_reg(r, n)); xs(e, ", "); xs(e, x6_reg(r, 4)); xe(e);
 }
 
+/* Division by a constant: X64Emitter.DivByConst (language/CX_X_CODEGEN.md §5),
+   whose comment has the bound. x in rax; the quotient or remainder is left
+   there. False, with nothing emitted, for 0 (its fault) and a signed -1 (its
+   overflow trap). */
+fn x6_div_const(e: *x64e, op: u32, n: u32, k: u128) -> bool {
+    let signed: bool = op == IB_SDIV || op == IB_SREM;
+    let rem: bool = op == IB_SREM || op == IB_UREM;
+    let bits: u32 = n * 8;
+    let raw: u64 = (k & 0xFFFFFFFFFFFFFFFF) as u64;
+    let sd: i64 = raw as i64;
+    if (bits < 64) {
+        raw = raw & (((1 as u64) << bits) - 1);
+        sd = ((raw << (64 - bits)) as i64) >> (64 - bits);
+    }
+    if (raw == 0 || (signed && sd == -1)) { return false; }
+    let d: u64 = raw;   // |d|: 2^63 for the most negative
+    if (signed && sd < 0) { d = 0 - (sd as u64); } else if (signed) { d = sd as u64; }
+    let pow2: bool = (d & (d - 1)) == 0;
+    let w: u32 = 32;
+    if (n == 8) { w = 64; }
+
+    if (n < 4) { x6_extend(e, XR_AX, n, signed); }
+    if (signed && n <= 4) { xt(e, "cltq"); }
+    else if (!signed && n == 4) { xt(e, "movl %eax, %eax"); }
+
+    if (d == 1) {
+        if (rem) { xt(e, "xorl %eax, %eax"); }   // a signed -1 never comes here
+        return true;
+    }
+    if (pow2 && !signed) {
+        if (!rem) { x_imm(e, "shrq $", x6_ctz(d), ", %rax"); }
+        else if (d - 1 <= 0x7FFFFFFF) { x_imm(e, "andq $", (d - 1) as u32, ", %rax"); }
+        else { x6_const(e, (d - 1) as u128, XR_CX); xt(e, "andq %rcx, %rax"); }
+        return true;
+    }
+
+    let kept: bool = rem || signed;   // x in rsi, for the remainder and the corrections
+    if (kept) { xt(e, "movq %rax, %rsi"); }
+    if (pow2) {
+        // a negative x is biased by |d| - 1 so the shift rounds to zero
+        let s: u32 = x6_ctz(d);
+        if (s == 1) { xt(e, "movq %rax, %rdx"); xt(e, "shrq $63, %rdx"); }
+        else { xt(e, "cqto"); x_imm(e, "shrq $", 64 - s, ", %rdx"); }
+        xt(e, "addq %rdx, %rax");
+        x_imm(e, "sarq $", s, ", %rax");
+    } else if (!signed) { x6_udiv_magic(e, d, w, kept); }
+    else { x6_sdiv_magic(e, d, w); }
+    if (signed && sd < 0) { xt(e, "negq %rax"); }
+
+    if (rem) {
+        // d as a 64-bit value, so q·d and the remainder are exact
+        let by: u64 = raw;
+        if (signed) { by = sd as u64; }
+        // by fits a sign-extended imm32; tested unsigned, as a literal below
+        // -2^31 + 1 is typed u32 today and would compare unsigned
+        if (by + 0x80000000 <= 0xFFFFFFFF) { xb(e); xs(e, "imulq $"); xn(e, by as i32); xs(e, ", %rax, %rax"); xe(e); }
+        else { x6_const(e, by as u128, XR_CX); xt(e, "imulq %rcx, %rax"); }
+        xt(e, "subq %rax, %rsi");
+        xt(e, "movq %rsi, %rax");
+    }
+    return true;
+}
+
+// m = ceil(2^p / d), and its excess m·d - 2^p into *ex, for p <= 127.
+fn x6_magic(p: u32, d: u64, ex: *u128) -> u128 {
+    let t: u128 = (1 as u128) << p;
+    let r: u128 = t % (d as u128);
+    if (r == 0) { *ex = 0; return t / (d as u128); }
+    *ex = (d as u128) - r;
+    return t / (d as u128) + 1;
+}
+
+// ceil(log2 d) for d >= 2, and the trailing zeros of d != 0.
+fn x6_clog2(d: u64) -> u32 { let v: u64 = d - 1; let n: u32 = 0; while (v != 0) { n += 1; v = v >> 1; } return n; }
+fn x6_ctz(d: u64) -> u32 { let v: u64 = d; let n: u32 = 0; while ((v & 1) == 0) { n += 1; v = v >> 1; } return n; }
+
+// X64Emitter.UDivMagic: x zero-extended in rax (and rsi when kept), d >= 3
+// and no power of two.
+fn x6_udiv_magic(e: *x64e, d: u64, bits: u32, kept: bool) -> void {
+    if (d > (1 as u64) << 63) {
+        x6_const(e, d as u128, XR_CX);
+        xt(e, "cmpq %rcx, %rax");
+        xt(e, "setae %al");
+        xt(e, "movzbl %al, %eax");
+        return;
+    }
+    let p: u32 = x6_clog2(d);
+    let ex: u128 = 0;
+    let s: u32 = 0;
+    while (s <= p) {
+        let m: u128 = x6_magic(64 + s, d, &ex);
+        if (m <= 0xFFFFFFFFFFFFFFFF && ex <= (1 as u128) << (64 + s - bits)) {
+            x6_const(e, m, XR_CX);
+            xt(e, "mulq %rcx");
+            if (s > 0) { x_imm(e, "shrq $", s, ", %rdx"); }
+            xt(e, "movq %rdx, %rax");
+            return;
+        }
+        s += 1;
+    }
+    let big: u128 = x6_magic(64 + p, d, &ex);
+    if (!kept) { xt(e, "movq %rax, %rsi"); }
+    x6_const(e, big & 0xFFFFFFFFFFFFFFFF, XR_CX);
+    xt(e, "mulq %rcx");
+    xt(e, "movq %rsi, %rax");
+    xt(e, "subq %rdx, %rax");
+    xt(e, "shrq $1, %rax");
+    xt(e, "addq %rdx, %rax");
+    x_imm(e, "shrq $", p - 1, ", %rax");
+}
+
+// X64Emitter.SDivMagic: x sign-extended in rax and rsi, |d| >= 3 and no
+// power of two; floor(m·x / 2^E) + (x < 0) into rax.
+fn x6_sdiv_magic(e: *x64e, d: u64, bits: u32) -> void {
+    let l: u32 = x6_clog2(d);
+    let ex: u128 = 0;
+    let found: bool = false;
+    let s: u32 = 0;
+    if (bits == 32) {
+        while (s <= l && !found) {
+            let m: u128 = x6_magic(31 + s, d, &ex);
+            if (m < (1 as u128) << 32 && ex <= (1 as u128) << s) {
+                if (m <= 0x7FFFFFFF) { x_imm(e, "imulq $", m as u32, ", %rax, %rax"); }
+                else { x6_const(e, m, XR_CX); xt(e, "imulq %rcx, %rax"); }
+                x_imm(e, "sarq $", 31 + s, ", %rax");
+                found = true;
+            }
+            s += 1;
+        }
+    } else {
+        s = 1;
+        while (s <= l && !found) {
+            let m: u128 = x6_magic(63 + s, d, &ex);
+            if (m < (1 as u128) << 63 && ex <= (1 as u128) << s) {
+                x6_const(e, m, XR_CX);
+                xt(e, "imulq %rcx");
+                if (s > 1) { x_imm(e, "sarq $", s - 1, ", %rdx"); }
+                found = true;
+            }
+            s += 1;
+        }
+        if (!found) {
+            x6_const(e, x6_magic(63 + l, d, &ex), XR_CX);
+            xt(e, "imulq %rcx");
+            xt(e, "addq %rsi, %rdx");
+            if (l > 1) { x_imm(e, "sarq $", l - 1, ", %rdx"); }
+            found = true;
+        }
+        xt(e, "movq %rdx, %rax");
+    }
+    if (!found) { err_str("xc: no magic number for a division\n"); sys_exit(70); }
+    xt(e, "movq %rsi, %rdx");
+    xt(e, "shrq $63, %rdx");
+    xt(e, "addq %rdx, %rax");
+}
+
 fn x6_binary(e: *x64e, b: *irins) -> void {
     let n: u32 = x6_bytes(x6_ty(e, b.dst));
     let op: u32 = b.sub;
     x6_get(e, b.a, XR_AX);
+    let bv: *irval = x6_v(e, b.b);
+    if (bv.kind == IV_CONST && (op == IB_SDIV || op == IB_SREM || op == IB_UDIV || op == IB_UREM) && x6_div_const(e, op, n, bv.k)) {
+        x6_put(e, b.dst, XR_AX);
+        return;
+    }
     x6_get(e, b.b, XR_CX);
     if (op == IB_ADD) { xt(e, "addq %rcx, %rax"); }
     else if (op == IB_SUB) { xt(e, "subq %rcx, %rax"); }

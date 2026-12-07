@@ -3,6 +3,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Numerics;
 using System.Text;
 using CXEX.Lang.IR;
 
@@ -694,6 +695,12 @@ public sealed class X64Emitter
         var t = b.Dst.Type;
         int n = Bytes(t);
         Get(b.A, "rax");
+        if (b.B is IrConst k && b.Op is IrBinOp.SDiv or IrBinOp.SRem or IrBinOp.UDiv or IrBinOp.URem
+            && DivByConst(b.Op, n, k.Value))
+        {
+            Put(b.Dst, "rax");
+            return;
+        }
         Get(b.B, "rcx");
         switch (b.Op)
         {
@@ -752,6 +759,177 @@ public sealed class X64Emitter
             }
         }
         Put(b.Dst, "rax");
+    }
+
+    /* Division by a constant (CX_X_CODEGEN.md §5), the dividend in rax: a
+       shift for a power of two, otherwise a multiply by a magic number m and
+       a shift (Granlund and Montgomery, "Division by invariant integers
+       using multiplication", 1994; Hacker's Delight ch. 10; cited from
+       memory). The quotient or remainder is left in rax. Returns false,
+       having emitted nothing, for a divisor that keeps the divide: 0 keeps
+       its fault and a signed -1 its overflow trap.
+
+       The dividend is first widened to 64 bits by its sign, so a narrow
+       division is done on a 64-bit value that fits N bits. The bound used
+       throughout: with m = ceil(2^E / d) and e = m·d - 2^E (0 <= e < d),
+       floor(m·x / 2^E) = floor(x / d) for every 0 <= x <= 2^N when
+       e <= 2^(E-N), the error e·x / (d·2^E) then being at most 1/d. A
+       signed x has |x| <= 2^(N-1), so the same holds with N - 1; when x is
+       negative the quotient is that floor plus one (d is no power of two, so
+       e > 0 and the product always falls short of an exact quotient). The
+       remainder is x - q·d. */
+    private bool DivByConst(IrBinOp op, int n, UInt128 value)
+    {
+        bool signed = op is IrBinOp.SDiv or IrBinOp.SRem, rem = op is IrBinOp.SRem or IrBinOp.URem;
+        int bits = n * 8;
+        ulong raw = (ulong)(value & ulong.MaxValue);
+        if (bits < 64) raw &= (1UL << bits) - 1;
+        long sd = bits == 64 ? (long)raw : (long)(raw << (64 - bits)) >> (64 - bits);
+        if (raw == 0 || (signed && sd == -1)) return false;
+        ulong d = !signed ? raw : sd < 0 ? 0UL - (ulong)sd : (ulong)sd;   // |d|: 2^63 for the most negative
+        bool pow2 = (d & (d - 1)) == 0;
+
+        if (n < 4) Extend("rax", n, signed);
+        if (signed && n <= 4) T("cltq");
+        else if (!signed && n == 4) T("movl %eax, %eax");
+
+        if (d == 1)
+        {
+            if (rem) T("xorl %eax, %eax");   // a signed -1 never comes here
+            return true;
+        }
+        if (pow2 && !signed)
+        {
+            int k = BitOperations.TrailingZeroCount(d);
+            if (!rem) T($"shrq ${k}, %rax");
+            else if (d - 1 <= int.MaxValue) T($"andq ${d - 1}, %rax");
+            else { Const(d - 1, "rcx"); T("andq %rcx, %rax"); }
+            return true;
+        }
+
+        bool kept = rem || signed;   // x in rsi, for the remainder and the corrections
+        if (kept) T("movq %rax, %rsi");
+        if (pow2)
+        {
+            /* A negative x is biased by |d| - 1 so the shift rounds to zero. */
+            int k = BitOperations.TrailingZeroCount(d);
+            if (k == 1) { T("movq %rax, %rdx"); T("shrq $63, %rdx"); }
+            else { T("cqto"); T($"shrq ${64 - k}, %rdx"); }
+            T("addq %rdx, %rax");
+            T($"sarq ${k}, %rax");
+        }
+        else if (!signed) UDivMagic(d, n == 8 ? 64 : 32, kept);
+        else SDivMagic(d, n == 8 ? 64 : 32);
+        if (sd < 0 && signed) T("negq %rax");
+
+        if (rem)
+        {
+            /* d as a 64-bit value, so q·d and the remainder are exact. */
+            ulong by = signed ? (ulong)sd : raw;
+            if ((long)by >= int.MinValue && (long)by <= int.MaxValue) T($"imulq ${(long)by}, %rax, %rax");
+            else { Const(by, "rcx"); T("imulq %rcx, %rax"); }
+            T("subq %rax, %rsi");
+            T("movq %rsi, %rax");
+        }
+        return true;
+    }
+
+    /* m = ceil(2^e / d) and its excess m·d - 2^e, for e <= 127. */
+    private static (UInt128 M, UInt128 Excess) Magic(int e, ulong d)
+    {
+        UInt128 p = UInt128.One << e;
+        UInt128 r = p % d;
+        return r == 0 ? (p / d, UInt128.Zero) : (p / d + 1, d - r);
+    }
+
+    /* x (rax, and rsi when kept; zero-extended) over d >= 3, no power of two, at
+       N bits: mulq leaves floor(m·x / 2^64) in rdx, then a shift by s for
+       E = 64 + s, the smallest s meeting the bound with m below 2^64. At
+       N = 32 that is s = 0, as e < d < 2^32. At 64 bits there may be none
+       up to p = ceil(log2 d): then m is 65 bits and its top bit is put back
+       by q = (t + (x - t) / 2) >> (p - 1), t the high half of (m - 2^64)·x.
+       A d above 2^63 has a quotient of 0 or 1, x >= d. */
+    private void UDivMagic(ulong d, int bits, bool kept)
+    {
+        if (d > 1UL << 63)
+        {
+            Const(d, "rcx");
+            T("cmpq %rcx, %rax");
+            T("setae %al");
+            T("movzbl %al, %eax");
+            return;
+        }
+        int p = 64 - BitOperations.LeadingZeroCount(d - 1);
+        for (int s = 0; s <= p; s++)
+        {
+            var (m, ex) = Magic(64 + s, d);
+            if (m > ulong.MaxValue || ex > UInt128.One << (64 + s - bits)) continue;
+            Const((ulong)m, "rcx");
+            T("mulq %rcx");
+            if (s > 0) T($"shrq ${s}, %rdx");
+            T("movq %rdx, %rax");
+            return;
+        }
+        var (big, _) = Magic(64 + p, d);
+        if (!kept) T("movq %rax, %rsi");
+        Const((ulong)(big & ulong.MaxValue), "rcx");
+        T("mulq %rcx");
+        T("movq %rsi, %rax");
+        T("subq %rdx, %rax");
+        T("shrq $1, %rax");
+        T("addq %rdx, %rax");
+        T($"shrq ${p - 1}, %rax");
+    }
+
+    /* x (rax and rsi, sign-extended) over |d| >= 3, no power of two,
+       leaving floor(m·x / 2^E) + (x < 0) in rax, for the smallest s up to
+       l = ceil(log2 |d|) meeting the bound. At 32 bits E = 31 + s and the
+       product is one 64-bit imul, m < 2^32 keeping it in range. At 64 bits
+       imulq leaves floor(m·x / 2^64) in rdx and E = 63 + s, s >= 1, m below
+       2^63; failing that, m at s = l lies in [2^63, 2^64), is multiplied as
+       m - 2^64, and x is added back. */
+    private void SDivMagic(ulong d, int bits)
+    {
+        int l = 64 - BitOperations.LeadingZeroCount(d - 1);
+        bool found = false;
+        if (bits == 32)
+        {
+            for (int s = 0; s <= l && !found; s++)
+            {
+                var (m, ex) = Magic(31 + s, d);
+                if (m >= UInt128.One << 32 || ex > UInt128.One << s) continue;
+                if (m <= int.MaxValue) T($"imulq ${(ulong)m}, %rax, %rax");
+                else { Const((ulong)m, "rcx"); T("imulq %rcx, %rax"); }
+                T($"sarq ${31 + s}, %rax");
+                found = true;
+            }
+        }
+        else
+        {
+            for (int s = 1; s <= l && !found; s++)
+            {
+                var (m, ex) = Magic(63 + s, d);
+                if (m >= UInt128.One << 63 || ex > UInt128.One << s) continue;
+                Const((ulong)m, "rcx");
+                T("imulq %rcx");
+                if (s > 1) T($"sarq ${s - 1}, %rdx");
+                found = true;
+            }
+            if (!found)
+            {
+                var (m, _) = Magic(63 + l, d);
+                Const((ulong)m, "rcx");
+                T("imulq %rcx");
+                T("addq %rsi, %rdx");
+                if (l > 1) T($"sarq ${l - 1}, %rdx");
+                found = true;
+            }
+            T("movq %rdx, %rax");
+        }
+        if (!found) throw new InvalidOperationException($"no magic number for {d} at {bits} bits");
+        T("movq %rsi, %rdx");
+        T("shrq $63, %rdx");
+        T("addq %rdx, %rax");
     }
 
     /* Widen the low n bytes of a register to 32 bits by the sign asked for. */

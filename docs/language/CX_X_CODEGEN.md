@@ -95,6 +95,25 @@ As the roadmap lists them:
    more than five registers: caller-saved registers come next if the
    report keeps showing that pressure.
 3. **Division by a constant as a multiply.**
+   **Done** in the emitter, no IR change: `X64Emitter.DivByConst`,
+   `x6_div_const`. A literal divisor of a udiv, sdiv, urem or srem is a
+   shift (a power of two; signed, a negative dividend biased by |d| - 1
+   first), else a multiply by m = ceil(2^E / d) and a shift: the dividend
+   widened to 64 bits by its sign, E the smallest that keeps the excess
+   m·d - 2^E within 2^(E-N) (N - 1 signed), so floor(m·x / 2^E) is the
+   quotient for every N-bit x. Unsigned 32 bits is one `mulq` by
+   ceil(2^64 / d); unsigned 64 bits may need 65 bits of m, taken as
+   (m - 2^64) and the add form q = (t + (x - t) / 2) >> (p - 1); a d
+   above 2^63 is a compare. Signed, the quotient is that floor plus one
+   for a negative x, and a 64-bit m of 2^63 or more is multiplied as
+   m - 2^64 with x added back. A remainder is x - q·d. A divisor of 0
+   keeps its fault and a signed -1 its trap.
+   Held by `X64RunTests` (`devkit/tests/x64/run/divconst.xfxn`: every
+   width, the divisors that need each form, each against the divide over
+   the ends of the type, the multiples beside them and 3000 pseudo-random
+   dividends), an `X64BackEndTests` fact (no divide left; two magic
+   numbers pinned) and the Differential facts. A divisor held in a local
+   (`let k = 7; x / k`) is still a divide until propagation (4).
 4. **Constant and copy propagation, and dead-code removal.**
 5. **Small fixed copies without `rep movsb`.**
 6. **Narrow operations,** working at the value's width where today it
