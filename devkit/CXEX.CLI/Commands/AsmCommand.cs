@@ -20,7 +20,8 @@ namespace CXEX.CLI.Commands;
 /// <para>The same format as <c>asmdump</c>, the code generator written in X (CXK
 /// os/xc), so the two can be compared with a diff. Per program: a line
 /// <c>== path</c>; then every diagnostic as <c>error file:line:col message</c>;
-/// then, if there were none, the assembly text exactly as compile writes it.</para>
+/// then, if there were none, the assembly text exactly as compile writes it,
+/// or with <c>--regs</c> the register report (X64Emitter.Regs).</para>
 /// </summary>
 public class AsmCommand : Command<AsmCommand.Settings>
 {
@@ -41,6 +42,10 @@ public class AsmCommand : Command<AsmCommand.Settings>
         [CommandOption("--object")]
         [Description("as `compile --object`: every function and global exported, no entry point")]
         public bool Object { get; set; }
+
+        [CommandOption("--regs")]
+        [Description("the register report in place of the assembly: a line per function (X64Emitter.Regs)")]
+        public bool Regs { get; set; }
 
         [CommandOption("--target <TARGET>")]
         [Description("x86_64, the System V back end on the IR (x86_32 has no back end since roadmap step 6d3c)")]
@@ -67,7 +72,11 @@ public class AsmCommand : Command<AsmCommand.Settings>
                 var ir = new IrLowering(fe.Ctx, fe.Checker.LocalTypes, fe.Diag).Lower(fe.Unit);
                 if (!fe.Diag.HasErrors) problems = IrVerifier.Verify(ir);
                 if (!fe.Diag.HasErrors && problems.Count == 0)
-                    asm = new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude }.Emit();
+                {
+                    var regs = s.Regs ? new StringBuilder() : null;
+                    asm = new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Regs = regs }.Emit();
+                    if (regs != null) asm = regs.ToString();
+                }
             }
             var sb = new StringBuilder();
             foreach (var b in Encoding.UTF8.GetBytes("== " + path)) sb.Append((char)b);

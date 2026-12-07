@@ -1,6 +1,6 @@
 # X: the code generator
 
-**Status: design, not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
+**Status: the register report done (§3.1); allocation not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
 This document is the design that step implements; decisions marked
 **Open** wait for Aurora.
 
@@ -60,6 +60,21 @@ As the roadmap lists them:
    `tests/perf/`. A test reds when a count rises; a Differential test holds
    `os/xc`'s report to `cxk`'s. Guest-time X benchmarks run beside it
    (glyphs, blend, layout).
+   **Done:** `cxk asm --regs` (and `asmdump --regs`) prints, per function,
+   `fn NAME vregs V regs P spills S reloads R loads L stores T depth D`:
+   V registers with a frame home, P callee-saved registers used (0 today),
+   S and R stores to and loads from homes, L and T IR loads and stores
+   whose address is a frame slot (what §4.1 (b) can allocate), D the
+   deepest loop. S, R, L and T are weighted by 8 to the block's loop depth
+   (at most 8^7), the depth found as §4.3 says, back edges grouped by
+   header so a `continue` is not a second loop. Each back end counts what
+   it emits (`X64Emitter.Regs`). The baseline, `tests/perf/regs.baseline`,
+   keys a function by name and the FNV-1a hash of its IR text: an edited
+   source makes a new key, not a failure. `RegReportTests` holds every
+   unchanged function to it exactly (a rise in a cost reds; so does an
+   unrecorded fall, so a later rise back cannot pass) and reds when under
+   half of it is still in the tree; regenerate with
+   `REGS_BASELINE=update`. The benchmarks are not yet written.
 2. **Linear-scan register allocation**, with stack homes as the fallback
    (§4).
 3. **Division by a constant as a multiply.**

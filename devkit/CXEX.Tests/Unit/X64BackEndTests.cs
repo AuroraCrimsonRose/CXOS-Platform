@@ -153,6 +153,40 @@ public class X64BackEndTests
         }
     }
 
+    /* The register report (2.8a′4c) on a program worked by hand. In `one`,
+       the loop is b1..b4 and b5 follows it: six slot loads in the loop at
+       8 and one after it at 1 make 49; three stores before it and two in it
+       make 3 + 16. Its `continue` is a second edge back to the same header,
+       and must not count as a second loop; `two`'s nested loop does. */
+    private const string Looped =
+        "fn straight(a: u32) -> u32 { return a + 1; }\n" +
+        "fn one(n: u32) -> u32 { let s: u32 = 0; let i: u32 = 0; while (i < n) { i += 1; if (i == 3) { continue; } s += i; } return s; }\n" +
+        "fn two(n: u32) -> u32 { let s: u32 = 0; let i: u32 = 0; while (i < n) { let j: u32 = 0; while (j < i) { s += j; j += 1; } i += 1; } return s; }\n" +
+        "fn _start() -> void { let x: u32 = straight(1) + one(5) + two(4); }\n";
+
+    [Fact]
+    public void The_register_report_counts_homes_and_slots_weighted_by_loop_depth()
+    {
+        var (_, ir) = Lower(Looped, XTarget.X86_64);
+        var regs = new System.Text.StringBuilder();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
+        string plain = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false }.Emit();
+        Assert.Equal(plain, asm);   // the report changes nothing emitted
+        var lines = regs.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal("fn straight vregs 3 regs 0 spills 3 reloads 3 loads 1 stores 1 depth 0", lines[0]);
+        Assert.Equal("fn one vregs 12 regs 0 spills 82 reloads 82 loads 49 stores 19 depth 1", lines[1]);
+        Assert.StartsWith("fn two vregs 15 ", lines[2], StringComparison.Ordinal);
+        Assert.EndsWith(" depth 2", lines[2], StringComparison.Ordinal);
+        Assert.Equal(4, lines.Length);
+
+        /* Every home access is counted: unweighted, as in `straight`, the
+           report's spills and reloads are the movs to and from (%rbp) that
+           are not slot traffic or the frame's own. */
+        int text = asm.IndexOf("straight:", StringComparison.Ordinal);
+        string body = asm[text..asm.IndexOf("one:", text, StringComparison.Ordinal)];
+        Assert.Equal(3, body.Split('\n').Count(l => l.Contains("movq %", StringComparison.Ordinal) && l.EndsWith("(%rbp)", StringComparison.Ordinal)));
+    }
+
     /* x86_32 has no back end since roadmap step 6d3c: `compile` and `asm`
        refuse it by name rather than emitting anything, and a dump verb with
        no --target works for x86-64. `cxk ir` shows the default, since it

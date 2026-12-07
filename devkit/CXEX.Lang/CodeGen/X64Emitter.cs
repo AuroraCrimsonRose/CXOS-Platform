@@ -51,6 +51,20 @@ public sealed class X64Emitter
     public bool SyscallPage { get; init; } = true;
     public const int SyscallStubShift = 4;   // log2 SYSPAGE_STUB_SIZE
 
+    /* The register report (roadmap 2.8a′4c; language/CX_X_CODEGEN.md §3):
+       when set, a line per function is appended here as it is emitted:
+
+         fn NAME vregs V regs P spills S reloads R loads L stores T depth D
+
+       V virtual registers given a frame home; P callee-saved registers used;
+       S stores to a home and R loads from one; L and T IR loads and stores
+       whose address is a frame slot (what §4.1 (b) can allocate); D the
+       deepest loop. S, R, L and T are weighted by 8 to the loop depth of the
+       block they are in (at most 8^7), so a count inside a loop outweighs one
+       outside it. Counted from what is emitted, so the report cannot drift
+       from the code. */
+    public StringBuilder? Regs { get; init; }
+
     private static readonly string[] ArgRegs = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
     private static readonly string[] SyscallRegs = { "rdi", "rsi", "rdx", "r10", "r8" };
 
@@ -212,7 +226,8 @@ public sealed class X64Emitter
             if (loc.Reg >= 0)
             {
                 T($"movq %{ArgRegs[loc.Reg]}, {H(r)}");
-                if (loc.Words == 2) T($"movq %{ArgRegs[loc.Reg + 1]}, {H(r, 8)}");
+                _spills += _w;
+                if (loc.Words == 2) { T($"movq %{ArgRegs[loc.Reg + 1]}, {H(r, 8)}"); _spills += _w; }
             }
             else
             {
@@ -222,14 +237,54 @@ public sealed class X64Emitter
             }
         }
 
+        var depth = LoopDepths(f);
         for (int bi = 0; bi < f.Blocks.Count; bi++)
         {
             var b = f.Blocks[bi];
+            _w = 1L << (3 * Math.Min(depth[bi], 7));
             L($"{Label(b.Id)}:");
             foreach (var i in b.Instrs) EmitInstr(i);
             EmitTerm(b.Term!, bi + 1 < f.Blocks.Count ? f.Blocks[bi + 1].Id : -1);
         }
+        Regs?.Append($"fn {f.Name} vregs {_home.Count} regs 0 spills {_spills} reloads {_reloads} loads {_loads} stores {_stores} depth {depth.DefaultIfEmpty(0).Max()}\n");
+        _w = 1; _spills = _reloads = _loads = _stores = 0;
     }
+
+    // ---- the register report's counts ----
+    private long _w = 1, _spills, _reloads, _loads, _stores;
+
+    /* Each block's loop depth, from the back edges (CX_X_CODEGEN.md §4.3):
+       an edge to a block at or before its source, in the order the blocks
+       are laid out, closes a loop from that header to the furthest block
+       that jumps back to it. A block's depth is the number of such loops
+       containing it. X has no goto, so every back edge closes a natural loop
+       whose header comes first; grouping by header keeps a `continue`, a
+       second edge back to the same header, from counting as a second loop. */
+    private static int[] LoopDepths(IrFunction f)
+    {
+        var pos = new Dictionary<int, int>();
+        for (int i = 0; i < f.Blocks.Count; i++) pos[f.Blocks[i].Id] = i;
+        var end = new int[f.Blocks.Count];   // per header: the furthest block jumping back to it, or -1
+        Array.Fill(end, -1);
+        for (int i = 0; i < f.Blocks.Count; i++)
+            foreach (int t in Targets(f.Blocks[i].Term!))
+            {
+                int j = pos[t];
+                if (j <= i && i > end[j]) end[j] = i;
+            }
+        var depth = new int[f.Blocks.Count];
+        for (int j = 0; j < f.Blocks.Count; j++)
+            for (int k = j; k <= end[j]; k++) depth[k]++;
+        return depth;
+    }
+
+    private static IEnumerable<int> Targets(IrTerm t) => t switch
+    {
+        IrJump j => new[] { j.Target },
+        IrBranch b => new[] { b.Then, b.Else },
+        IrSwitch s => s.Cases.Select(c => c.Item2).Append(s.Default),
+        _ => Array.Empty<int>(),
+    };
 
     private string Label(int block) => $".L{_f.Name}.b{block}";
 
@@ -256,7 +311,7 @@ public sealed class X64Emitter
     {
         switch (v)
         {
-            case IrReg r: T($"movq {H(r)}, %{reg}"); break;
+            case IrReg r: T($"movq {H(r)}, %{reg}"); _reloads += _w; break;
             case IrConst c: Const((ulong)(c.Value & ulong.MaxValue), reg); break;
             case IrSym s: T($"leaq {s.Name}(%rip), %{reg}"); break;
             case IrSlotRef s: T($"leaq {_slot[s.Id]}(%rbp), %{reg}"); break;
@@ -268,7 +323,7 @@ public sealed class X64Emitter
     {
         switch (v)
         {
-            case IrReg { Type: IrType.I128 } r: T($"movq {H(r, 8)}, %{reg}"); break;
+            case IrReg { Type: IrType.I128 } r: T($"movq {H(r, 8)}, %{reg}"); _reloads += _w; break;
             case IrConst c: Const((ulong)(c.Value >> 64), reg); break;
             default: Const(0, reg); break;
         }
@@ -281,8 +336,8 @@ public sealed class X64Emitter
         else T($"movabsq ${v}, %{reg}");
     }
 
-    private void Put(IrReg d, string reg) => T($"movq %{reg}, {H(d)}");
-    private void PutHi(IrReg d, string reg) => T($"movq %{reg}, {H(d, 8)}");
+    private void Put(IrReg d, string reg) { T($"movq %{reg}, {H(d)}"); _spills += _w; }
+    private void PutHi(IrReg d, string reg) { T($"movq %{reg}, {H(d, 8)}"); _spills += _w; }
 
     /* A scratch register by width: R("rax", 1) is %al. */
     private static string R(string reg, int bytes)
@@ -314,6 +369,7 @@ public sealed class X64Emitter
             case IrConvert c: Convert(c); break;
 
             case IrLoad ld:
+                if (ld.Addr is IrSlotRef) _loads += _w;
                 Get(ld.Addr, "rcx");
                 switch (ld.Dst.Type)
                 {
@@ -328,6 +384,7 @@ public sealed class X64Emitter
 
             case IrStore st:
             {
+                if (st.Addr is IrSlotRef) _stores += _w;
                 var t = TypeOf(st.Value);
                 Get(st.Addr, "rcx");
                 Get(st.Value, "rax");

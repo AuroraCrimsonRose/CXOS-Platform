@@ -59,6 +59,10 @@ struct x64e {
     in_ty: list, in_agg: list,
     a_reg: list, a_words: list, a_stack: list,
     stack_bytes: u32,
+    // the register report (X64Emitter.Regs): on, its text, and the counts so far
+    regs: bool, rep: buf,
+    w: u64, n_spill: u64, n_reload: u64, n_load: u64, n_store: u64,
+    depth: list, kept: list, lend: list,
 }
 
 fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
@@ -73,6 +77,9 @@ fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
     e.home = list_new(); e.slot = list_new();
     e.in_ty = list_new(); e.in_agg = list_new();
     e.a_reg = list_new(); e.a_words = list_new(); e.a_stack = list_new();
+    e.regs = false; e.rep = buf_new();
+    e.w = 1; e.n_spill = 0; e.n_reload = 0; e.n_load = 0; e.n_store = 0;
+    e.depth = list_new(); e.kept = list_new(); e.lend = list_new();
 }
 
 // ---- text ----
@@ -147,7 +154,7 @@ fn x6_const(e: *x64e, k: u128, r: u32) -> void {
 // The low 64 bits of v into a register. Touches no other register.
 fn x6_get(e: *x64e, v: u32, r: u32) -> void {
     let x: *irval = x6_v(e, v);
-    if (x.kind == IV_REG) { xb(e); xs(e, "movq "); x6_h(e, v, 0); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
+    if (x.kind == IV_REG) { e.n_reload += e.w; xb(e); xs(e, "movq "); x6_h(e, v, 0); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
     else if (x.kind == IV_CONST) { x6_const(e, x.k & 0xFFFFFFFFFFFFFFFF, r); }
     else if (x.kind == IV_SYM) { xb(e); xs(e, "leaq "); xtext(e, x.id, x.len); xs(e, "(%rip), "); xs(e, x6_r8[r]); xe(e); }
     else if (x.kind == IV_STR) { xb(e); xs(e, "leaq str."); xu(e, x.id); xs(e, "(%rip), "); xs(e, x6_r8[r]); xe(e); }
@@ -157,14 +164,14 @@ fn x6_get(e: *x64e, v: u32, r: u32) -> void {
 // The high 64 bits of an i128 into a register.
 fn x6_get_hi(e: *x64e, v: u32, r: u32) -> void {
     let x: *irval = x6_v(e, v);
-    if (x.kind == IV_REG && x.ty == IR_I128) { xb(e); xs(e, "movq "); x6_h(e, v, 8); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
+    if (x.kind == IV_REG && x.ty == IR_I128) { e.n_reload += e.w; xb(e); xs(e, "movq "); x6_h(e, v, 8); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
     else if (x.kind == IV_CONST) { x6_const(e, x.k >> 64, r); }
     else { x6_const(e, 0, r); }
 }
 
-fn x6_put(e: *x64e, d: u32, r: u32) -> void { xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_h(e, d, 0); xe(e); }
-fn x6_put_hi(e: *x64e, d: u32, r: u32) -> void { xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_h(e, d, 8); xe(e); }
-fn x6_put_reg(e: *x64e, reg: u32, r: u32, plus: u32) -> void { xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_hr(e, reg, plus); xe(e); }
+fn x6_put(e: *x64e, d: u32, r: u32) -> void { e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_h(e, d, 0); xe(e); }
+fn x6_put_hi(e: *x64e, d: u32, r: u32) -> void { e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_h(e, d, 8); xe(e); }
+fn x6_put_reg(e: *x64e, reg: u32, r: u32, plus: u32) -> void { e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_hr(e, reg, plus); xe(e); }
 
 // ---- the frame ----
 
@@ -298,7 +305,8 @@ fn x6_fn(e: *x64e) -> void {
         }
         if (reg != IR_NONE) {
             xb(e); xs(e, "movq "); xs(e, x6_r8[x6_arg_regs[reg]]); xs(e, ", "); x6_hr(e, pv, 0); xe(e);
-            if (words == 2) { xb(e); xs(e, "movq "); xs(e, x6_r8[x6_arg_regs[reg + 1]]); xs(e, ", "); x6_hr(e, pv, 8); xe(e); }
+            e.n_spill += e.w;
+            if (words == 2) { xb(e); xs(e, "movq "); xs(e, x6_r8[x6_arg_regs[reg + 1]]); xs(e, ", "); x6_hr(e, pv, 8); xe(e); e.n_spill += e.w; }
         } else {
             x_imm(e, "movq ", 16 + stk, "(%rbp), %rax");
             x6_put_reg(e, pv, XR_AX, 0);
@@ -308,10 +316,16 @@ fn x6_fn(e: *x64e) -> void {
     }
     list_free(&copies);
 
+    let maxd: u32 = x6_depths(e);
+    let kp: u32 = 0;   // the block's place among those kept
     r = 0;
     while (r < ir_nblks(f)) {
         let b: *irblk = ir_blk(f, r);
         if (b.id != IR_NONE) {
+            let dd: u32 = e.depth.items[kp];
+            if (dd > 7) { dd = 7; }
+            e.w = (1 as u64) << (3 * dd);
+            kp += 1;
             x6_label(e, b.id); xl(e, ":");
             let j: u32 = b.first;
             while (j < ir_blk_end(f, r)) { x6_ins(e, ir_ins(f, j)); j += 1; }
@@ -323,6 +337,75 @@ fn x6_fn(e: *x64e) -> void {
         }
         r += 1;
     }
+    if (e.regs) {
+        let o: *buf = &e.rep;
+        let nv: u32 = 0;
+        i = 0;
+        while (i < e.home.len) { if (e.home.items[i] != 0) { nv += 1; } i += 1; }
+        buf_str(o, "fn "); buf_append(o, &l.p.text.data[ln(l, d).text], ln(l, d).tlen);
+        buf_str(o, " vregs "); buf_u32(o, nv);
+        buf_str(o, " regs 0 spills "); ir_put_u128(o, e.n_spill as u128);
+        buf_str(o, " reloads "); ir_put_u128(o, e.n_reload as u128);
+        buf_str(o, " loads "); ir_put_u128(o, e.n_load as u128);
+        buf_str(o, " stores "); ir_put_u128(o, e.n_store as u128);
+        buf_str(o, " depth "); buf_u32(o, maxd); buf_push(o, '\n');
+    }
+    e.w = 1; e.n_spill = 0; e.n_reload = 0; e.n_load = 0; e.n_store = 0;
+}
+
+// ---- the register report's loop depths (X64Emitter.LoopDepths) ----
+
+// The place among the kept blocks of the block with this id.
+fn x6_place(e: *x64e, id: u32) -> u32 {
+    let k: u32 = 0;
+    while (k < e.kept.len) { if (e.kept.items[k] == id) { return k; } k += 1; }
+    return IR_NONE;
+}
+
+// A back edge from place i to block t: its loop runs to the furthest such i.
+fn x6_back(e: *x64e, i: u32, t: u32) -> void {
+    let j: u32 = x6_place(e, t);
+    if (j > i) { return; }
+    if (e.lend.items[j] == IR_NONE) { e.lend.items[j] = i; }
+    else if (i > e.lend.items[j]) { e.lend.items[j] = i; }
+}
+
+// Each kept block's loop depth into e.depth; the deepest is returned.
+fn x6_depths(e: *x64e) -> u32 {
+    let f: *irfn = &e.l.f;
+    e.kept.len = 0; e.lend.len = 0; e.depth.len = 0;
+    let r: u32 = 0;
+    while (r < ir_nblks(f)) {
+        if (ir_blk(f, r).id != IR_NONE) { list_push(&e.kept, ir_blk(f, r).id); list_push(&e.lend, IR_NONE); list_push(&e.depth, 0); }
+        r += 1;
+    }
+    let i: u32 = 0;
+    r = 0;
+    while (r < ir_nblks(f)) {
+        let b: *irblk = ir_blk(f, r);
+        r += 1;
+        if (b.id == IR_NONE) { continue; }
+        if (b.term == IT_BR) { x6_back(e, i, b.ta); }
+        else if (b.term == IT_BRIF) { x6_back(e, i, b.tb); x6_back(e, i, b.tc); }
+        else if (b.term == IT_SWITCH) {
+            let c: u32 = 0;
+            while (c < b.ncases) { x6_back(e, i, f.args.items[b.cases + c * 2 + 1]); c += 1; }
+            x6_back(e, i, b.tb);
+        }
+        i += 1;
+    }
+    let maxd: u32 = 0;
+    let j: u32 = 0;
+    while (j < e.kept.len) {
+        if (e.lend.items[j] != IR_NONE) {
+            let k: u32 = j;
+            while (k <= e.lend.items[j]) { e.depth.items[k] += 1; k += 1; }
+        }
+        j += 1;
+    }
+    j = 0;
+    while (j < e.depth.len) { if (e.depth.items[j] > maxd) { maxd = e.depth.items[j]; } j += 1; }
+    return maxd;
 }
 
 // ---- instructions ----
@@ -335,6 +418,7 @@ fn x6_ins(e: *x64e, i: *irins) -> void {
     else if (op == IO_CMP) { x6_compare(e, i); }
     else if (op == IO_CONV) { x6_convert(e, i); }
     else if (op == IO_LOAD) {
+        if (x6_v(e, i.a).kind == IV_SLOT) { e.n_load += e.w; }
         x6_get(e, i.a, XR_CX);
         let t: u32 = x6_ty(e, i.dst);
         if (t == IR_BOOL || t == IR_I8) { xt(e, "movzbl (%rcx), %eax"); }
@@ -344,6 +428,7 @@ fn x6_ins(e: *x64e, i: *irins) -> void {
         x6_put(e, i.dst, XR_AX);
         if (t == IR_I128) { xt(e, "movq 8(%rcx), %rax"); x6_put_hi(e, i.dst, XR_AX); }
     } else if (op == IO_STORE) {
+        if (x6_v(e, i.b).kind == IV_SLOT) { e.n_store += e.w; }
         let t: u32 = x6_ty(e, i.a);
         x6_get(e, i.b, XR_CX);
         x6_get(e, i.a, XR_AX);

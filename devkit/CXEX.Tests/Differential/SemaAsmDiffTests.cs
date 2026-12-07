@@ -22,6 +22,12 @@ public class SemaAsmDiffTests
     public void X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end() =>
         ProgramDiffHarness.Compare("asmdump", "asm", "\n.text\n");
 
+    /* The register report (2.8a′4c): counted by each back end from what it
+       emits, so the two can agree on the assembly and still count apart. */
+    [Fact]
+    public void Register_report_in_X_agrees_with_the_C_sharp_report() =>
+        ProgramDiffHarness.Compare("asmdump", "asm", "\nfn ", "--regs");
+
     [Fact]
     public void IR_lowering_in_X_agrees_with_the_C_sharp_lowering_on_x86_32() =>
         ProgramDiffHarness.Compare("irdump", "ir", "\nfn @", "--target", "x86_32");
