@@ -834,6 +834,7 @@ set(CXK_STAGED_SHARED
     --stage Shared/Source/xc.xfxn=${SRC_DIR}/os/xc/xc.xfxn
     --stage Shared/Source/front.xfxn=${SRC_DIR}/os/xc/front.xfxn
     --stage Shared/Source/ir.xfxn=${SRC_DIR}/os/xc/ir.xfxn
+    --stage Shared/Source/irprop.xfxn=${SRC_DIR}/os/xc/irprop.xfxn
     --stage Shared/Source/x64.xfxn=${SRC_DIR}/os/xc/x64.xfxn
     --stage Shared/Source/dumputil.xfxn=${SRC_DIR}/os/xc/dumputil.xfxn
     --stage Shared/Source/xc_sys.xfxn=${SRC_DIR}/os/xc/cxk/xc_sys.xfxn

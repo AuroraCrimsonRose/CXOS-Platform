@@ -3,7 +3,7 @@
 // xc/irdump.xfxn - print the IR the X compiler lowers programs to.
 // Aurora Tejeda / CATX Systems
 //
-//   irdump [-s] [--target x86_32|x86_64] [--prelude FILE | --no-prelude] [-I DIR]... [--std DIR] PROGRAM...
+//   irdump [-s] [--propagate] [--target x86_32|x86_64] [--prelude FILE | --no-prelude] [-I DIR]... [--std DIR] PROGRAM...
 //
 // The same format as `cxk ir` in the DevKit (devkit/), so the lowering written in
 // X can be compared with the C# one, on either target. Each PROGRAM is lowered
@@ -16,9 +16,12 @@
 //
 // -s prints a line per program instead: the error count and an FNV-1a hash of
 // everything after the `==` line.
+//
+// --propagate prints each function after the propagation and dead-code pass
+// (irprop.xfxn), as the back end gets it, and as `cxk ir --propagate` does.
 
 import "xc_sys.xfxn";
-import "ir.xfxn";
+import "irprop.xfxn";
 import "dumputil.xfxn";
 
 fn xc_main() -> i32 {
@@ -37,7 +40,7 @@ fn xc_main() -> i32 {
         if (f.checked && front_end == 0) {
             let l: irlow;
             ir_init(&l, &f.s);
-            ir_program(&l, &f.decls, &ir);
+            if (o.prop) { ip_program(&l, &f.decls, &ir); } else { ir_program(&l, &f.decls, &ir); }
             have = dg_count(&f.dg) == 0;
         }
         let d: buf = buf_new();

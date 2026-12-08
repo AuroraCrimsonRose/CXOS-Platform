@@ -55,6 +55,10 @@ public class CompileCommand : Command<CompileCommand.Settings>
         [Description("also keep the intermediate .s next to the output")]
         public bool EmitAsm { get; set; }
 
+        [CommandOption("--no-propagate")]
+        [Description("no propagation or dead-code pass on the IR (IrPropagate, roadmap 2.8a′4c; CX_X_CODEGEN.md §2 rule 4)")]
+        public bool NoPropagate { get; set; }
+
         [CommandOption("--no-regalloc")]
         [Description("no register allocation: every value in the frame, as before roadmap 2.8a′4c (CX_X_CODEGEN.md §2 rule 4)")]
         public bool NoRegAlloc { get; set; }
@@ -114,6 +118,7 @@ public class CompileCommand : Command<CompileCommand.Settings>
         if (!diag.HasErrors)
         {
             var problems = IrVerifier.Verify(ir);
+            if (problems.Count == 0 && !s.NoPropagate) { IrPropagate.Run(ir); problems = IrVerifier.Verify(ir); }
             if (problems.Count > 0)
             {
                 foreach (var p in problems) Console.WriteLine($"error ir: {p}");

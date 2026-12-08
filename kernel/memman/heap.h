@@ -37,6 +37,11 @@ void kfree(void *ptr);
 uint32_t heap_bytes_used(void);
 uint32_t heap_bytes_free(void);
 
+/* Pages the arena holds. It grows and never shrinks, so a test counting free
+   pages adds these back (live_take): growth is not a leak, and what the heap
+   has lent out is counted by heap_bytes_used and heap_allocs_live. */
+uint32_t heap_pages(void);
+
 /* Allocations not yet freed, small (size-class) and large alike. Byte counts
    miss the small ones, which come from the classes' own caches. */
 uint32_t heap_allocs_live(void);

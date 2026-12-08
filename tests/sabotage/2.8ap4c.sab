@@ -1,0 +1,35 @@
+# Step 2.8a′4c, the leak check's free-page count (kernel/diag/testhook.c,
+# live_take): it adds back the pages the kernel heap's arena has grown by,
+# since the arena never gives one back and what it lends out is counted in
+# heap bytes and blocks. The propagation pass changed the X images' sizes, and
+# with them where the heap grows: on the crash test's second boot it grew by
+# six pages inside "SYS_SPAWN verifies its image"'s window. These show the
+# check still sees a page or an allocation the spawn path really keeps. Each
+# lands in the same test, so each boots alone. The count's own sabotage
+# (heap_pages() as 0) reds only the crash test's second boot, which this
+# runner does not drive; its result is in the commit message.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[spawn-keeps-a-page]
+# a refused spawn keeps one page from the frame allocator
+expect = SYS_SPAWN verifies its image
+narrow = yes
+edit = kernel/cpu/spawn.c
+<<<
+            if (ph >= 0) htab_close(mine, ph);
+===
+            if (ph >= 0) htab_close(mine, ph);
+            (void)pmm_alloc();
+>>>
+
+[spawn-keeps-an-allocation]
+# a refused spawn keeps a heap allocation the size of a page
+expect = SYS_SPAWN verifies its image
+narrow = yes
+edit = kernel/cpu/spawn.c
+<<<
+            if (ph >= 0) htab_close(mine, ph);
+===
+            if (ph >= 0) htab_close(mine, ph);
+            (void)kmalloc(4096);
+>>>

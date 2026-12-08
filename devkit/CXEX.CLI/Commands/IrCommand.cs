@@ -36,6 +36,10 @@ public class IrCommand : Command<IrCommand.Settings>
         [Description("do not prepend the generated abi.x prelude")]
         public bool NoPrelude { get; set; }
 
+        [CommandOption("--propagate")]
+        [Description("the IR after propagation and dead code (IrPropagate, roadmap 2.8a′4c), as the back end gets it; by default, the lowering's")]
+        public bool Propagate { get; set; }
+
         [CommandOption("--target <TARGET>")]
         [Description("x86_64 (the default) or x86_32: the pointer width and layout the IR is lowered for")]
         public string Target { get; set; } = "x86_64";
@@ -71,6 +75,9 @@ public class IrCommand : Command<IrCommand.Settings>
             if (ir != null)
             {
                 var problems = IrVerifier.Verify(ir);
+                /* The pass runs only on IR the verifier accepts, and what it
+                   leaves is verified in turn (CX_X_CODEGEN.md §2 rule 5). */
+                if (s.Propagate && problems.Count == 0) { IrPropagate.Run(ir); problems = IrVerifier.Verify(ir); }
                 foreach (var p in problems) sb.Append("error ir: ").Append(p).Append('\n');
                 if (problems.Count > 0) bad++;
                 sb.Append(IrPrinter.Print(ir));

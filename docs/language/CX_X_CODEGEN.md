@@ -1,6 +1,6 @@
 # X: the code generator
 
-**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2) done; caller-saved registers and the other passes not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
+**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2), division by a constant (§3.3) and propagation with dead code (§3.4) done; caller-saved registers and the other passes not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
 This document is the design that step implements; decisions marked
 **Open** wait for Aurora.
 
@@ -115,6 +115,36 @@ As the roadmap lists them:
    numbers pinned) and the Differential facts. A divisor held in a local
    (`let k = 7; x / k`) is still a divide until propagation (4).
 4. **Constant and copy propagation, and dead-code removal.**
+   **Done** as an IR pass between the lowering and the back end (Aurora,
+   2026-12-07): `IrPropagate.cs`, `os/xc/irprop.xfxn`; on in `cxk asm`,
+   `cxk compile`, `asmdump` and `xc`, off with `--no-propagate`. `cxk ir`
+   and `irdump` still print the lowering's IR, so the goldens and the IR
+   facts keep guarding the front ends; `--propagate` prints the pass's.
+   In rounds until one changes nothing: a slot whose address is only ever
+   loaded or stored at is private, and a load from it is the value last
+   stored or loaded in the block; one stored exactly once, in an entry
+   block nothing jumps back to, is that value everywhere (so a parameter
+   never assigned is its register, and `let k = 7; x / k` reaches the
+   divide as a literal). Operations on constants of up to 64 bits fold (a
+   divide by 0, or a signed one by -1, is left to trap or wrap at run
+   time); a `brif` or `switch` on a constant is a `br`, and the blocks no
+   longer reached go. Dead: a result unused whose instruction has no
+   effect (a load only from a slot, never through a pointer: it may be a
+   device), a store overwritten in its block before a read, and every
+   store to a private slot nothing loads. The IR verifier runs on its
+   result. Weighted over the tree: homes 68015 to 43839, spills 1332381
+   to 1014327, reloads 1359977 to 1173662, slot loads 288466 to 181806,
+   slot stores 127785 to 111456; 1059 functions cost less and 110 more,
+   values kept live longer within a block crowding the five registers
+   (`bd_pairs` worst: weighted 6828 to 8044). Held by `IrPropagateTests`
+   (the run programs interpreted after the pass, every program's IR
+   verified after it, and what must and must not go pinned),
+   `devkit/tests/ir/run/propagate.xfxn` (each fold against the operation
+   at run time), two Differential facts (`irdump --propagate`, and the
+   back ends with it off) and the fixed point. Not done: algebra on
+   non-constants, joining a block to its only successor, dropping the
+   slots left unused. The boot 1035 s to 903 s guest, x tests 700 s to
+   591 s.
 5. **Small fixed copies without `rep movsb`.**
 6. **Narrow operations,** working at the value's width where today it
    widens.

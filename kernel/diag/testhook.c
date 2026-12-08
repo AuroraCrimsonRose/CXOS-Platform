@@ -254,7 +254,9 @@ void live_take(struct live_counts *s, int pid, const struct job *job) {
     uint8_t *b = (uint8_t *)s;
     for (uint32_t i = 0; i < sizeof *s; i++) b[i] = 0;
 
-    s->pages_free     = pmm_free_count();
+    /* The heap's arena keeps every page it grows by; what it lends out is
+       counted below, so its own pages are not missing ones. */
+    s->pages_free     = pmm_free_count() + heap_pages();
     s->pages_reserved = pmm_reserved_count();
     s->heap_bytes     = heap_bytes_used();
     s->heap_blocks    = heap_allocs_live();

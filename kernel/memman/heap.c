@@ -36,6 +36,7 @@ static spinlock_t heap_lock = SPINLOCK_INIT(LR_HEAP);
 
 static block_t *head = 0;
 static uint32_t total_bytes = 0;
+static uint32_t grown_pages = 0;   /* pages heap_grow has taken: the arena never gives one back */
 static uint32_t used_bytes = 0;
 static uintptr_t heap_virt_next = HEAP_VIRT_BASE;   /* next free virtual address */
 
@@ -94,6 +95,7 @@ static block_t *heap_grow(size_t need) {
     b->next = 0;
 
     total_bytes += b->size;
+    grown_pages += (uint32_t)pages;
 
     if (!head) {
         head = b;
@@ -111,6 +113,7 @@ void heap_init(void) {
         ocache_init(&classes[i], class_names[i], c);
     head = 0;
     total_bytes = 0;
+    grown_pages = 0;
     used_bytes = 0;
     heap_grow(PMM_PAGE_SIZE);   /* start with one page of arena */
 }
@@ -191,6 +194,7 @@ void kfree(void *ptr) {
 
 uint32_t heap_bytes_used(void) { return used_bytes; }
 uint32_t heap_bytes_free(void) { return total_bytes - used_bytes; }
+uint32_t heap_pages(void) { return grown_pages; }
 
 uint32_t heap_allocs_live(void) {
     uint32_t n = 0;

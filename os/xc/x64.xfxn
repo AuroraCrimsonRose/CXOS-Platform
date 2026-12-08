@@ -21,7 +21,7 @@
 // lowering holds one function at a time (ir.xfxn), so each is emitted as
 // soon as it is lowered.
 
-import "ir.xfxn";
+import "irprop.xfxn";
 
 // Scratch registers, by number, at 8, 4, 2 and 1 bytes.
 const XR_AX: u32 = 0; const XR_CX: u32 = 1; const XR_DX: u32 = 2; const XR_SI: u32 = 3; const XR_DI: u32 = 4;
@@ -75,6 +75,7 @@ struct x64e {
     // number and per slot its Callee index or IR_NONE; per Callee register a
     // bit in used, and where its caller's value waits
     alloc: bool, vreg: list, sreg: list, used: u32, save: list,
+    prop: bool,         // the IR pass first (irprop.xfxn): on
     // the allocator's working lists: per slot its width (0 not seen,
     // IR_NONE escapes) and candidate; per register number its candidate; per
     // candidate start, end, weight (u64s in a buf), slot or not, number,
@@ -100,6 +101,7 @@ fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
     e.w = 1; e.n_spill = 0; e.n_reload = 0; e.n_load = 0; e.n_store = 0;
     e.depth = list_new(); e.kept = list_new(); e.lend = list_new();
     e.alloc = true; e.vreg = list_new(); e.sreg = list_new(); e.used = 0; e.save = list_new();
+    e.prop = true;
     e.swidth = list_new(); e.sidx = list_new(); e.vidx = list_new();
     e.cstart = list_new(); e.cend = list_new(); e.cwt = buf_new(); e.cslot = list_new(); e.cid = list_new(); e.cphys = list_new();
     e.bstart = list_new(); e.bend = list_new(); e.order = list_new(); e.active = list_new(); e.aw = 1;
@@ -1410,6 +1412,7 @@ fn x64_program(e: *x64e, decls: *list, out: *buf) -> void {
         i += 1;
         if (!ir_lower_decl(l, d) || l.f.is_extern || e.stop) { continue; }
         if (dg_count(l.s.dg) != 0) { e.stop = true; continue; }
+        if (e.prop) { ip_run(&l.f); }
         x6_fn(e);
     }
     e.o = out;

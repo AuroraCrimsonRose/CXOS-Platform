@@ -185,7 +185,7 @@ public sealed class IrLowering
     }
 
     /* Drop the blocks nothing reaches and number the rest in order. */
-    private static void PruneAndNumber(IrFunction fn)
+    internal static void PruneAndNumber(IrFunction fn)
     {
         var byId = fn.Blocks.ToDictionary(b => b.Id);
         var seen = new HashSet<int>();

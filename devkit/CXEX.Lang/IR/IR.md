@@ -21,6 +21,14 @@ does) the same way. The
 lowering records each global's data and each string's bytes beside their text
 for it, so a back end never reads the printed IR.
 
+Between the lowering and the back end, `IrPropagate.cs` (and its port
+`os/xc/irprop.xfxn`) forwards values through the slots whose address never
+escapes, folds constants, turns a branch on a constant into a jump and
+removes dead code (roadmap 2.8a′4c, `docs/language/CX_X_CODEGEN.md` §3.4).
+Its result is IR of this same form, verified again. `cxk ir` prints the
+IR before it, `cxk ir --propagate` after; `--no-propagate` turns it off in
+`asm` and `compile`.
+
 The lowering kept the x86-32 emitter's meaning decision for decision while
 the two were held to each other (until 6d3c). The places it departs,
 deliberately, are listed at the end.

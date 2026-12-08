@@ -35,6 +35,20 @@ public class SemaAsmDiffTests
     public void X86_64_back_end_in_X_agrees_without_register_allocation() =>
         ProgramDiffHarness.Compare("asmdump", "asm", "\n.text\n", "--no-regalloc");
 
+    /* With the propagation and dead-code pass off (CX_X_CODEGEN.md §2 rule
+       4): what the back ends make of the lowering's IR as it stands, so a
+       wrong result can be bisected to the pass. */
+    [Fact]
+    public void X86_64_back_end_in_X_agrees_without_propagation() =>
+        ProgramDiffHarness.Compare("asmdump", "asm", "\n.text\n", "--no-propagate");
+
+    /* The pass itself (2.8a′4c, IrPropagate.cs and irprop.xfxn), on the IR
+       the back end gets; the default dump above stays the lowering's, so the
+       front ends are held apart from it. */
+    [Fact]
+    public void IR_propagation_in_X_agrees_with_the_C_sharp_pass() =>
+        ProgramDiffHarness.Compare("irdump", "ir", "\nfn @", "--propagate");
+
     [Fact]
     public void IR_lowering_in_X_agrees_with_the_C_sharp_lowering_on_x86_32() =>
         ProgramDiffHarness.Compare("irdump", "ir", "\nfn @", "--target", "x86_32");

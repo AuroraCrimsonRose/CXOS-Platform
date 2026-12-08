@@ -43,6 +43,10 @@ public class AsmCommand : Command<AsmCommand.Settings>
         [Description("as `compile --object`: every function and global exported, no entry point")]
         public bool Object { get; set; }
 
+        [CommandOption("--no-propagate")]
+        [Description("no propagation or dead-code pass on the IR (IrPropagate, roadmap 2.8a′4c; CX_X_CODEGEN.md §2 rule 4)")]
+        public bool NoPropagate { get; set; }
+
         [CommandOption("--no-regalloc")]
         [Description("no register allocation: every value in the frame, as before roadmap 2.8a′4c (CX_X_CODEGEN.md §2 rule 4)")]
         public bool NoRegAlloc { get; set; }
@@ -75,6 +79,7 @@ public class AsmCommand : Command<AsmCommand.Settings>
                 frontEnd = fe.Diag.Items.Count;
                 var ir = new IrLowering(fe.Ctx, fe.Checker.LocalTypes, fe.Diag).Lower(fe.Unit);
                 if (!fe.Diag.HasErrors) problems = IrVerifier.Verify(ir);
+                if (!fe.Diag.HasErrors && problems.Count == 0 && !s.NoPropagate) { IrPropagate.Run(ir); problems = IrVerifier.Verify(ir); }
                 if (!fe.Diag.HasErrors && problems.Count == 0)
                 {
                     var regs = s.Regs ? new StringBuilder() : null;

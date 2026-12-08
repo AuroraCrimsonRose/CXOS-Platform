@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// Constant and copy propagation and dead code (roadmap 2.8a′4c,
+// language/CX_X_CODEGEN.md §3.4; IrPropagate.cs, irprop.xfxn): what the pass
+// must keep right. A value held in a local is a constant to the pass; the
+// same value read from a global is not (a global is memory, never
+// forwarded), so each folded result is checked against the operation done
+// at run time. Each check returns its own code.
+
+global g_i32: i32 = 0;
+global g_u32: u32 = 0;
+global g_i64: i64 = 0;
+global g_u64: u64 = 0;
+global seen: u32 = 0;
+
+fn ri(v: i32) -> i32 { g_i32 = v; return g_i32; }
+fn ru(v: u32) -> u32 { g_u32 = v; return g_u32; }
+fn rl(v: i64) -> i64 { g_i64 = v; return g_i64; }
+fn rq(v: u64) -> u64 { g_u64 = v; return g_u64; }
+
+// Writes through a pointer it is given.
+fn poke(p: *u32, v: u32) -> void { *p = v; }
+
+// 32-bit operations folded, each against the same at run time.
+fn ops32() -> u32 {
+    let a: i32 = 0 - 7;
+    let b: i32 = 2;
+    let big: u32 = 0xFFFFFFF0;
+    let s: u32 = 31;
+    if (a / b != ri(0 - 7) / ri(2)) { return 1; }
+    if (a % b != ri(0 - 7) % ri(2)) { return 2; }
+    if (a >> 1 != ri(0 - 7) >> 1) { return 3; }
+    if (big / 3 != ru(0xFFFFFFF0) / ru(3)) { return 4; }
+    if (big % 7 != ru(0xFFFFFFF0) % ru(7)) { return 5; }
+    if (big + 0x20 != ru(0xFFFFFFF0) + ru(0x20)) { return 6; }
+    if (big * big != ru(0xFFFFFFF0) * ru(0xFFFFFFF0)) { return 7; }
+    if (big >> s != ru(0xFFFFFFF0) >> ru(31)) { return 8; }
+    if ((1 as u32) << s != (1 as u32) << ru(31)) { return 9; }
+    if (~big != ~ru(0xFFFFFFF0)) { return 10; }
+    if (-a != -ri(0 - 7)) { return 11; }
+    let lo: i32 = (0 - 2147483647) - 1;
+    if (lo / b != ri((0 - 2147483647) - 1) / ri(2)) { return 12; }
+    if (a < b) { } else { return 13; }
+    if (big > ru(1)) { } else { return 14; }
+    if (big < s) { return 15; }
+    return 0;
+}
+
+// 64-bit, and the conversions between widths.
+fn ops64() -> u32 {
+    let a: i64 = 0 - 1000000000000;
+    let b: i64 = 7;
+    let u: u64 = 0xFFFFFFFFFFFFFFF0;
+    let n: i32 = 0 - 5;
+    let w: u32 = 0xFFFFFFFB;
+    if (a / b != rl(0 - 1000000000000) / rl(7)) { return 21; }
+    if (a % b != rl(0 - 1000000000000) % rl(7)) { return 22; }
+    if (a >> 40 != rl(0 - 1000000000000) >> 40) { return 23; }
+    if (u / 10 != rq(0xFFFFFFFFFFFFFFF0) / rq(10)) { return 24; }
+    if (u >> 63 != rq(0xFFFFFFFFFFFFFFF0) >> 63) { return 25; }
+    if (u * u != rq(0xFFFFFFFFFFFFFFF0) * rq(0xFFFFFFFFFFFFFFF0)) { return 26; }
+    if ((n as i64) != (ri(0 - 5) as i64)) { return 27; }
+    if ((w as u64) != (ru(0xFFFFFFFB) as u64)) { return 28; }
+    if ((u as u8) != (rq(0xFFFFFFFFFFFFFFF0) as u8)) { return 29; }
+    if ((a as i32) != (rl(0 - 1000000000000) as i32)) { return 30; }
+    if ((n as u8) as i32 != (ri(0 - 5) as u8) as i32) { return 31; }
+    if ((b > a) as u32 != 1) { return 32; }
+    if (a < rl(0 - 999999999999)) { } else { return 33; }
+    return 0;
+}
+
+// A local stored again: the later value wins, in the block and after it.
+fn restored(n: u32) -> u32 {
+    let a: u32 = 1;
+    a = 2;
+    if (n > 5) { a = 3; }
+    return a;
+}
+
+// A local written through a pointer, in the same block and in a callee: its
+// address escapes, so it is never forwarded.
+fn escaped() -> u32 {
+    let x: u32 = 1;
+    let p: *u32 = &x;
+    *p = 7;
+    let y: u32 = 2;
+    poke(&y, 9);
+    return x + y;
+}
+
+// A loop's local: stored in the entry and in the loop, never one value.
+fn counted(n: u32) -> u32 {
+    let s: u32 = 0;
+    let i: u32 = 0;
+    while (i < n) { s = s + i; i = i + 1; }
+    return s;
+}
+
+// A parameter assigned in a loop: its slot has two stores.
+fn halve(n: u32) -> u32 {
+    let k: u32 = 0;
+    while (n > 1) { n = n / 2; k += 1; }
+    return k;
+}
+
+// Branches on folded conditions, both ways, and a switch on a constant.
+fn branches() -> u32 {
+    let t: u32 = 3;
+    let r: u32 = 0;
+    if (t > 2) { r += 1; } else { r += 100; }
+    if (t > 4) { r += 1000; }
+    switch (t) {
+        case 1 { r += 10000; }
+        case 3 { r += 20; }
+        else { r += 50000; }
+    }
+    let k: u32 = 9;
+    switch (k) {
+        case 1 { r += 10000; }
+        else { r += 300; }
+    }
+    return r;
+}
+
+// An effect whose result is unused stays: the call and the global's update.
+fn effects() -> u32 {
+    let before: u32 = seen;
+    let unused: u32 = ru(5) + 1;
+    seen += 1;
+    if (seen != before + 1 || g_u32 != 5) { return 1; }
+    return 0;
+}
+
+fn main() -> i32 {
+    let r: u32 = ops32();
+    if (r != 0) { return r as i32; }
+    r = ops64();
+    if (r != 0) { return r as i32; }
+    if (restored(1) != 2 || restored(9) != 3) { return 41; }
+    if (escaped() != 16) { return 42; }
+    if (counted(10) != 45) { return 43; }
+    if (halve(64) != 6) { return 44; }
+    if (branches() != 321) { return 45; }
+    if (effects() != 0) { return 46; }
+    return 0;
+}
