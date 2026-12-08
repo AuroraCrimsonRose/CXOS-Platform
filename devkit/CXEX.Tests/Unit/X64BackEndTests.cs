@@ -190,9 +190,11 @@ public class X64BackEndTests
     }
 
     /* Register allocation (roadmap 2.8a′4c; CX_X_CODEGEN.md §4). `one` and
-       `two` fit in the five callee-saved registers: no home, no slot traffic,
-       each register saved once in the prologue and given back before the
-       return. */
+       `two` fit in registers: no home, no slot traffic. Neither calls, so
+       their values take caller-saved registers (§4.2), and the only
+       callee-saved one `one` uses is rbx, where the prologue puts its
+       parameter: saved once and given back before the return, and none of
+       the other four saved. */
     [Fact]
     public void The_allocator_keeps_small_functions_out_of_the_frame()
     {
@@ -200,19 +202,73 @@ public class X64BackEndTests
         var regs = new System.Text.StringBuilder();
         string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
         var lines = regs.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
-        Assert.Equal("fn straight vregs 0 regs 2 spills 0 reloads 0 loads 0 stores 0 depth 0", lines[0]);
-        Assert.Equal("fn one vregs 0 regs 5 spills 0 reloads 0 loads 8 stores 1 depth 1", lines[1]);
+        Assert.Equal("fn straight vregs 0 regs 3 spills 0 reloads 0 loads 0 stores 0 depth 0", lines[0]);
+        Assert.Equal("fn one vregs 0 regs 7 spills 0 reloads 0 loads 0 stores 0 depth 1", lines[1]);
+        Assert.StartsWith("fn two vregs 0 ", lines[2], StringComparison.Ordinal);
+        Assert.Contains(" spills 0 reloads 0 loads 0 stores 0 ", lines[2], StringComparison.Ordinal);
 
         int text = asm.IndexOf("one:", StringComparison.Ordinal);
         string body = asm[text..asm.IndexOf("two:", text, StringComparison.Ordinal)];
-        string restore = "";
-        foreach (string r in new[] { "rbx", "r12", "r13", "r14", "r15" })
+        var save = System.Text.RegularExpressions.Regex.Matches(body, @"movq %rbx, (-\d+)\(%rbp\)");
+        Assert.True(save.Count == 1, $"one saves %rbx {save.Count} times");
+        Assert.Contains($"    movq {save[0].Groups[1].Value}(%rbp), %rbx\n    leave\n", body);
+        foreach (string r in new[] { "r12", "r13", "r14", "r15" })
+            Assert.DoesNotContain($"%{r}", body);
+    }
+
+    /* Caller-saved registers (§4.2): a value live across a call is in a
+       callee-saved register, since the callee may change the others; one
+       live across nothing that touches them may be in one of those. In
+       `across`, s and i outlive each call to `id`: after the call, no
+       caller-saved register is read before something writes it. In `alone`
+       nothing is called, and s and i are in caller-saved registers. */
+    [Fact]
+    public void A_value_live_across_a_call_is_not_in_a_caller_saved_register()
+    {
+        const string src =
+            "fn id(x: u32) -> u32 { return x; }\n" +
+            "fn across(n: u32) -> u32 { let s: u32 = 0; let i: u32 = 0; while (i < n) { s += id(i); i += 1; } return s; }\n" +
+            "fn alone(n: u32) -> u32 { let s: u32 = 0; let i: u32 = 0; while (i < n) { s += i; i += 1; } return s; }\n" +
+            "fn _start() -> void { let x: u32 = across(3) + alone(3); }\n";
+        var (_, ir) = Lower(src, XTarget.X86_64);
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false }.Emit();
+        string Body(string fn, string next)
         {
-            var save = System.Text.RegularExpressions.Regex.Matches(body, $@"movq %{r}, (-\d+)\(%rbp\)");
-            Assert.True(save.Count == 1, $"one saves %{r} {save.Count} times");
-            restore += $"    movq {save[0].Groups[1].Value}(%rbp), %{r}\n";
+            int at = asm.IndexOf(fn + ":", StringComparison.Ordinal);
+            return asm[at..asm.IndexOf(next + ":", at, StringComparison.Ordinal)];
         }
-        Assert.Contains(restore + "    leave\n", body);
+        string across = Body("across", "alone"), alone = Body("alone", "_start");
+        string[][] caller =
+        {
+            new[] { "%rsi", "%esi", "%si" }, new[] { "%rdi", "%edi", "%di" },
+            new[] { "%r8" }, new[] { "%r9" }, new[] { "%r10" }, new[] { "%r11" },
+        };
+        int Which(string operand) => Array.FindIndex(caller, names => names.Any(n => operand.StartsWith(n, StringComparison.Ordinal)));
+        const string Call = "    call id\n";
+        int at = across.IndexOf(Call, StringComparison.Ordinal);
+        Assert.True(at > 0, across);
+        var written = new bool[caller.Length];
+        foreach (var line in across[(at + Call.Length)..].Split('\n'))
+        {
+            if (line.Contains("jmp", StringComparison.Ordinal)) break;
+            var parts = line.Trim().Split(' ', 2);
+            if (parts.Length < 2) continue;
+            var ops = parts[1].Split(", ");
+            for (int k = 0; k < ops.Length; k++)
+            {
+                int r = Which(ops[k]);
+                if (r < 0) continue;
+                if (k == ops.Length - 1 && ops.Length > 1 && parts[0].StartsWith("mov", StringComparison.Ordinal)) written[r] = true;
+                else Assert.True(written[r], $"across reads {caller[r][0]} after the call before writing it:\n{across}");
+            }
+        }
+        Assert.Contains("%r12", across);   // s or i: rbx holds n
+
+        var regs = new System.Text.StringBuilder();
+        new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
+        Assert.Contains(" spills 0 reloads 0 loads 0 stores 0 ",
+            regs.ToString().Split('\n').Single(l => l.StartsWith("fn alone ", StringComparison.Ordinal)), StringComparison.Ordinal);
+        foreach (string r in new[] { "%r12", "%r13", "%r14", "%r15" }) Assert.DoesNotContain(r, alone);
     }
 
     /* A local whose address is taken is in memory whatever the pressure, or
@@ -229,7 +285,7 @@ public class X64BackEndTests
         var regs = new System.Text.StringBuilder();
         string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
         string mine = regs.ToString().Split('\n').Single(l => l.StartsWith("fn mine ", StringComparison.Ordinal));
-        Assert.Equal("fn mine vregs 0 regs 3 spills 0 reloads 0 loads 1 stores 1 depth 0", mine);   // y's; z is in a register
+        Assert.Equal("fn mine vregs 0 regs 5 spills 0 reloads 0 loads 1 stores 1 depth 0", mine);   // y's; z is in a register
         int text = asm.IndexOf("mine:", StringComparison.Ordinal);
         string body = asm[text..asm.IndexOf("_start:", text, StringComparison.Ordinal)];
         Assert.Equal(3, System.Text.RegularExpressions.Regex.Matches(body, @"leaq -\d+\(%rbp\)").Count);   // y's store, &y, y's load

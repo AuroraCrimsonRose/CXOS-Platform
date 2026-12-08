@@ -16,7 +16,7 @@
 // C#'s comments, which this file does not repeat.
 //
 // Every instruction loads its operands into scratch registers, works, and
-// puts its result where its value lives: a callee-saved register when
+// puts its result where its value lives: a register of the pool when
 // x6_alloc_regs gave it one (roadmap 2.8a′4c), else a home in the frame. The
 // lowering holds one function at a time (ir.xfxn), so each is emitted as
 // soon as it is lowered.
@@ -37,20 +37,26 @@ global x6_sys_regs: [5]u32 = [4, 3, 2, 7, 5];          // rdi rsi rdx r10 r8
 const X6_NARGREGS: u32 = 6;
 const X6_STUB_SHIFT: u32 = 4;                           // log2 SYSPAGE_STUB_SIZE
 
-// What the allocator hands out (X64Emitter.Callee), at 8, 4, 2 and 1 bytes.
+// What the allocator hands out (X64Emitter.Pool), at 8, 4, 2 and 1 bytes: the
+// callee-saved registers, then from X6_NCALLEE the caller-saved ones that are
+// not always scratch, each given to a value only where nothing touches it
+// (x6_clobbers).
 const X6_NCALLEE: u32 = 5;
-global x6_c8: [5]*u8 = ["%rbx", "%r12", "%r13", "%r14", "%r15"];
-global x6_c4: [5]*u8 = ["%ebx", "%r12d", "%r13d", "%r14d", "%r15d"];
-global x6_c2: [5]*u8 = ["%bx", "%r12w", "%r13w", "%r14w", "%r15w"];
-global x6_c1: [5]*u8 = ["%bl", "%r12b", "%r13b", "%r14b", "%r15b"];
+const X6_NPOOL: u32 = 11;
+const X6_ALL_CALLER: u32 = 0x3F; const X6_CSI: u32 = 1; const X6_CDI: u32 = 2;   // x6_clobbers' bits
+global x6_c8: [11]*u8 = ["%rbx", "%r12", "%r13", "%r14", "%r15", "%rsi", "%rdi", "%r8", "%r9", "%r10", "%r11"];
+global x6_c4: [11]*u8 = ["%ebx", "%r12d", "%r13d", "%r14d", "%r15d", "%esi", "%edi", "%r8d", "%r9d", "%r10d", "%r11d"];
+global x6_c2: [11]*u8 = ["%bx", "%r12w", "%r13w", "%r14w", "%r15w", "%si", "%di", "%r8w", "%r9w", "%r10w", "%r11w"];
+global x6_c1: [11]*u8 = ["%bl", "%r12b", "%r13b", "%r14b", "%r15b", "%sil", "%dil", "%r8b", "%r9b", "%r10b", "%r11b"];
 
 // IrCmp's condition codes, in its order.
 global x6_cc: [10]*u8 = ["e", "ne", "l", "le", "g", "ge", "b", "be", "a", "ae"];
 // ... and each one's opposite (X64Emitter.Invert).
 global x6_ncc: [10]*u8 = ["ne", "e", "ge", "g", "le", "l", "ae", "a", "be", "b"];
 
-// How x6_opnd treats a value: escaping, touched by the allocator, or counted.
-const X6_ESCAPE: u32 = 0; const X6_TOUCH: u32 = 1; const X6_COUNT: u32 = 2;
+// How x6_opnd treats a value: escaping, touched by the allocator, or counted,
+// or looked at for an i128 (into e.wide).
+const X6_ESCAPE: u32 = 0; const X6_TOUCH: u32 = 1; const X6_COUNT: u32 = 2; const X6_WIDE: u32 = 3;
 const X6_SMALL_COPY: u32 = 64;                          // X64Emitter.SmallCopy
 
 struct x64e {
@@ -93,6 +99,9 @@ struct x64e {
     swidth: list, sidx: list, vidx: list,
     cstart: list, cend: list, cwt: buf, cslot: list, cid: list, cphys: list,
     bstart: list, bend: list, order: list, active: list, aw: u64,
+    // per position the pool's caller-saved registers it touches (x6_clobbers),
+    // and per such register a count of them before each position; an i128 seen
+    clob: list, pre: list, wide: bool,
 }
 
 fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
@@ -116,6 +125,7 @@ fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
     e.swidth = list_new(); e.sidx = list_new(); e.vidx = list_new();
     e.cstart = list_new(); e.cend = list_new(); e.cwt = buf_new(); e.cslot = list_new(); e.cid = list_new(); e.cphys = list_new();
     e.bstart = list_new(); e.bend = list_new(); e.order = list_new(); e.active = list_new(); e.aw = 1;
+    e.clob = list_new(); e.pre = list_new(); e.wide = false;
 }
 
 // ---- text ----
@@ -406,7 +416,7 @@ fn x6_fn(e: *x64e) -> void {
         buf_str(o, " vregs "); buf_u32(o, nv);
         let nr: u32 = 0;
         i = 0;
-        while (i < X6_NCALLEE) { if ((e.used & x6_bit(i)) != 0) { nr += 1; } i += 1; }
+        while (i < X6_NPOOL) { if ((e.used & x6_bit(i)) != 0) { nr += 1; } i += 1; }
         buf_str(o, " regs "); buf_u32(o, nr);
         buf_str(o, " spills "); ir_put_u128(o, e.n_spill as u128);
         buf_str(o, " reloads "); ir_put_u128(o, e.n_reload as u128);
@@ -540,6 +550,8 @@ fn x6_opnd(e: *x64e, v: u32, mode: u32, pos: u32) -> void {
     if (mode == X6_TOUCH) { x6_touch(e, v, pos); }
     else if (mode == X6_COUNT) {
         if (v != IR_NONE && x6_v(e, v).kind == IV_REG) { let id: u32 = x6_v(e, v).id; e.uses.items[id] += 1; }
+    } else if (mode == X6_WIDE) {
+        if (v != IR_NONE && x6_ty(e, v) == IR_I128) { e.wide = true; }
     } else { x6_escape(e, v); }
 }
 
@@ -598,6 +610,36 @@ fn x6_find_fused(e: *x64e) -> void {
     }
 }
 
+/* The caller-saved registers of the pool (bits from X6_NCALLEE) an
+   instruction may touch other than as where one of its own values lives
+   (X64Emitter.Clobbers): its scratch registers, and every one for a call. */
+fn x6_clobbers(e: *x64e, i: *irins) -> u32 {
+    let op: u32 = i.op;
+    if (op == IO_CALL || op == IO_SYSCALL) { return X6_ALL_CALLER; }
+    e.wide = i.dst != IR_NONE && x6_ty(e, i.dst) == IR_I128;
+    x6_opnds(e, i, X6_WIDE, 0);
+    if (e.wide) { return X6_ALL_CALLER; }   // two halves, helpers
+    if (op == IO_BIN && (i.sub == IB_SDIV || i.sub == IB_SREM || i.sub == IB_UDIV || i.sub == IB_UREM)) { return X6_CSI; }   // x6_div_const
+    if (op == IO_COPY) { return X6_CSI | X6_CDI; }
+    if (op == IO_ZERO) { return X6_CDI; }
+    return 0;
+}
+
+fn x6_term_clobbers(e: *x64e, b: *irblk) -> u32 {
+    if (b.term == IT_RETAGG) { return X6_CSI | X6_CDI; }
+    e.wide = false;
+    x6_topnd(e, b, X6_WIDE, 0);
+    if (e.wide) { return X6_ALL_CALLER; }
+    return 0;
+}
+
+// May candidate k have pool register r: callee-saved, or touched nowhere in it.
+fn x6_fits(e: *x64e, k: u32, r: u32, npos: u32) -> bool {
+    if (r < X6_NCALLEE) { return true; }
+    let row: u32 = (r - X6_NCALLEE) * (npos + 1);
+    return e.pre.items[row + e.cend.items[k] + 1] == e.pre.items[row + e.cstart.items[k]];
+}
+
 // Into e.vreg, e.sreg and e.used; after x6_depths.
 fn x6_alloc_regs(e: *x64e) -> void {
     let f: *irfn = &e.l.f;
@@ -643,6 +685,8 @@ fn x6_alloc_regs(e: *x64e) -> void {
         x6_touch_reg(e, p.reg, t, 0);
         i += 1;
     }
+    e.clob.len = 0;
+    list_push(&e.clob, X6_ALL_CALLER);   // the prologue moves the argument registers
     let at: u32 = 0;
     let kp: u32 = 0;
     r = 0;
@@ -660,10 +704,12 @@ fn x6_alloc_regs(e: *x64e) -> void {
                 let ins: *irins = ir_ins(f, j);
                 x6_opnds(e, ins, X6_TOUCH, at);
                 x6_touch(e, ins.dst, at);
+                list_push(&e.clob, x6_clobbers(e, ins));
                 j += 1;
             }
             at += 1;
             x6_topnd(e, b, X6_TOUCH, at);
+            list_push(&e.clob, x6_term_clobbers(e, b));
             list_push(&e.bend, at);
         }
         r += 1;
@@ -705,6 +751,17 @@ fn x6_alloc_regs(e: *x64e) -> void {
         k += 1;
     }
 
+    // per caller-saved register, how many positions before each touch it
+    e.pre.len = 0;
+    let cr: u32 = 0;
+    while (cr < X6_NPOOL - X6_NCALLEE) {
+        let cnt: u32 = 0;
+        list_push(&e.pre, 0);
+        let q: u32 = 0;
+        while (q <= at) { if ((e.clob.items[q] & x6_bit(cr)) != 0) { cnt += 1; } list_push(&e.pre, cnt); q += 1; }
+        cr += 1;
+    }
+
     e.cphys.len = 0;
     k = 0;
     while (k < n) { list_push(&e.cphys, IR_NONE); k += 1; }
@@ -721,8 +778,12 @@ fn x6_alloc_regs(e: *x64e) -> void {
             else { q += 1; }
         }
         let free: u32 = IR_NONE;
-        let pr: u32 = 0;
-        while (pr < X6_NCALLEE) { if ((busy & x6_bit(pr)) == 0) { free = pr; break; } pr += 1; }
+        let pr: u32 = X6_NCALLEE;
+        while (pr < X6_NPOOL) { if ((busy & x6_bit(pr)) == 0 && x6_fits(e, c, pr, at + 1)) { free = pr; break; } pr += 1; }
+        if (free == IR_NONE) {
+            pr = 0;
+            while (pr < X6_NCALLEE) { if ((busy & x6_bit(pr)) == 0) { free = pr; break; } pr += 1; }
+        }
         if (free != IR_NONE) {
             e.cphys.items[c] = free;
             busy = busy | x6_bit(free);
@@ -733,7 +794,11 @@ fn x6_alloc_regs(e: *x64e) -> void {
         let victim: u32 = c;
         let wt: *u64 = x6_wt(e);
         q = 0;
-        while (q < e.active.len) { if (wt[e.active.items[q]] < wt[victim]) { victim = e.active.items[q]; } q += 1; }
+        while (q < e.active.len) {
+            let a: u32 = e.active.items[q];
+            if (wt[a] < wt[victim] && x6_fits(e, c, e.cphys.items[a], at + 1)) { victim = a; }
+            q += 1;
+        }
         if (victim == c) { continue; }
         e.cphys.items[c] = e.cphys.items[victim];
         e.cphys.items[victim] = IR_NONE;

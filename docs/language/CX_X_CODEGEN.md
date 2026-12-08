@@ -1,6 +1,6 @@
 # X: the code generator
 
-**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2), division by a constant (§3.3), propagation with dead code (§3.4), small fixed copies (§3.5), narrow operations (§3.6) and conditions from flags (§3.7) done; caller-saved registers not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
+**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2), division by a constant (§3.3), propagation with dead code (§3.4), small fixed copies (§3.5), narrow operations (§3.6), conditions from flags (§3.7) and caller-saved registers (§4.2) done.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
 This document is the design that step implements; decisions marked
 **Open** wait for Aurora.
 
@@ -92,8 +92,8 @@ As the roadmap lists them:
    Held by `X64RunTests` (`devkit/tests/x64/run/regalloc.xfxn`), two
    `X64BackEndTests` facts, a Differential fact with allocation off, and
    the fixed point. The rest of the spills are values in loops that need
-   more than five registers: caller-saved registers come next if the
-   report keeps showing that pressure.
+   more than five registers: caller-saved registers came next (§4.2), the
+   report having shown that pressure.
 3. **Division by a constant as a multiply.**
    **Done** in the emitter, no IR change: `X64Emitter.DivByConst`,
    `x6_div_const`. A literal divisor of a udiv, sdiv, urem or srem is a
@@ -230,9 +230,35 @@ through is a miscompile, not a slowdown. That check gets its own sabotage
   and the caller-saved ones not used as scratch.
 - **Scratch:** the emitter keeps rax, rcx and rdx for instructions that
   require them (divide, shift count, results), plus one more for addresses.
-  The exact split is fixed by the report: the first allocator takes only the
+  The exact split is fixed by the report: the first allocator took only the
   callee-saved set, which is simple and right, and caller-saved registers
-  come in a second step if the report shows the pressure.
+  came in a second step when the report showed the pressure.
+  **Done** (2026-12-08): rsi, rdi and r8 to r11 are allocatable after the
+  callee-saved five (`X64Emitter.Pool`, `x6_c8`); rax, rcx and rdx stay
+  scratch. Each instruction and terminator has a clobber set
+  (`Clobbers`/`TermClobbers`, `x6_clobbers`/`x6_term_clobbers`): every one
+  for a call or syscall and for anything touching an i128 (two halves, the
+  divide helpers), rsi for a divide or remainder (`DivByConst` keeps the
+  dividend there), rsi and rdi for a copy, rdi for a clear, rsi and rdi for
+  an aggregate return; the prologue's position, every one. An interval may
+  take a caller-saved register only if no position from its start to its
+  end, both included, clobbers it (prefix counts per register), so an
+  operand never shares a register with the instruction's own scratch. An
+  interval takes the lowest such free one first, else the lowest free
+  callee-saved one; a spill evicts only an interval whose register the new
+  one may take. The C# emitter checks the sets as it emits: every
+  caller-saved register an instruction's text names (and every one for a
+  `call` or `syscall`, rsi and rdi for `rep movs`, rdi for `rep stos`),
+  other than where its own values live, must be in its set, or the compile
+  stops (`CheckClobbers`). Over the tree, weighted: home stores 947474 to
+  220657, reloads 1106632 to 305444, slot loads 181721 to 166147, slot
+  stores 111526 to 99661; one function costs more (`dsv_init`, 46 to 54: a
+  lightly used parameter keeps a callee-saved register the short values
+  across its calls once evicted it from). Held by `X64RunTests`
+  (`devkit/tests/x64/run/callersaved.xfxn`: values live across a copy, a
+  clear, a divide by a constant, i128 work, direct and indirect calls, a
+  switch, and narrow locals read back at their width), two `X64BackEndTests`
+  facts, the Differential facts and the fixed point.
 - **Frame pointer:** rbp stays the frame pointer (the kernel's panic walk
   and any debugger rely on the chain).
 - An interval live across a call takes a callee-saved register or spills.

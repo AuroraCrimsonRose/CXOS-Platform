@@ -19,7 +19,7 @@ namespace CXEX.Lang.CodeGen;
 /// instructions. It chooses them the simplest way that is right. Every
 /// instruction loads its operands into scratch registers (rax, rcx, rdx,
 /// rsi, rdi, r8-r11), works, and puts its result where its value lives: a
-/// callee-saved register when <see cref="AllocateRegs"/> gave it one (saved
+/// register when <see cref="AllocateRegs"/> gave it one (a callee-saved one saved
 /// in the prologue, given back before each return), else a home in the
 /// frame, written once by the instruction that defines it.</para>
 ///
@@ -92,6 +92,13 @@ public sealed class X64Emitter
        the emitter does between two uses of a value can clobber it, and a
        call keeps them, so a value lives across one at no cost (§4.2). */
     private static readonly string[] Callee = { "rbx", "r12", "r13", "r14", "r15" };
+    /* ... and after them the caller-saved registers that are not always
+       scratch (§4.2): a value may live in one only where no instruction
+       from its first use to its last, those two included, touches it
+       (Clobbers). rax, rcx and rdx every instruction may use. */
+    private static readonly string[] Pool = { "rbx", "r12", "r13", "r14", "r15", "rsi", "rdi", "r8", "r9", "r10", "r11" };
+    private const int CallerFirst = 5;   // Pool[CallerFirst..] are caller-saved
+    private const int AllCaller = 0x3F, Si = 1, Di = 2;   // Clobbers' bits, from Pool[CallerFirst]
 
     public X64Emitter(IrModule m)
     {
@@ -202,6 +209,7 @@ public sealed class X64Emitter
         var ends = LoopEnds(f);
         var depth = Depths(ends);
         FindFused(f);
+        _clob = PositionClobbers(f);
         AllocateRegs(f, ends, depth);
         _slot = new int[f.Slots.Count];
         foreach (var s in f.Slots)
@@ -258,7 +266,7 @@ public sealed class X64Emitter
                 Put(r, "rax");
                 continue;
             }
-            if (loc.Reg >= 0 && _vreg.TryGetValue(r.Id, out int pr)) T($"movq %{ArgRegs[loc.Reg]}, %{Callee[pr]}");
+            if (loc.Reg >= 0 && _vreg.TryGetValue(r.Id, out int pr)) T($"movq %{ArgRegs[loc.Reg]}, %{Pool[pr]}");
             else if (loc.Reg >= 0)
             {
                 T($"movq %{ArgRegs[loc.Reg]}, {H(r)}");
@@ -273,13 +281,21 @@ public sealed class X64Emitter
             }
         }
 
+        int pos = 0;
         for (int bi = 0; bi < f.Blocks.Count; bi++)
         {
             var b = f.Blocks[bi];
             _w = 1L << (3 * Math.Min(depth[bi], 7));
             L($"{Label(b.Id)}:");
-            foreach (var i in b.Instrs) EmitInstr(i);
+            foreach (var i in b.Instrs)
+            {
+                int from = _o.Length;
+                EmitInstr(i);
+                CheckClobbers(++pos, from, Operands(i).Append(DstOf(i)));
+            }
+            int tfrom = _o.Length;
             EmitTerm(b.Term!, bi + 1 < f.Blocks.Count ? f.Blocks[bi + 1].Id : -1);
+            CheckClobbers(++pos, tfrom, TermOperands(b.Term!));
         }
         Regs?.Append($"fn {f.Name} vregs {_home.Count} regs {_used.Count(u => u)} spills {_spills} reloads {_reloads} loads {_loads} stores {_stores} depth {depth.DefaultIfEmpty(0).Max()}\n");
         _w = 1; _spills = _reloads = _loads = _stores = 0;
@@ -346,6 +362,91 @@ public sealed class X64Emitter
                 _fused.Add(c.Id);
     }
     private int[] _save = null!;                  // per Callee register used: where the caller's value waits
+    private int[] _clob = null!;                  // per position (AllocateRegs' numbering): Clobbers
+
+    /* The caller-saved registers of the pool (bits from Pool[CallerFirst])
+       an instruction may touch other than as where one of its own operands
+       or its result lives: those it uses as scratch, and every one for a
+       call, which the callee may change. Kept in step with what EmitInstr
+       writes by CheckClobbers, which reads its text. The position before
+       the first instruction, the parameters', is the prologue, which moves
+       the argument registers: every one. */
+    private int[] PositionClobbers(IrFunction f)
+    {
+        var at = new List<int> { AllCaller };
+        foreach (var b in f.Blocks)
+        {
+            foreach (var i in b.Instrs) at.Add(Clobbers(i));
+            at.Add(TermClobbers(b.Term!));
+        }
+        return at.ToArray();
+    }
+
+    private static bool Wide(IEnumerable<IrValue?> vs) => vs.Any(v => v != null && TypeOf(v) == IrType.I128);
+
+    private static int Clobbers(IrInstr i)
+    {
+        if (i is IrCall or IrSyscall) return AllCaller;
+        if (DstOf(i) is { Type: IrType.I128 } || Wide(Operands(i))) return AllCaller;   // two halves, helpers
+        return i switch
+        {
+            IrBinary { Op: IrBinOp.SDiv or IrBinOp.SRem or IrBinOp.UDiv or IrBinOp.URem } => Si,   // DivByConst
+            IrCopy => Si | Di,
+            IrZero => Di,
+            _ => 0,
+        };
+    }
+
+    private static int TermClobbers(IrTerm t)
+    {
+        if (t is IrRetAgg) return Si | Di;
+        return Wide(TermOperands(t)) ? AllCaller : 0;
+    }
+
+    /* Each caller-saved register of the pool by every name it has, in
+       Clobbers' bit order. */
+    private static readonly string[][] CallerNames =
+    {
+        new[] { "%rsi", "%esi", "%si" }, new[] { "%rdi", "%edi", "%di" },
+        new[] { "%r8" }, new[] { "%r9" }, new[] { "%r10" }, new[] { "%r11" },
+    };
+
+    /* The instruction at position pos wrote _o[from..]: every caller-saved
+       register of the pool its text names, or a call, rep or syscall in it
+       touches, must be in its Clobbers, unless it is where one of the
+       instruction's own values lives. A register missing there could be
+       given to a value live across the instruction, which would then be
+       overwritten: a miscompile, so the compiler stops instead. */
+    private void CheckClobbers(int pos, int from, IEnumerable<IrValue?> own)
+    {
+        int mine = 0;
+        foreach (var v in own)
+        {
+            int p = v switch
+            {
+                IrReg r when _vreg.TryGetValue(r.Id, out int q) => q,
+                IrSlotRef s when _sreg[s.Id] >= 0 => _sreg[s.Id],
+                _ => -1,
+            };
+            if (p >= CallerFirst) mine |= 1 << (p - CallerFirst);
+        }
+        string text = _o.ToString(from, _o.Length - from);
+        int seen = 0;
+        foreach (var line in text.Split('\n'))
+        {
+            var s = line.TrimStart();
+            if (s.StartsWith("call") || s.StartsWith("syscall")) seen |= AllCaller;
+            else if (s.StartsWith("rep movs")) seen |= Si | Di;
+            else if (s.StartsWith("rep stos")) seen |= Di;
+            else if (s.StartsWith("rep")) seen |= AllCaller;   // one not known here
+        }
+        for (int j = 0; j < CallerNames.Length; j++)
+            foreach (var n in CallerNames[j])
+                if (text.Contains(n, StringComparison.Ordinal)) seen |= 1 << j;
+        int stray = seen & ~mine & ~_clob[pos];
+        if (stray != 0)
+            throw new InvalidOperationException($"{_f.Name}: position {pos} uses %{Pool[CallerFirst + BitOperations.TrailingZeroCount(stray)]}, which its Clobbers leaves out");
+    }
 
     /* What may be allocated (§4.1 (b)): a virtual register of up to 64 bits,
        and a slot whose address never escapes: every use of it is the address
@@ -362,16 +463,18 @@ public sealed class X64Emitter
        interval is stretched over any loop it touches at all, since a slot
        can be read in one iteration before it is written in it. Repeated
        until nothing grows, for loops inside loops. Then by start (ties by the
-       order first named) each interval takes the lowest free register, those
-       ending before it starts being freed; with none free, the interval of
-       least weight (its uses, each 8 to its loop depth) among those live and
-       the new one lives in memory instead, whole (ties: the new one). */
+       order first named) each interval takes the lowest free caller-saved
+       register no position of it clobbers (_clob), else the lowest free
+       callee-saved one, those ending before it starts being freed; with none
+       free, the interval of least weight (its uses, each 8 to its loop depth)
+       among the new one and those live in a register it may take lives in
+       memory instead, whole (ties: the new one). */
     private void AllocateRegs(IrFunction f, int[] ends, int[] depth)
     {
         _vreg = new();
         _sreg = new int[f.Slots.Count];
         Array.Fill(_sreg, -1);
-        _used = new bool[Callee.Length];
+        _used = new bool[Pool.Length];
         if (!Allocate) return;
 
         var size = new int[f.Slots.Count];
@@ -451,6 +554,7 @@ public sealed class X64Emitter
             bEnd[bi] = at;
         }
 
+        if (_clob.Length != at + 1) throw new InvalidOperationException($"{f.Name}: {_clob.Length} clobber positions for {at + 1}");
         int n = start.Count;
         for (bool grew = true; grew;)
         {
@@ -478,10 +582,19 @@ public sealed class X64Emitter
             order[q] = k;
         }
 
+        /* Per caller-saved register, how many positions before each clobber it. */
+        var pre = new int[Pool.Length - CallerFirst][];
+        for (int j = 0; j < pre.Length; j++)
+        {
+            pre[j] = new int[at + 2];
+            for (int q = 0; q <= at; q++) pre[j][q + 1] = pre[j][q] + ((_clob[q] >> j) & 1);
+        }
+        bool Fits(int k, int r) => r < CallerFirst || pre[r - CallerFirst][end[k] + 1] == pre[r - CallerFirst][start[k]];
+
         var phys = new int[n];
         Array.Fill(phys, -1);
         var active = new List<int>();
-        var busy = new bool[Callee.Length];
+        var busy = new bool[Pool.Length];
         foreach (int k in order)
         {
             for (int q = 0; q < active.Count;)
@@ -491,14 +604,15 @@ public sealed class X64Emitter
                 else q++;
             }
             int free = -1;
-            for (int r = 0; r < Callee.Length; r++) if (!busy[r]) { free = r; break; }
+            for (int r = CallerFirst; r < Pool.Length && free < 0; r++) if (!busy[r] && Fits(k, r)) free = r;
+            for (int r = 0; r < CallerFirst && free < 0; r++) if (!busy[r]) free = r;
             if (free >= 0)
             {
                 phys[k] = free; busy[free] = true; _used[free] = true; active.Add(k);
                 continue;
             }
             int victim = k;
-            foreach (int a in active) if (weight[a] < weight[victim]) victim = a;
+            foreach (int a in active) if (weight[a] < weight[victim] && Fits(k, phys[a])) victim = a;
             if (victim == k) continue;
             phys[k] = phys[victim];
             phys[victim] = -1;
@@ -582,7 +696,7 @@ public sealed class X64Emitter
     {
         switch (v)
         {
-            case IrReg r when _vreg.TryGetValue(r.Id, out int p): T($"movq %{Callee[p]}, %{reg}"); break;
+            case IrReg r when _vreg.TryGetValue(r.Id, out int p): T($"movq %{Pool[p]}, %{reg}"); break;
             case IrReg r: T($"movq {H(r)}, %{reg}"); _reloads += _w; break;
             case IrConst c: Const((ulong)(c.Value & ulong.MaxValue), reg); break;
             case IrSym s: T($"leaq {s.Name}(%rip), %{reg}"); break;
@@ -615,7 +729,7 @@ public sealed class X64Emitter
 
     private void Put(IrReg d, string reg)
     {
-        if (_vreg.TryGetValue(d.Id, out int p)) { T($"movq %{reg}, %{Callee[p]}"); return; }
+        if (_vreg.TryGetValue(d.Id, out int p)) { T($"movq %{reg}, %{Pool[p]}"); return; }
         T($"movq %{reg}, {H(d)}");
         _spills += _w;
     }
@@ -654,7 +768,7 @@ public sealed class X64Emitter
             {
                 /* Widened as a load from memory is, so a reader sees what it
                    saw before the step. */
-                string pr = Callee[_sreg[rs.Id]];
+                string pr = Pool[_sreg[rs.Id]];
                 switch (Bytes(ld.Dst.Type))
                 {
                     case 1: T($"movzbl {R(pr, 1)}, %eax"); break;
@@ -668,7 +782,7 @@ public sealed class X64Emitter
 
             case IrStore { Addr: IrSlotRef rs } st when _sreg[rs.Id] >= 0:
                 Get(st.Value, "rax");
-                T($"movq %rax, %{Callee[_sreg[rs.Id]]}");
+                T($"movq %rax, %{Pool[_sreg[rs.Id]]}");
                 break;
 
             case IrLoad ld:

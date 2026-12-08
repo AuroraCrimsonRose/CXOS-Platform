@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// Caller-saved registers (roadmap 2.8a′4c, language/CX_X_CODEGEN.md §4.2):
+// a value may live in rsi, rdi or r8-r11 only where no instruction from its
+// first use to its last touches that register. Each check keeps values live
+// across one instruction that does, in a loop with no call, so a clobber set
+// that left the register out would hand it to them and the instruction
+// would overwrite them. The allocator tries rsi first, then rdi, r8 ... r11.
+// Values come through parameters so the IR pass cannot fold them away. Each
+// check returns its own code.
+
+struct small { b: [24]u8 }
+struct large { b: [100]u8 }
+
+// Across a copy: movs through rsi and rdi, and rep movsb for a long one.
+fn across_copy(seed: u32) -> u32 {
+    let s: small;
+    let d: small;
+    let ls: large;
+    let ld: large;
+    let i: u32 = 0;
+    while (i < 8) {
+        let a: u32 = i + seed;
+        let b: u32 = a * 3;
+        let c: u32 = b ^ 7;
+        s.b[5] = a as u8;
+        d = s;
+        ls.b[90] = b as u8;
+        ld = ls;
+        if (a != i + seed || b != (i + seed) * 3 || c != (((i + seed) * 3) ^ 7)) { return 1; }
+        if (d.b[5] != (a as u8) || ld.b[90] != (b as u8)) { return 2; }
+        i += 1;
+    }
+    return 0;
+}
+
+// Across a clear: rdi, and rep stosb for a long one.
+fn across_zero(seed: u32) -> u32 {
+    let i: u32 = 0;
+    while (i < 8) {
+        let a: u32 = i + seed;
+        let b: u32 = a * 5;
+        let z: large;
+        let y: small;
+        if (z.b[i] != 0 || y.b[i] != 0) { return 1; }
+        z.b[i] = 9;
+        y.b[i] = 9;
+        if (a != i + seed || b != (i + seed) * 5) { return 2; }
+        i += 1;
+    }
+    return 0;
+}
+
+// Across a division by a constant, which keeps its dividend in rsi.
+fn across_divconst(seed: u32, sseed: i32) -> u32 {
+    let i: u32 = 0;
+    while (i < 50) {
+        let a: u32 = i + seed;
+        let b: u32 = a * 13;
+        let q: u32 = b / 7 + b % 7;
+        let sa: i32 = sseed - (i as i32);
+        let sq: i32 = sa / 7 + sa % 7 + sa / 3;
+        if (a != i + seed || b != (i + seed) * 13) { return 1; }
+        if (sa != sseed - (i as i32)) { return 2; }
+        if (q == 0 && sq == 12345) { return 3; }   // keep q and sq
+        i += 1;
+    }
+    return 0;
+}
+
+// Across i128 work: rsi for the high halves, r8 and r9 for a multiply, every
+// one of them for a divide's helper.
+fn across_wide(seed: u64) -> u32 {
+    let i: u64 = 0;
+    while (i < 20) {
+        let a: u64 = i + seed;
+        let b: u64 = a * 7;
+        let c: u64 = b + 3;
+        let w: u128 = (a as u128) * (b as u128);
+        let v: u128 = w / (c as u128) + w % (c as u128);
+        let x: u128 = (w << 3) + (v >> 2);
+        if (a != i + seed || b != (i + seed) * 7 || c != (i + seed) * 7 + 3) { return 1; }
+        if (x == 0 && a == 0) { return 2; }
+        i += 1;
+    }
+    return 0;
+}
+
+// Uses every caller-saved register itself.
+fn scramble(n: u32) -> u32 {
+    let a: u32 = n; let b: u32 = n + 1; let c: u32 = n + 2;
+    let d: u32 = n + 3; let e: u32 = n + 4; let f: u32 = n + 5;
+    let i: u32 = 0;
+    while (i < 3) { a += b; b += c; c += d; d += e; e += f; f += a; i += 1; }
+    return a ^ b ^ c ^ d ^ e ^ f;
+}
+
+fn apply(g: fn(u32) -> u32, n: u32) -> u32 { return g(n); }
+
+// Across calls, direct and through a pointer (r11): a value live across one
+// is in a callee-saved register or the frame.
+fn across_call(seed: u32) -> u32 {
+    let i: u32 = 0;
+    let t: u32 = 0;
+    while (i < 6) {
+        let a: u32 = i + seed;
+        let b: u32 = a * 11;
+        t += scramble(a);
+        t += apply(scramble, b);
+        if (a != i + seed || b != (i + seed) * 11) { return 1; }
+        i += 1;
+    }
+    if (t == 0) { return 2; }
+    return 0;
+}
+
+// Narrow locals in caller-saved registers: each read back at its own width
+// (%sil, %dil, %r8b ...).
+fn narrow_locals(seed: u32) -> u32 {
+    let b: u8 = seed as u8;
+    let c: u8 = (seed + 1) as u8;
+    let w: u16 = (seed * 1000) as u16;
+    let k: u16 = 7;
+    let i: u32 = 0;
+    while (i < 40) {
+        b += 200;
+        c += 77;
+        w += 4000;
+        k += 9000;
+        i += 1;
+    }
+    let eb: u8 = ((seed + 40 * 200) & 0xFF) as u8;
+    let ec: u8 = ((seed + 1 + 40 * 77) & 0xFF) as u8;
+    let ew: u16 = ((seed * 1000 + 40 * 4000) & 0xFFFF) as u16;
+    let ek: u16 = ((7 + 40 * 9000) & 0xFFFF) as u16;
+    if (b != eb || c != ec) { return 1; }
+    if (w != ew || k != ek) { return 2; }
+    return 0;
+}
+
+// A switch over a value in a caller-saved register, others live across it.
+fn switched(seed: u32) -> u32 {
+    let i: u32 = 0;
+    let s: u32 = 0;
+    while (i < 12) {
+        let a: u32 = (i + seed) % 4;
+        let b: u32 = i * 2;
+        switch (a) {
+            case 0 { s += 1; }
+            case 1 { s += 10; }
+            case 2 { s += 100; }
+            else { s += 1000; }
+        }
+        if (b != i * 2) { return 1; }
+        i += 1;
+    }
+    if (s != 3333) { return 2; }
+    return 0;
+}
+
+fn main() -> i32 {
+    if (across_copy(5) != 0) { return 1; }
+    if (across_zero(3) != 0) { return 2; }
+    if (across_divconst(1000, 0 - 37) != 0) { return 3; }
+    if (across_wide(123456789) != 0) { return 4; }
+    if (across_call(17) != 0) { return 5; }
+    if (narrow_locals(9) != 0) { return 6; }
+    if (switched(1) != 0) { return 7; }
+    return 0;
+}
