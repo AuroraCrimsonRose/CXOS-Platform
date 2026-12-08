@@ -1,0 +1,82 @@
+# Step 2.8a′4b, the ATA driver's bus-master DMA (kernel/drivers/storage/
+# hardware/ata.c), run by `cxk test sabotage`. Each breaks one part of the
+# DMA path or the checks around it and must turn red the self-test that holds
+# it to PIO. All land in the same test, so each boots alone, narrowed.
+# A DMA write sent without the caller's data (the bounce buffer not staged)
+# is not here: it breaks every disk write, so it reds every test that writes
+# the disk (the crash records, the system log, the write guard, the hardware
+# report and more) and names no one test; its run is in the commit message.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[dma-never-used]
+# every drive left on PIO though its firmware chose a DMA mode
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+    return drive_dma[drive] && !drive_dma_off[drive] && bm_ok[drive < 2 ? 0 : 1];
+===
+    return 0 && drive_dma[drive] && !drive_dma_off[drive] && bm_ok[drive < 2 ? 0 : 1];
+>>>
+
+[ide-bm-declines]
+# the PCI IDE function declined, so no channel gets its bus-master ports
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+    if (bm_taken) return 0;
+    const struct pci_device *dev = n->pci;
+===
+    if (bm_taken || n) return 0;
+    const struct pci_device *dev = n->pci;
+>>>
+
+[prd-crosses-64k]
+# a descriptor allowed across a 64 KB boundary
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+        uint32_t room = 0x10000u - (phys & 0xFFFFu);
+===
+        uint32_t room = 0x10000u;
+>>>
+
+[prd-no-end]
+# the table's last descriptor not marked as the end
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+    if (n > 0) out[n - 1].flags = ATA_PRD_EOT;
+===
+    if (n > 1) out[n - 2].flags = ATA_PRD_EOT;
+>>>
+
+[read-not-copied]
+# a DMA read leaves the data in the bounce buffer
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+            memcpy(buffer, bounce[drive < 2 ? 0 : 1], (size_t)count * ATA_SECTOR_SIZE);
+            return DISK_OK;
+===
+            memcpy(buffer, bounce[drive < 2 ? 0 : 1], (size_t)count * ATA_SECTOR_SIZE - 2);
+            return DISK_OK;
+>>>
+
+[dma-always-fails]
+# every DMA transfer fails and is done again by PIO: the data arrives, the
+# failure must still be seen
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+    if ((bms & BM_ST_ERROR) || (st & ATA_SR_ERR)) return DISK_ERR_FAULT;
+    return DISK_OK;
+===
+    if ((bms & BM_ST_ERROR) || (st & ATA_SR_ERR)) return DISK_ERR_FAULT;
+    return DISK_ERR_FAULT;
+>>>

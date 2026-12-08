@@ -89,7 +89,7 @@ edit = kernel/drivers/devtree.c
 
 [driver-not-declared]
 # a driver left out of .cxk_drivers is never offered a device
-expect = devtree: the boot bound by the rules @ devtree boot: drivers not nine
+expect = devtree: the boot bound by the rules @ devtree boot: drivers not ten
 group = g3
 edit = kernel/drivers/usb/usb_storage.c
 <<<

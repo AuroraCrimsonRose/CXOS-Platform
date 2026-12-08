@@ -18,6 +18,7 @@
 #include "drivers/usb/xhci.h"
 #include "drivers/usb/ehci.h"
 #include "drivers/usb/ohci.h"
+#include "drivers/storage/hardware/ata.h"
 #include "logging.h"
 
 static int dt_report(const char *why) {
@@ -264,7 +265,7 @@ int ktest_devtree_gone(void) {
    (DG_NET, one NIC). Each count a driver keeps agrees with the tree, and the
    section holds every driver this kernel has. */
 
-#define DRIVERS_IN_KERNEL 9u   /* e1000 rtl8169 ata ahci xhci ehci ohci usb-hid usb-storage */
+#define DRIVERS_IN_KERNEL 10u  /* e1000 rtl8169 ata ide-bm ahci xhci ehci ohci usb-hid usb-storage */
 
 static unsigned bound_to(const char *name) {
     unsigned c = 0;
@@ -286,7 +287,7 @@ static unsigned group_bound(uint8_t group) {
 
 static const char *boot_steps(void) {
     unsigned nd = devtree_drivers();
-    if (nd != DRIVERS_IN_KERNEL) return "devtree boot: drivers not nine";
+    if (nd != DRIVERS_IN_KERNEL) return "devtree boot: drivers not ten";
     int ata = 0;
     for (unsigned i = 0; i < DEVTREE_MAX; i++) {
         const struct dev_node *n = devtree_get(i);
@@ -312,6 +313,7 @@ static const char *boot_steps(void) {
     if (bound_to("xhci") != xhci_count())        return "devtree boot: xhci disagrees";
     if (bound_to("ehci") != ehci_count())        return "devtree boot: ehci disagrees";
     if (bound_to("ohci") != ohci_count())        return "devtree boot: ohci disagrees";
+    if (bound_to("ide-bm") != ata_bm_count())  return "devtree boot: ide-bm disagrees";
     if (devtree_bound() > devtree_count())       return "devtree boot: more bound than nodes";
     return 0;
 }

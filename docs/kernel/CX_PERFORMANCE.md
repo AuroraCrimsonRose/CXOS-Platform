@@ -46,10 +46,11 @@ One full test boot (4 CPUs, `--full`), guest seconds:
 | Division by a constant | 1035 | 700 | 335 | A literal divisor is a multiply and a shift (`language/CX_X_CODEGEN.md` §3.3), the blend's `/ 255` among them. Invisible here by construction: `-icount` charges every instruction the same, so a `div` (tens of cycles on the FX-8350) costs one tick and its three to six replacements cost more. Guest time cannot show a latency win; only the rig can |
 | X propagation and dead code | 903 | 591 | 312 | An IR pass (`language/CX_X_CODEGEN.md` §3.4): values forwarded through slots whose address never escapes, so a parameter never assigned is its register and a local divisor reaches the divide as a literal; constants folded, dead code removed. Weighted over the tree: slot loads 288466 to 181806, spills 1332381 to 1014327 |
 | Copies, narrow operations, flags | 839 | 540 | 299 | Emitter only (`language/CX_X_CODEGEN.md` §3.5-3.7): a copy or clear of up to 64 bytes as movs rather than `rep movsb`, 32-bit forms for narrow values, and a compare read only by its block's branch left in the flags rather than set into a 0/1 and tested. Weighted home stores and reloads down 7% and 6% |
+| Caller-saved registers | 818 | 523 | 295 | rsi, rdi, r8 to r11 after the five callee-saved, each value given one only where nothing from its first use to its last clobbers it (`language/CX_X_CODEGEN.md` §4.2). Weighted spills 947474 to 220657, reloads 1106632 to 305444; small in guest time because `-icount` charges a register move and a memory move alike |
+| Disk by DMA | 798 | 511 | 287 | ATA bus-master DMA (`drivers/storage/hardware/ata.c`, Haiku's `ata_adapter.cpp`) where the firmware selected a DMA mode, PIO the fallback; 362 self-tests. Each transfer is still waited on by polling and read a 4 KB block a call |
 
-The X compiler allocates only the callee-saved registers and does no other
-optimisation (`language/CX_X_CODEGEN.md`). The X tests are two thirds of the
-boot.
+The X tests are two thirds of the boot (`language/CX_X_CODEGEN.md` for what
+the X compiler does and does not do yet).
 
 The target rig (FX-8350) has not yet run an -O2 kernel.
 

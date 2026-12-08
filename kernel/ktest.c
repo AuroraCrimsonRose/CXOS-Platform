@@ -32,6 +32,7 @@
 #include "memman/ocache.h"
 #include "uid.h"
 #include "disk.h"
+#include "ata.h"
 #include "usb_storage.h"
 #include "cxfs.h"
 #include "partition.h"
@@ -51,6 +52,7 @@
 #include "ktest_races.h"
 #include "ktest_random.h"
 #include "ktest_devtree.h"
+#include "drivers/devtree.h"
 #include "ktest_panic.h"
 #include "xfnt.h"
 #include "font.h"
@@ -1063,6 +1065,78 @@ static int test_disk_lba_range(void) {
     if (disk_read(d->id, 0xFFFFFFFFFull, 1, sector) != DISK_ERR_BOUNDS) return 0;
 
     return 1;
+}
+
+/* ---- ATA bus-master DMA (roadmap 2.8a′4b) ----
+ * The descriptor table splits a transfer at every 64 KB boundary and ends
+ * it; reads by DMA return what reads by PIO return, a whole 128-sector
+ * transfer and an odd one; a write by DMA reads back by PIO, in the last
+ * sectors of the crash area, which are put back after; and no DMA transfer
+ * failed over to PIO on the way. A drive with no DMA (no bus-master
+ * channel, no mode selected by the firmware) says so and is not checked. */
+static int test_ata_dma(void) {
+    struct ata_prd p[4];
+    int ok = 1;
+    ok = ok && ata_prd_build(0x10000u, 0x10000u, p, 4) == 1 && p[0].addr == 0x10000u
+            && p[0].bytes == 0 && p[0].flags == ATA_PRD_EOT;
+    ok = ok && ata_prd_build(0x1F000u, 0x10000u, p, 4) == 2
+            && p[0].addr == 0x1F000u && p[0].bytes == 0x1000u && p[0].flags == 0
+            && p[1].addr == 0x20000u && p[1].bytes == 0xF000u && p[1].flags == ATA_PRD_EOT;
+    ok = ok && ata_prd_build(0x1F000u, 0x10000u, p, 1) == 0;
+    ok = ok && ata_prd_build(0x1F000u, 0, p, 4) == 0;
+    ok = ok && ata_prd_build(0x2FE00u, 512, p, 4) == 1 && p[0].bytes == 512 && p[0].flags == ATA_PRD_EOT;
+    if (!ok) return 0;
+
+    const struct disk *d = 0;
+    for (unsigned i = 0; i < disk_count(); i++) {
+        const struct disk *c = disk_get(i);
+        if (c && c->driver == DISK_DRV_ATA) { d = c; break; }
+    }
+    /* A function that can master the bus is driven: else a driver that
+       declined it would leave every drive on PIO and this test a warning. */
+    for (unsigned i = 0; i < DEVTREE_MAX; i++) {
+        const struct dev_node *n = devtree_get(i);
+        if (n && n->bus == DEVBUS_PCI && n->pci && n->pci->class_code == 0x01 &&
+            n->pci->subclass == 0x01 && (n->pci->prog_if & 0x80) && ata_bm_count() != 1) return 0;
+    }
+    /* ... and a drive whose firmware chose a DMA mode uses it, on a channel
+       in compatibility mode. */
+    if (d && ata_bm_count() == 1 && ata_dma_mode_selected((uint8_t)d->unit) &&
+        !ata_dma_used((uint8_t)d->unit)) return 0;
+    if (!d || !ata_dma_used((uint8_t)d->unit)) {
+        klog("KTEST", SEV_WARN, "ATA DMA NOT checked: no ATA drive moves its data by DMA");
+        return ata_dma_failures() == 0;
+    }
+    uint8_t u = (uint8_t)d->unit;
+    uint8_t *a = kmalloc(65536), *b = kmalloc(65536);
+    if (!a || !b) { kfree(a); kfree(b); return 0; }
+
+    storage_lock();
+    ok = ata_read(u, 0, 128, a) == DISK_OK && ata_read_pio(u, 0, 128, b) == DISK_OK
+         && memcmp(a, b, 65536) == 0;
+    ok = ok && ata_read(u, 1001, 37, a) == DISK_OK && ata_read_pio(u, 1001, 37, b) == DISK_OK
+         && memcmp(a, b, 37 * 512) == 0;
+    storage_unlock();
+
+#if CXK_ALLOW_DISK_WRITE
+    uint8_t cd;
+    uint64_t clba, csecs;
+    if (ok && crashlog_area(&cd, &clba, &csecs) == 0 && cd == d->id && csecs >= 16) {
+        uint32_t at = (uint32_t)(clba + csecs - 8);
+        storage_lock();
+        ok = ata_read_pio(u, at, 8, a) == DISK_OK;                 /* what was there */
+        for (int i = 0; i < 4096; i++) b[i] = (uint8_t)(a[i] ^ 0x5A ^ i);
+        ok = ok && ata_write(u, at, 8, b) == DISK_OK;
+        ok = ok && ata_read_pio(u, at, 8, b + 4096) == DISK_OK && memcmp(b, b + 4096, 4096) == 0;
+        int back = ata_write(u, at, 8, a) == DISK_OK;              /* put back whatever happened */
+        ok = ok && back && ata_read_pio(u, at, 8, b) == DISK_OK && memcmp(a, b, 4096) == 0;
+        storage_unlock();
+    } else if (ok) {
+        klog("KTEST", SEV_WARN, "ATA DMA write NOT checked: the crash area is not on this drive");
+    }
+#endif
+    kfree(a); kfree(b);
+    return ok && ata_dma_failures() == 0 && ata_dma_used(u);
 }
 
 /* ---- storage: read sector 0 from a registered disk ---- */
@@ -4002,6 +4076,7 @@ void ktest_run(void) {
     KT("syscalls through the system page",     usermode_syspage_test());
     KT("cxex signature + tamper",           test_cxex_signature());
     KT("disk: ATA LBA range refused",        test_disk_lba_range());
+    KT("disk: ATA by DMA, held to PIO",      test_ata_dma());
     KT("cxex loader refuses bad images",    ktest_loader_adversarial());
     KT("user pointer writability",          ktest_user_ptr_writability());
     KT("SYS_SPAWN verifies its image",      ktest_spawn_verifies_image());

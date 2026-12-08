@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
 /* /CXLite/kernel/drivers/ata.c */
 /* Aurora Tejeda */
-/* ATA PIO driver - primary + secondary channels, 28-bit LBA, 512-byte sectors.
+/* ATA driver - primary + secondary channels, 28-bit LBA, 512-byte sectors, by
+ * bus-master DMA where the channel and drive allow it, else programmed I/O.
  *
  * Drive numbering:
  *   0 = primary master    (ports 0x1F0, drive byte 0xE0)
@@ -21,6 +22,10 @@
 #include "drivers/devtree.h"
 #include "logging.h"
 #include "drivers/iowin.h"
+#include "pci.h"
+#include "arch/paging.h"
+#include "string.h"
+#include "memman/dma.h"
 
 /* each channel's eight command-block registers, at the legacy ports. A PCI IDE
    controller in native mode names its own in its BARs; only these windows
@@ -56,6 +61,9 @@ static int      drive_present[ATA_DRIVE_COUNT] = { 0, 0, 0, 0 };
 static char     drive_model[ATA_DRIVE_COUNT][41];
 static uint32_t drive_sectors[ATA_DRIVE_COUNT] = { 0, 0, 0, 0 };
 static uint8_t  drive_ssd[ATA_DRIVE_COUNT] = { 0, 0, 0, 0 };  /* 1 = solid-state */
+static uint8_t  drive_dma[ATA_DRIVE_COUNT] = { 0, 0, 0, 0 };  /* 1 = a DMA mode selected by the firmware */
+static uint8_t  drive_dma_off[ATA_DRIVE_COUNT];                 /* 1 = a DMA transfer failed: PIO from then on */
+static uint16_t drive_id63[ATA_DRIVE_COUNT], drive_id88[ATA_DRIVE_COUNT];   /* for the log */
 
 /* the channel a drive is on (0,1 -> primary; 2,3 -> secondary) */
 static struct iowin *drive_chan(uint8_t drive) {
@@ -146,6 +154,15 @@ static void ata_probe(uint8_t drive) {
         drive_sectors[drive] = (uint32_t)id[60] | ((uint32_t)id[61] << 16);
         /* word 217 = nominal media rotation rate; 0x0001 = non-rotating (SSD) */
         drive_ssd[drive] = (id[217] == 0x0001) ? 1 : 0;
+        /* DMA: supported (word 49 bit 8), and a mode already selected, the
+           high byte of word 63 (multiword) or of word 88 (Ultra DMA, valid
+           when word 53 bit 2 says so). The selection is the firmware's,
+           which also set the controller's timings to match; choosing a mode
+           here would need the chipset's own timing registers too. */
+        drive_dma[drive] = (id[49] & 0x0100) &&
+                           ((id[63] >> 8) != 0 || ((id[53] & 0x0004) && (id[88] >> 8) != 0));
+        drive_id63[drive] = id[63];
+        drive_id88[drive] = id[88];
         drive_present[drive] = 1;
     } else {
         drive_present[drive] = 0;
@@ -174,6 +191,11 @@ static int ata_bind(struct dev_node *n) {
                           drive_model[drive], (uint64_t)drive_sectors[drive]) < 0)
             klog_u32("ATA", SEV_WARN, "disk registry full, drive not registered: ",
                      (uint32_t)drive, LOG_COLOR_VALUE, "");
+        if (drive_dma[drive])
+            klog_u32("ATA", SEV_INFO, "a DMA mode is selected on drive ", (uint32_t)drive, LOG_COLOR_VALUE, "");
+        else
+            klog_u32("ATA", SEV_INFO, "no DMA mode selected, PIO; IDENTIFY words 63 and 88: ",
+                     ((uint32_t)drive_id63[drive] << 16) | drive_id88[drive], LOG_COLOR_VALUE, "");
     }
     return 1;
 }
@@ -208,7 +230,209 @@ uint32_t ata_sectors(uint8_t drive) {
     return drive_sectors[drive];
 }
 
+/* ---- bus-master DMA (roadmap 2.8a′4b) ----
+ *
+ * The bus-master IDE interface (SFF-8038i; Haiku's ata_adapter.cpp
+ * prepare_dma, start_dma, finish_dma): per channel a command byte (start,
+ * direction), a status byte (active, error, interrupt; the last two cleared
+ * by writing 1) and the physical address of a table of region descriptors.
+ * One transfer: the table and direction set, the drive given READ DMA or
+ * WRITE DMA, the engine started; done when the channel raises its interrupt
+ * bit or goes inactive with the drive no longer busy; then the engine is
+ * stopped and both statuses read. It is waited for by polling, as the PIO
+ * path is; the channel's interrupt is left to a later step.
+ *
+ * The data goes through a 64 KB bounce buffer per channel, below 4 GB and
+ * physically contiguous, as AHCI's does: a caller's buffer is virtually
+ * contiguous only, and disk.c never asks for more than 128 sectors. */
+
+#define REG_BM_CMD      0
+#define REG_BM_STATUS   2
+#define REG_BM_PRDT     4
+#define BM_CMD_START    0x01
+#define BM_CMD_TO_MEM   0x08     /* the controller writes memory: a disk read */
+#define BM_ST_ACTIVE    0x01
+#define BM_ST_ERROR     0x02
+#define BM_ST_IRQ       0x04
+
+#define ATA_CMD_READ_DMA  0xC8
+#define ATA_CMD_WRITE_DMA 0xCA
+
+#define ATA_BOUNCE_BYTES 0x10000u                       /* 128 sectors */
+#define ATA_PRD_MAX      4                              /* 64 KB spans two 64 KB pieces at most */
+#define ATA_DMA_PAGES    (1u + 2u * (ATA_BOUNCE_BYTES / 4096u))   /* the tables, then two buffers */
+
+static struct iowin bm_win[2];
+static int          bm_ok[2];          /* the channel has bus-master ports */
+static unsigned     bm_taken;          /* PCI IDE functions taken: one at most */
+static struct ata_prd *prdt[2];
+static uint32_t     prdt_phys[2];
+static uint8_t     *bounce[2];
+static uint32_t     bounce_phys[2];
+
+unsigned ata_prd_build(uint32_t phys, uint32_t bytes, struct ata_prd *out, unsigned max) {
+    unsigned n = 0;
+    while (bytes > 0) {
+        if (n == max) return 0;
+        uint32_t room = 0x10000u - (phys & 0xFFFFu);
+        uint32_t take = bytes < room ? bytes : room;
+        out[n].addr  = phys;
+        out[n].bytes = (uint16_t)take;      /* 64 KB is written as 0 */
+        out[n].flags = 0;
+        phys += take;
+        bytes -= take;
+        n++;
+    }
+    if (n > 0) out[n - 1].flags = ATA_PRD_EOT;
+    return n;
+}
+
+int ata_dma_used(uint8_t drive) {
+    if (drive >= ATA_DRIVE_COUNT || !drive_present[drive]) return 0;
+    return drive_dma[drive] && !drive_dma_off[drive] && bm_ok[drive < 2 ? 0 : 1];
+}
+
+unsigned ata_bm_count(void) { return bm_taken; }
+
+int ata_dma_mode_selected(uint8_t drive) {
+    return drive < ATA_DRIVE_COUNT && drive_present[drive] && drive_dma[drive];
+}
+
+/* One transfer of `count` sectors by DMA, the data already in (a write) or
+   left in (a read) the channel's bounce buffer. */
+static int ata_dma(uint8_t drive, uint32_t lba, uint8_t count, int to_mem) {
+    unsigned c = drive < 2 ? 0 : 1;
+    struct iowin *ch = drive_chan(drive);
+    struct iowin *bm = &bm_win[c];
+    uint32_t bytes = (uint32_t)count * ATA_SECTOR_SIZE;
+    if (!ata_prd_build(bounce_phys[c], bytes, prdt[c], ATA_PRD_MAX)) return DISK_ERR_PARAMS;
+
+    int r = ata_wait_busy(ch);
+    if (r != DISK_OK) return r;
+    iowin_write32(bm, REG_BM_PRDT, prdt_phys[c]);
+    iowin_write8(bm, REG_BM_STATUS, iowin_read8(bm, REG_BM_STATUS) | BM_ST_ERROR | BM_ST_IRQ);
+    uint8_t dir = to_mem ? BM_CMD_TO_MEM : 0;
+    iowin_write8(bm, REG_BM_CMD, dir);
+
+    ata_select(drive, lba);
+    iowin_write8(ch, REG_SECCOUNT, count);
+    iowin_write8(ch, REG_LBA_LO,  (uint8_t)(lba & 0xFF));
+    iowin_write8(ch, REG_LBA_MID, (uint8_t)((lba >> 8) & 0xFF));
+    iowin_write8(ch, REG_LBA_HI,  (uint8_t)((lba >> 16) & 0xFF));
+    iowin_write8(ch, REG_COMMAND, to_mem ? ATA_CMD_READ_DMA : ATA_CMD_WRITE_DMA);
+    iowin_write8(bm, REG_BM_CMD, dir | BM_CMD_START);
+
+    struct timeout to;
+    timer_timeout_start(&to, ATA_TIMEOUT_MS);
+    int timed_out = 0;
+    for (;;) {
+        uint8_t s = iowin_read8(bm, REG_BM_STATUS);
+        if (s & (BM_ST_IRQ | BM_ST_ERROR)) break;
+        if (!(s & BM_ST_ACTIVE) && !(iowin_read8(ch, REG_STATUS) & ATA_SR_BSY)) break;
+        if (timer_timeout_expired(&to)) { timed_out = 1; break; }
+    }
+    iowin_write8(bm, REG_BM_CMD, dir);                        /* stop */
+    uint8_t bms = iowin_read8(bm, REG_BM_STATUS);
+    iowin_write8(bm, REG_BM_STATUS, bms | BM_ST_ERROR | BM_ST_IRQ);
+    r = ata_wait_busy(ch);                                    /* reading status acknowledges */
+    if (timed_out) return DISK_ERR_TIMEOUT;
+    if (r != DISK_OK) return r;
+    uint8_t st = iowin_read8(ch, REG_STATUS);
+    if ((bms & BM_ST_ERROR) || (st & ATA_SR_ERR)) return DISK_ERR_FAULT;
+    return DISK_OK;
+}
+
+/* A drive whose DMA failed goes back to PIO for good, and says so once: the
+   request is retried by PIO, so the caller sees the data either way. */
+static unsigned dma_failures;
+unsigned ata_dma_failures(void) { return dma_failures; }
+
+static void dma_failed(uint8_t drive, int rc) {
+    drive_dma_off[drive] = 1;
+    dma_failures++;
+    klog_u32("ATA", SEV_WARN, "DMA failed, back to PIO on drive ", (uint32_t)drive, LOG_COLOR_VALUE, "");
+    (void)rc;
+}
+
+static int ata_write_pio(uint8_t drive, uint32_t lba, uint8_t count, const void *buffer);
+
 int ata_read(uint8_t drive, uint32_t lba, uint8_t count, void *buffer) {
+    if (drive >= ATA_DRIVE_COUNT || count == 0 || !buffer) return DISK_ERR_PARAMS;
+    if (!drive_present[drive]) return DISK_ERR_NO_DEVICE;
+    if (ata_dma_used(drive) && (uint32_t)count * ATA_SECTOR_SIZE <= ATA_BOUNCE_BYTES) {
+        int r = ata_dma(drive, lba, count, 1);
+        if (r == DISK_OK) {
+            memcpy(buffer, bounce[drive < 2 ? 0 : 1], (size_t)count * ATA_SECTOR_SIZE);
+            return DISK_OK;
+        }
+        dma_failed(drive, r);
+    }
+    return ata_read_pio(drive, lba, count, buffer);
+}
+
+int ata_write(uint8_t drive, uint32_t lba, uint8_t count, const void *buffer) {
+    if (drive >= ATA_DRIVE_COUNT || count == 0 || !buffer) return DISK_ERR_PARAMS;
+    if (!drive_present[drive]) return DISK_ERR_NO_DEVICE;
+    if (ata_dma_used(drive) && (uint32_t)count * ATA_SECTOR_SIZE <= ATA_BOUNCE_BYTES) {
+        memcpy(bounce[drive < 2 ? 0 : 1], buffer, (size_t)count * ATA_SECTOR_SIZE);
+        int r = ata_dma(drive, lba, count, 0);
+        if (r == DISK_OK) {
+            /* as the PIO path does: durable before it returns */
+            struct iowin *ch = drive_chan(drive);
+            iowin_write8(ch, REG_COMMAND, ATA_CMD_FLUSH);
+            return ata_wait_busy(ch);
+        }
+        dma_failed(drive, r);
+    }
+    return ata_write_pio(drive, lba, count, buffer);
+}
+
+/* The PCI IDE function: class 1, subclass 1. Its prog-if says per channel
+   whether it is in native mode (bits 0 and 2), where its command ports are
+   its BARs rather than the legacy ones this driver uses, and whether it can
+   master the bus (bit 7). BAR4 is the bus-master block: eight ports a
+   channel. A channel in native mode, or a function that cannot master the
+   bus, stays PIO. */
+static int ide_bm_bind(struct dev_node *n) {
+    if (bm_taken) return 0;
+    const struct pci_device *dev = n->pci;
+    if (!(dev->prog_if & 0x80)) return 0;
+    /* raw, not pci_bar_get: its size probe turns the function's decode off
+       for a moment, and with it the legacy ports the drives answer on */
+    uint32_t bar4 = dev->bar[4];
+    if (!(bar4 & 1u) || (bar4 & 0xFFFCu) == 0) return 0;
+    uint32_t bm_base = bar4 & 0xFFFCu;
+    uint32_t phys = 0;
+    uint8_t *mem = dma_alloc(ATA_DMA_PAGES, KVA_ATA_DMA, &phys, "ata");
+    if (!mem) return 0;
+    /* I/O space and bus master on: the firmware may have left the second off */
+    uint32_t cmd = pci_config_read32(dev->bus, dev->slot, dev->func, 0x04);
+    pci_config_write32(dev->bus, dev->slot, dev->func, 0x04, cmd | 0x01u | 0x04u);
+    for (unsigned c = 0; c < 2; c++) {
+        prdt[c]        = (struct ata_prd *)(mem + c * 0x800u);
+        prdt_phys[c]   = phys + c * 0x800u;
+        bounce[c]      = mem + 0x1000u + c * ATA_BOUNCE_BYTES;
+        bounce_phys[c] = phys + 0x1000u + c * ATA_BOUNCE_BYTES;
+        int native = (dev->prog_if >> (2 * c)) & 1;
+        if (native || iowin_port(&bm_win[c], bm_base + 8u * c, 8) != 0) continue;
+        bm_ok[c] = 1;
+    }
+    bm_taken = 1;
+    klog_u32("ATA", SEV_INFO, "bus-master DMA channels: ", (uint32_t)(bm_ok[0] + bm_ok[1]), LOG_COLOR_VALUE, "");
+    return 1;
+}
+
+/* Order 0 with the legacy channels; either may bind first, as a transfer
+   asks for DMA only once both have. */
+static const struct dev_match ide_bm_ids[] = {
+    { DEVBUS_PCI, DM_CLASS | DM_SUB, { 0, 0, 0x01, 0x01, 0 }, 0 },
+};
+static const struct driver ide_bm_driver = {
+    "ide-bm", DG_STORAGE, 0, 1, ide_bm_ids, ide_bm_bind, 0,
+};
+DRIVER_DECLARE(ide_bm_driver);
+
+int ata_read_pio(uint8_t drive, uint32_t lba, uint8_t count, void *buffer) {
     if (drive >= ATA_DRIVE_COUNT || count == 0 || !buffer) return DISK_ERR_PARAMS;
     if (!drive_present[drive]) return DISK_ERR_NO_DEVICE;
     struct iowin *ch = drive_chan(drive);
@@ -232,9 +456,7 @@ int ata_read(uint8_t drive, uint32_t lba, uint8_t count, void *buffer) {
     return DISK_OK;
 }
 
-int ata_write(uint8_t drive, uint32_t lba, uint8_t count, const void *buffer) {
-    if (drive >= ATA_DRIVE_COUNT || count == 0 || !buffer) return DISK_ERR_PARAMS;
-    if (!drive_present[drive]) return DISK_ERR_NO_DEVICE;
+static int ata_write_pio(uint8_t drive, uint32_t lba, uint8_t count, const void *buffer) {
     struct iowin *ch = drive_chan(drive);
     const uint16_t *buf = (const uint16_t *)buffer;
 
