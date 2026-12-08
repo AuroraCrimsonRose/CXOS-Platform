@@ -14,6 +14,7 @@
 #include "khost.h"
 #include "cxfs_one.h"
 #include "hostdisk.h"
+#include "drivers/storage/filesys/cxfs.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +86,96 @@ KH_TEST(cxfs_real_seed_reaches_the_code) {
         seen++;
     }
     KH_CHECK_EQ(seen, 1);
+    hd_reset();
+}
+
+/* Reads by extent (roadmap 2.8a′4b): a file in several extents, its size not a
+   whole number of blocks, read whole and at offsets across its extents' ends,
+   gives back what was written and nothing past what was asked; and a run of
+   whole blocks inside one extent is one request, not one a block. */
+#define EX_DISK   0x30
+#define EX_BLOCKS 256u
+#define EX_SPB    (CXFS_BLOCK_SIZE / 512u)
+static uint32_t ex_data_start;
+static int      ex_reqs, ex_blocks;
+static void ex_count(uint8_t id, uint64_t lba, uint32_t count, int write, int rc) {
+    (void)rc;
+    if (id != EX_DISK || write || lba < (uint64_t)ex_data_start * EX_SPB) return;
+    ex_reqs++;
+    ex_blocks += (int)(count / EX_SPB);
+}
+static uint8_t ex_want[64 * 1024], ex_got[64 * 1024 + 64];
+
+KH_TEST(cxfs_reads_by_extent) {
+    hd_reset();
+    KH_CHECK_EQ(hd_attach(EX_DISK, (uint64_t)EX_BLOCKS * EX_SPB), 0);
+    cxfs_set_disk(EX_DISK);
+    KH_CHECK_EQ(cxfs_format_at(0, EX_BLOCKS), 0);
+    KH_CHECK_EQ(cxfs_mount_at(0), 0);
+    struct cxfs_superblock sb;
+    hd_peek(EX_DISK, 0, &sb, sizeof sb);
+    ex_data_start = sb.data_start;
+
+    /* Two files grown in turn, so each lands in several extents. */
+    int a = cxfs_create_entry(sb.root_id, "a", CXFS_TYPE_FILE);
+    int b = cxfs_create_entry(sb.root_id, "b", CXFS_TYPE_FILE);
+    KH_CHECK(a >= 0 && b >= 0);
+    if (a < 0 || b < 0) { hd_reset(); return; }
+    for (uint32_t i = 0; i < sizeof ex_want; i++) ex_want[i] = (uint8_t)(i * 7u + (i >> 9));
+    static const uint32_t piece[] = { 4096, 3 * 4096, 2 * 4096 + 100, 5000, 4 * 4096 };
+    uint32_t size = 0;
+    for (unsigned p = 0; p < sizeof piece / sizeof piece[0]; p++) {
+        KH_CHECK_EQ(cxfs_write_at((uint32_t)a, size, ex_want + size, piece[p]), (int)piece[p]);
+        KH_CHECK_EQ(cxfs_write_at((uint32_t)b, (uint64_t)p * 4096, ex_want, 4096), 4096);
+        size += piece[p];
+    }
+    struct cxfs_entry e;
+    KH_CHECK_EQ(cxfs_read_entry((uint32_t)a, &e), 0);
+    int extents = 0;
+    for (int i = 0; i < CXFS_MAX_EXTENTS; i++) extents += e.extent_len[i] != 0;
+    KH_CHECK(extents >= 3);                /* the shape this test is about */
+    KH_CHECK_EQ((uint32_t)e.size, size);
+
+    /* Whole: every byte, nothing past the size, at most two requests an
+       extent (its whole blocks, then a partial last one). */
+    memset(ex_got, 0xA5, sizeof ex_got);
+    ex_reqs = ex_blocks = 0;
+    hd_watch(ex_count);
+    KH_CHECK_EQ(cxfs_read_file((uint32_t)a, ex_got, sizeof ex_got), (int)size);
+    hd_watch(NULL);
+    KH_CHECK(memcmp(ex_got, ex_want, size) == 0);
+    KH_CHECK(ex_got[size] == 0xA5);
+    KH_CHECK(ex_reqs <= extents + 1);
+    KH_CHECK_EQ(ex_blocks, (int)((size + CXFS_BLOCK_SIZE - 1) / CXFS_BLOCK_SIZE));
+
+    /* A capacity short of the size: exactly that much, nothing past it. */
+    memset(ex_got, 0xA5, sizeof ex_got);
+    KH_CHECK_EQ(cxfs_read_file((uint32_t)a, ex_got, 3 * 4096 + 17), 3 * 4096 + 17);
+    KH_CHECK(memcmp(ex_got, ex_want, 3 * 4096 + 17) == 0);
+    KH_CHECK(ex_got[3 * 4096 + 17] == 0xA5);
+
+    /* At offsets: aligned and not, across extents' ends, to the end. */
+    static const uint32_t at[][2] = {
+        { 0, 4 * 4096 }, { 4096, 3 * 4096 }, { 100, 9000 }, { 4096 * 3 - 1, 2 },
+        { 4096 * 2, 6 * 4096 }, { 7, 30000 }, { 4096 * 6, 40000 }, { 5, 1 },
+    };
+    for (unsigned k = 0; k < sizeof at / sizeof at[0]; k++) {
+        uint32_t off = at[k][0], len = at[k][1];
+        uint32_t expect = off >= size ? 0 : (len > size - off ? size - off : len);
+        memset(ex_got, 0xA5, sizeof ex_got);
+        KH_CHECK_EQ(cxfs_read_at((uint32_t)a, off, ex_got, len), (int)expect);
+        KH_CHECK(memcmp(ex_got, ex_want + off, expect) == 0);
+        KH_CHECK(ex_got[expect] == 0xA5);
+    }
+
+    /* Whole blocks inside one extent: one request. The second extent holds
+       file blocks 1 to 3 (the first piece is one block, then file b's). */
+    ex_reqs = ex_blocks = 0;
+    hd_watch(ex_count);
+    KH_CHECK_EQ(cxfs_read_at((uint32_t)a, 4096, ex_got, 3 * 4096), 3 * 4096);
+    hd_watch(NULL);
+    KH_CHECK_EQ(ex_reqs, 1);
+    KH_CHECK_EQ(ex_blocks, 3);
     hd_reset();
 }
 

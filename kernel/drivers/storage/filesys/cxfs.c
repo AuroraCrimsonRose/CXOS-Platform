@@ -233,6 +233,13 @@ static int read_block(uint32_t block, void *buf) {
     uint64_t lba = vol->base_lba + (uint64_t)block * vol->sectors_per_block;
     return disk_read(vol->disk_id, lba, (uint8_t)vol->sectors_per_block, buf);
 }
+/* `n` contiguous blocks from `block` in one request (roadmap 2.8a′4b): the
+   disk layer serves it in its largest pieces, 64 KB a DMA transfer, rather
+   than a command a block. A file read goes by extents through this. */
+static int read_blocks(uint32_t block, uint32_t n, void *buf) {
+    uint64_t lba = vol->base_lba + (uint64_t)block * vol->sectors_per_block;
+    return disk_read(vol->disk_id, lba, n * vol->sectors_per_block, buf);
+}
 static int write_block(uint32_t block, const void *buf) {
     uint64_t lba = vol->base_lba + (uint64_t)block * vol->sectors_per_block;
     return disk_write(vol->disk_id, lba, (uint8_t)vol->sectors_per_block, buf);
@@ -1229,13 +1236,20 @@ int cxfs_read_file(uint32_t id, void *buf, uint32_t cap) {
     uint8_t *dst = (uint8_t *)buf;
     uint32_t got = 0;
 
+    /* By extent: the blocks that land whole go straight to the caller in one
+       request an extent; a last partial block goes through dat_blk. */
     for (int i = 0; i < CXFS_MAX_EXTENTS && got < want; i++) {
-        for (uint32_t b = 0; b < e.extent_len[i] && got < want; b++) {
-            uint8_t *block = dat_blk;
-            if (read_block(e.extent_start[i] + b, block) != 0) return -1;
-            uint32_t chunk = want - got;
-            if (chunk > CXFS_BLOCK_SIZE) chunk = CXFS_BLOCK_SIZE;
-            for (uint32_t j = 0; j < chunk; j++) dst[got + j] = block[j];
+        uint32_t len   = e.extent_len[i];
+        uint32_t whole = (want - got) / CXFS_BLOCK_SIZE;
+        uint32_t n     = len < whole ? len : whole;
+        if (n > 0) {
+            if (read_blocks(e.extent_start[i], n, dst + got) != 0) return -1;
+            got += n * CXFS_BLOCK_SIZE;
+        }
+        if (n < len && got < want) {
+            if (read_block(e.extent_start[i] + n, dat_blk) != 0) return -1;
+            uint32_t chunk = want - got;          /* under a block: `whole` was n */
+            memcpy(dst + got, dat_blk, chunk);
             got += chunk;
         }
     }
@@ -1297,8 +1311,9 @@ static int last_extent(const struct cxfs_entry *e) {
 
 /* absolute block holding block index `bi` of the file, or 0 if `bi` is past
    what the extents cover. (0 is never a data block - it's the superblock - so
-   it doubles as the failure value.) */
-static uint32_t block_at(const struct cxfs_entry *e, uint32_t bi) {
+   it doubles as the failure value.) In *run, how many blocks from it on are
+   contiguous on disk: the rest of its extent, at least 1. */
+static uint32_t run_at(const struct cxfs_entry *e, uint32_t bi, uint32_t *run) {
     uint32_t seen = 0;
     for (int i = 0; i < CXFS_MAX_EXTENTS; i++) {
         if (bi < seen + e->extent_len[i]) {
@@ -1309,11 +1324,16 @@ static uint32_t block_at(const struct cxfs_entry *e, uint32_t bi) {
                rather than derived from a check in a caller. Deriving it is
                what left every extent unvalidated in the first place. */
             if (!extent_ok(e->extent_start[i], e->extent_len[i])) return 0;
+            *run = e->extent_len[i] - (bi - seen);
             return e->extent_start[i] + (bi - seen);
         }
         seen += e->extent_len[i];
     }
     return 0;
+}
+static uint32_t block_at(const struct cxfs_entry *e, uint32_t bi) {
+    uint32_t run;
+    return run_at(e, bi, &run);
 }
 
 /* write `n` zeroed blocks starting at `first`.
@@ -1491,12 +1511,17 @@ int cxfs_read_at(uint32_t id, uint64_t off, void *buf, uint32_t len) {
         uint32_t chunk = CXFS_BLOCK_SIZE - boff;
         if (chunk > len - done) chunk = len - done;
 
-        uint32_t abs = block_at(&e, bi);
+        uint32_t run;
+        uint32_t abs = run_at(&e, bi, &run);
         if (!abs) return CXFS_E_FAIL;    /* size claims data the extents lack */
 
         if (chunk == CXFS_BLOCK_SIZE) {
-            /* whole block: land it straight in the caller's buffer, no staging */
-            if (read_block(abs, dst + done) != 0) return CXFS_E_FAIL;
+            /* whole blocks: as many as are wanted and contiguous, straight
+               into the caller's buffer in one request, no staging */
+            uint32_t n = (len - done) / CXFS_BLOCK_SIZE;
+            if (n > run) n = run;
+            if (read_blocks(abs, n, dst + done) != 0) return CXFS_E_FAIL;
+            chunk = n * CXFS_BLOCK_SIZE;
         } else {
             if (read_block(abs, dat_blk) != 0) return CXFS_E_FAIL;
             memcpy(dst + done, dat_blk + boff, chunk);

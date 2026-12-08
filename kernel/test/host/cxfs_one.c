@@ -76,26 +76,31 @@ static void on_transfer(uint8_t id, uint64_t lba, uint32_t count, int write, int
         fail("lba %llu count %llu leaves the device", id, lba, count);
         return;
     }
-    if (rel % SPB || count != SPB) {
-        fail("lba %llu count %llu is not one whole block", id, lba, count);
+    /* Whole blocks: one, or a file's run of them read by extent (2.8a′4b),
+       each held to the rules below. */
+    if (rel % SPB || count == 0 || count % SPB) {
+        fail("lba %llu count %llu is not whole blocks", id, lba, count);
         return;
     }
-    uint64_t blk = rel / SPB;
-    if (blk >= d->sb.total_blocks) {
-        fail("block %llu is past total_blocks %llu", id, blk, d->sb.total_blocks);
-        return;
+    for (uint64_t blk = rel / SPB; blk < (rel + count) / SPB; blk++) {
+        if (blk >= d->sb.total_blocks) {
+            fail("block %llu is past total_blocks %llu", id, blk, d->sb.total_blocks);
+            return;
+        }
+        int r = region_of(&d->sb, blk);
+        int allowed = write ? d->writes : d->reads;
+        if (!(r & allowed)) {
+            fail(write ? "wrote block %llu (region %llu) it had no reason to"
+                       : "read block %llu (region %llu) it had no reason to",
+                 id, blk, (uint64_t)r);
+            return;
+        }
+        if (r != R_SB && !d->accepted) {
+            fail("touched block %llu of a volume cxfs_sb_validate refuses (region %llu)",
+                 id, blk, (uint64_t)r);
+            return;
+        }
     }
-    int r = region_of(&d->sb, blk);
-    int allowed = write ? d->writes : d->reads;
-    if (!(r & allowed)) {
-        fail(write ? "wrote block %llu (region %llu) it had no reason to"
-                   : "read block %llu (region %llu) it had no reason to",
-             id, blk, (uint64_t)r);
-        return;
-    }
-    if (r != R_SB && !d->accepted)
-        fail("touched block %llu of a volume cxfs_sb_validate refuses (region %llu)",
-             id, blk, (uint64_t)r);
 }
 
 /* Set what every watched disk may be touched for, from here to the next call. */

@@ -48,9 +48,20 @@ One full test boot (4 CPUs, `--full`), guest seconds:
 | Copies, narrow operations, flags | 839 | 540 | 299 | Emitter only (`language/CX_X_CODEGEN.md` §3.5-3.7): a copy or clear of up to 64 bytes as movs rather than `rep movsb`, 32-bit forms for narrow values, and a compare read only by its block's branch left in the flags rather than set into a 0/1 and tested. Weighted home stores and reloads down 7% and 6% |
 | Caller-saved registers | 818 | 523 | 295 | rsi, rdi, r8 to r11 after the five callee-saved, each value given one only where nothing from its first use to its last clobbers it (`language/CX_X_CODEGEN.md` §4.2). Weighted spills 947474 to 220657, reloads 1106632 to 305444; small in guest time because `-icount` charges a register move and a memory move alike |
 | Disk by DMA | 798 | 511 | 287 | ATA bus-master DMA (`drivers/storage/hardware/ata.c`, Haiku's `ata_adapter.cpp`) where the firmware selected a DMA mode, PIO the fallback; 362 self-tests. Each transfer is still waited on by polling and read a 4 KB block a call |
+| Reads by extent | 794 | 508 | 286 | `cxfs_read_file` and `cxfs_read_at` read a file's contiguous whole blocks in one request (`drivers/storage/filesys/cxfs.c`), served by the disk layer 64 KB a DMA transfer, rather than one 4 KB block a call; only a partial last block is staged. The DMA wait is still polled: an interrupt wait needs a storage lock that sleeps (below) |
 
 The X tests are two thirds of the boot (`language/CX_X_CODEGEN.md` for what
 the X compiler does and does not do yet).
+
+The disk's wait by interrupt (IRQ 14 and 15) is not a driver change alone:
+the storage lock (`sync/rspin.h`, 1.9e3) spins with interrupts off from its
+first take, and a syscall's body runs with interrupts off, so a thread inside
+`disk_read` can neither take the interrupt nor block for it. Waiting by
+interrupt needs the storage lock to become one that sleeps (Serenity's
+`Mutex`, Haiku's `recursive_lock`) and the file syscalls to run with
+interrupts on; the crash path, which writes the disk from a panic, keeps
+polling. Under `-icount` it would show little in guest time: what it buys is
+the CPU for other threads during a transfer.
 
 The target rig (FX-8350) has not yet run an -O2 kernel.
 
