@@ -35,6 +35,12 @@ public class SemaAsmDiffTests
     public void X86_64_back_end_in_X_agrees_without_register_allocation() =>
         ProgramDiffHarness.Compare("asmdump", "asm", "\n.text\n", "--no-regalloc");
 
+    /* With the emitter's local improvements off (CX_X_CODEGEN.md §3.5-3.7,
+       §2 rule 4), so a wrong result can be bisected to them. */
+    [Fact]
+    public void X86_64_back_end_in_X_agrees_without_the_peephole() =>
+        ProgramDiffHarness.Compare("asmdump", "asm", "\n.text\n", "--no-peephole");
+
     /* With the propagation and dead-code pass off (CX_X_CODEGEN.md §2 rule
        4): what the back ends make of the lowering's IR as it stands, so a
        wrong result can be bisected to the pass. */

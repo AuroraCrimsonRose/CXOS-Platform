@@ -86,13 +86,14 @@ fn dump_diags_from(f: *front, out: *buf, later: u32) -> void {
 }
 
 // The options every dump program takes before its files, into a front end.
-struct opts { sum: bool, object: bool, regs: bool, noalloc: bool, prop: bool, noprop: bool, prelude: buf, have_prelude: bool, incs: list, std: u32, first: u32 }
+struct opts { sum: bool, object: bool, regs: bool, noalloc: bool, nopeep: bool, prop: bool, noprop: bool, prelude: buf, have_prelude: bool, incs: list, std: u32, first: u32 }
 
 fn parse_opts(o: *opts) -> bool {
     o.sum = false;
     o.object = false;
     o.regs = false;
     o.noalloc = false;
+    o.nopeep = false;
     o.prop = false;
     o.noprop = false;
     o.prelude = buf_new();
@@ -108,6 +109,7 @@ fn parse_opts(o: *opts) -> bool {
         else if (is_arg(a, "--object")) { o.object = true; }
         else if (is_arg(a, "--regs")) { o.regs = true; }
         else if (is_arg(a, "--no-regalloc")) { o.noalloc = true; }
+        else if (is_arg(a, "--no-peephole")) { o.nopeep = true; }
         else if (is_arg(a, "--propagate")) { o.prop = true; }
         else if (is_arg(a, "--no-propagate")) { o.noprop = true; }
         else if (is_arg(a, "--prelude") && i + 1 < xc_argc()) {

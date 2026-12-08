@@ -63,6 +63,10 @@ public class CompileCommand : Command<CompileCommand.Settings>
         [Description("no register allocation: every value in the frame, as before roadmap 2.8a′4c (CX_X_CODEGEN.md §2 rule 4)")]
         public bool NoRegAlloc { get; set; }
 
+        [CommandOption("--no-peephole")]
+        [Description("no small-copy, narrow-operation or compare-and-branch improvements in the emitter (CX_X_CODEGEN.md §3.5-3.7, §2 rule 4)")]
+        public bool NoPeephole { get; set; }
+
         [CommandOption("--object")]
         [Description("write a linkable object instead of a program: every function and global exported, no entry point, no link step. OUTPUT is the .o")]
         public bool Object { get; set; }
@@ -126,7 +130,7 @@ public class CompileCommand : Command<CompileCommand.Settings>
                 return 1;
             }
         }
-        string asm = diag.HasErrors ? "" : new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Allocate = !s.NoRegAlloc }.Emit();
+        string asm = diag.HasErrors ? "" : new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Allocate = !s.NoRegAlloc, Peephole = !s.NoPeephole }.Emit();
 
         /* Codegen reports too, and its diagnostics were being thrown away: the
            only HasErrors check was above, before the emitter had run. Anything

@@ -1,6 +1,6 @@
 # X: the code generator
 
-**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2), division by a constant (§3.3) and propagation with dead code (§3.4) done; caller-saved registers and the other passes not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
+**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2), division by a constant (§3.3), propagation with dead code (§3.4), small fixed copies (§3.5), narrow operations (§3.6) and conditions from flags (§3.7) done; caller-saved registers not started.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
 This document is the design that step implements; decisions marked
 **Open** wait for Aurora.
 
@@ -150,6 +150,40 @@ As the roadmap lists them:
    widens.
 7. **Conditions from flags,** branching on the compare instead of storing a
    0/1 and testing it.
+
+   **5 to 7 done** together in the emitter, no IR change
+   (`X64Emitter.Peephole`, `e.peep` in `x64.xfxn`; on by default, off
+   with `--no-peephole` on `cxk asm`, `cxk compile`, `asmdump` and `xc`):
+   - a `copy` or `zero` of up to 64 bytes, and the copies of aggregate
+     arguments and results, are movs through rax, 8 bytes at a time then
+     4, 2 and 1 (`CopyBytes`, `x6_copy_bytes`); longer ones keep
+     `rep movsb` / `rep stosb`. A copy onto itself is still exact; IR.md
+     leaves other overlaps unspecified;
+   - `+ - * & | ^`, `neg` and `not` on a value of 32 bits or fewer work at
+     32 bits (`addl`, `imull`, ...): the low 32 bits are those of the
+     64-bit form and the bits above a narrow value were already
+     unspecified (§1). `imul r32` is the faster form on the FX-8350, and
+     each loses its REX prefix. Divide, shift and compare already worked
+     at the value's width;
+   - a compare that is its block's last instruction, whose result nothing
+     reads but that block's `brif` (`FindFused`, `x6_find_fused`: one
+     use in the function), leaves its flags: the branch is a `jcc` on its
+     condition, and the result gets no home and no register (it is not an
+     allocation candidate). An i128 compare fuses too, on the flags of its
+     `cmp`/`sbb` or `xor`/`or`. Any `brif` whose then-block comes next
+     jumps to its else-block on the opposite condition instead of jumping
+     over a `jmp`.
+   Weighted over the tree (the baseline regenerated): home stores 1014327
+   to 947474, reloads 1173662 to 1106632; 769 functions cost less, 4 more
+   (fewer candidates move the allocator's victims: `ps_postfix`, three
+   `tk_inspect`s). Held by `X64RunTests` (`devkit/tests/x64/run/peephole.xfxn`:
+   copies of 1 to 65 bytes between guard bytes, unaligned; clears of 60 and
+   80; aggregates by value in registers, on the stack and through the
+   result pointer; each narrow operation wrapping and then widened; every
+   condition at every width over five ascending values, branched on, and a
+   compare read twice or not last), an `X64BackEndTests` fact (each form
+   pinned, on and off), a Differential fact with it off, and the fixed
+   point.
 8. **CPU features beyond the FX-8350 baseline:** last, if at all.
 
 ## 4. Register allocation

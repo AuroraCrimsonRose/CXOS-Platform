@@ -71,6 +71,20 @@ public sealed class X64Emitter
        wrong result can be bisected to the allocator (`--no-regalloc`). */
     public bool Allocate { get; init; } = true;
 
+    /* The emitter's local improvements (CX_X_CODEGEN.md §3.5 to 3.7), on by
+       default; off (`--no-peephole`), the code is as before them:
+         - a fixed copy or clear of up to SmallCopy bytes is movs through rax
+           rather than rep movsb / rep stosb (§3.5);
+         - + - * & | ^ neg not on a value of 32 bits or fewer work at 32
+           bits: the low 32 bits are the same, and the bits above a narrow
+           value are unspecified anyway (§3.6);
+         - a compare that ends its block, read by nothing but the block's
+           brif, leaves its flags for the branch rather than a 0/1 value with
+           a home (FindFused); and a brif whose then-block comes next jumps
+           to its else-block on the opposite condition (§3.7). */
+    public bool Peephole { get; init; } = true;
+    private const int SmallCopy = 64;
+
     private static readonly string[] ArgRegs = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
     private static readonly string[] SyscallRegs = { "rdi", "rsi", "rdx", "r10", "r8" };
     /* What the allocator hands out: System V's callee-saved registers but
@@ -187,11 +201,12 @@ public sealed class X64Emitter
 
         var ends = LoopEnds(f);
         var depth = Depths(ends);
+        FindFused(f);
         AllocateRegs(f, ends, depth);
         _slot = new int[f.Slots.Count];
         foreach (var s in f.Slots)
             if (_sreg[s.Id] < 0) _slot[s.Id] = Alloc(s.Size, Math.Max(s.Align, 1));
-        void Home(IrReg r) { if (!_home.ContainsKey(r.Id) && !_vreg.ContainsKey(r.Id)) _home[r.Id] = r.Type == IrType.I128 ? Alloc(16, 16) : Alloc(8, 8); }
+        void Home(IrReg r) { if (!_home.ContainsKey(r.Id) && !_vreg.ContainsKey(r.Id) && !_fused.Contains(r.Id)) _home[r.Id] = r.Type == IrType.I128 ? Alloc(16, 16) : Alloc(8, 8); }
         foreach (var r in f.ParamRegs) Home(r);
         foreach (var b in f.Blocks)
             foreach (var i in b.Instrs)
@@ -307,6 +322,29 @@ public sealed class X64Emitter
     private Dictionary<int, int> _vreg = null!;   // register id -> its Callee index, when it has one
     private int[] _sreg = null!;                  // slot id -> its Callee index, or -1
     private bool[] _used = null!;                 // per Callee register: given to some value
+    private HashSet<int> _fused = new();          // compare results left in the flags (FindFused)
+    private string? _flags;                       // the condition the last fused compare left
+
+    /* The compares whose result only the brif after them reads (§3.7): a
+       compare that is its block's last instruction, whose result is that
+       block's brif condition and is read nowhere else. Such a result has no
+       home and no register; the branch jumps on the compare's flags. */
+    private void FindFused(IrFunction f)
+    {
+        _fused = new();
+        if (!Peephole) return;
+        var uses = new Dictionary<int, int>();
+        void Use(IrValue? v) { if (v is IrReg r) uses[r.Id] = uses.GetValueOrDefault(r.Id) + 1; }
+        foreach (var b in f.Blocks)
+        {
+            foreach (var i in b.Instrs) foreach (var v in Operands(i)) Use(v);
+            foreach (var v in TermOperands(b.Term!)) Use(v);
+        }
+        foreach (var b in f.Blocks)
+            if (b.Term is IrBranch { Cond: IrReg c } && b.Instrs.Count > 0
+                && b.Instrs[^1] is IrCompare cmp && cmp.Dst.Id == c.Id && uses[c.Id] == 1)
+                _fused.Add(c.Id);
+    }
     private int[] _save = null!;                  // per Callee register used: where the caller's value waits
 
     /* What may be allocated (§4.1 (b)): a virtual register of up to 64 bits,
@@ -372,7 +410,7 @@ public sealed class X64Emitter
         void Touch(IrValue? v, int pos)
         {
             int k;
-            if (v is IrReg r && r.Type != IrType.I128)
+            if (v is IrReg r && r.Type != IrType.I128 && !_fused.Contains(r.Id))
             {
                 if (!vIndex.TryGetValue(r.Id, out k))
                 {
@@ -662,12 +700,22 @@ public sealed class X64Emitter
             case IrCopy cp:
                 Get(cp.Dst, "rdi");
                 Get(cp.Src, "rsi");
-                T($"movl ${cp.Size}, %ecx");
-                T("rep movsb");
+                CopyBytes(cp.Size);
                 break;
 
             case IrZero z:
                 Get(z.Dst, "rdi");
+                if (Peephole && z.Size <= SmallCopy)
+                {
+                    T("xorl %eax, %eax");
+                    for (int at = 0; at < z.Size;)
+                    {
+                        int k = Chunk(z.Size - at);
+                        T($"mov{Suffix(k)} {R("rax", k)}, {at}(%rdi)");
+                        at += k;
+                    }
+                    break;
+                }
                 T($"movl ${z.Size}, %ecx");
                 T("xorl %eax, %eax");
                 T("rep stosb");
@@ -690,6 +738,28 @@ public sealed class X64Emitter
         }
     }
 
+    /* N bytes from (%rsi) to (%rdi): up to SmallCopy as movs through rax,
+       widest first (§3.5); more, or with Peephole off, rep movsb, which also
+       takes rcx and moves rsi and rdi. */
+    private void CopyBytes(int size)
+    {
+        if (Peephole && size <= SmallCopy)
+        {
+            for (int at = 0; at < size;)
+            {
+                int k = Chunk(size - at);
+                T($"mov{Suffix(k)} {at}(%rsi), {R("rax", k)}");
+                T($"mov{Suffix(k)} {R("rax", k)}, {at}(%rdi)");
+                at += k;
+            }
+            return;
+        }
+        T($"movl ${size}, %ecx");
+        T("rep movsb");
+    }
+
+    private static int Chunk(int left) => left >= 8 ? 8 : left >= 4 ? 4 : left >= 2 ? 2 : 1;
+
     private void Binary(IrBinary b)
     {
         var t = b.Dst.Type;
@@ -702,15 +772,17 @@ public sealed class X64Emitter
             return;
         }
         Get(b.B, "rcx");
+        /* The low bits of + - * & | ^ do not depend on the bits above, so a
+           value of 32 bits or fewer is worked on at 32 (§3.6). */
+        string w = Peephole && n <= 4 ? "l %ecx, %eax" : "q %rcx, %rax";
         switch (b.Op)
         {
-            /* The low bits of + - * & | ^ do not depend on the bits above. */
-            case IrBinOp.Add: T("addq %rcx, %rax"); break;
-            case IrBinOp.Sub: T("subq %rcx, %rax"); break;
-            case IrBinOp.Mul: T("imulq %rcx, %rax"); break;
-            case IrBinOp.And: T("andq %rcx, %rax"); break;
-            case IrBinOp.Or: T("orq %rcx, %rax"); break;
-            case IrBinOp.Xor: T("xorq %rcx, %rax"); break;
+            case IrBinOp.Add: T("add" + w); break;
+            case IrBinOp.Sub: T("sub" + w); break;
+            case IrBinOp.Mul: T("imul" + w); break;
+            case IrBinOp.And: T("and" + w); break;
+            case IrBinOp.Or: T("or" + w); break;
+            case IrBinOp.Xor: T("xor" + w); break;
 
             case IrBinOp.SDiv or IrBinOp.SRem or IrBinOp.UDiv or IrBinOp.URem:
             {
@@ -1004,7 +1076,8 @@ public sealed class X64Emitter
         Get(u.A, "rax");
         if (u.Dst.Type != IrType.I128)
         {
-            T(u.Op == IrUnOp.Neg ? "negq %rax" : "notq %rax");
+            string w = Peephole && Bytes(u.Dst.Type) <= 4 ? "l %eax" : "q %rax";
+            T((u.Op == IrUnOp.Neg ? "neg" : "not") + w);
             Put(u.Dst, "rax");
             return;
         }
@@ -1027,8 +1100,15 @@ public sealed class X64Emitter
         IrCmp.Ult => "b", IrCmp.Ule => "be", IrCmp.Ugt => "a", _ => "ae",
     };
 
+    private static string Invert(string cc) => cc switch
+    {
+        "e" => "ne", "ne" => "e", "l" => "ge", "ge" => "l", "le" => "g", "g" => "le",
+        "b" => "ae", "ae" => "b", "be" => "a", _ => "be",
+    };
+
     private void Compare(IrCompare c)
     {
+        string cc;
         var t = TypeOf(c.A);
         if (t != IrType.I128)
         {
@@ -1036,7 +1116,7 @@ public sealed class X64Emitter
             Get(c.A, "rax");
             Get(c.B, "rcx");
             T($"cmp{Suffix(n)} {R("rcx", n)}, {R("rax", n)}");   // a - b
-            T($"set{Cc(c.Cc)} %al");
+            cc = Cc(c.Cc);
         }
         else if (c.Cc is IrCmp.Eq or IrCmp.Ne)
         {
@@ -1045,7 +1125,7 @@ public sealed class X64Emitter
             T("xorq %rcx, %rax");
             T("xorq %rsi, %rdx");
             T("orq %rdx, %rax");
-            T($"set{Cc(c.Cc)} %al");
+            cc = Cc(c.Cc);
         }
         else
         {
@@ -1057,15 +1137,16 @@ public sealed class X64Emitter
             Get(y, "rcx"); GetHi(y, "rsi");
             T("cmpq %rcx, %rax");
             T("sbbq %rsi, %rdx");
-            string cc = c.Cc switch
+            cc = c.Cc switch
             {
                 IrCmp.Slt or IrCmp.Sgt => "l",
                 IrCmp.Sge or IrCmp.Sle => "ge",
                 IrCmp.Ult or IrCmp.Ugt => "b",
                 _ => "ae",
             };
-            T($"set{cc} %al");
         }
+        if (_fused.Contains(c.Dst.Id)) { _flags = cc; return; }   // the brif next reads the flags
+        T($"set{cc} %al");
         T("movzbl %al, %eax");
         Put(c.Dst, "rax");
     }
@@ -1131,8 +1212,7 @@ public sealed class X64Emitter
                 Get(a.Value, "rsi");
                 if (loc.Reg >= 0) T($"leaq {_stage + 8 * loc.Reg}(%rbp), %rdi");
                 else T($"leaq {loc.Stack}(%rsp), %rdi");
-                T($"movl ${a.AggSize}, %ecx");
-                T("rep movsb");
+                CopyBytes(a.AggSize);
                 continue;
             }
             Get(a.Value, "rax");
@@ -1163,8 +1243,7 @@ public sealed class X64Emitter
             T($"movq %rdx, {_scratch + 8}(%rbp)");
             Get(c.AggDst!, "rdi");
             T($"leaq {_scratch}(%rbp), %rsi");
-            T($"movl ${agg}, %ecx");
-            T("rep movsb");
+            CopyBytes(agg);
         }
     }
 
@@ -1219,11 +1298,15 @@ public sealed class X64Emitter
                 if (j.Target != next) T($"jmp {Label(j.Target)}");
                 break;
             case IrBranch br:
-                Get(br.Cond, "rax");
-                T("testb %al, %al");
-                T($"jne {Label(br.Then)}");
+            {
+                string cc = "ne";
+                if (br.Cond is IrReg c && _fused.Contains(c.Id)) cc = _flags!;
+                else { Get(br.Cond, "rax"); T("testb %al, %al"); }
+                if (Peephole && br.Then == next) { T($"j{Invert(cc)} {Label(br.Else)}"); break; }
+                T($"j{cc} {Label(br.Then)}");
                 if (br.Else != next) T($"jmp {Label(br.Else)}");
                 break;
+            }
             case IrSwitch sw:
             {
                 var ty = TypeOf(sw.Value);
@@ -1266,15 +1349,13 @@ public sealed class X64Emitter
                 if (_hasSret)
                 {
                     T($"movq {_sret}(%rbp), %rdi");
-                    T($"movl ${ra.Size}, %ecx");
-                    T("rep movsb");
+                    CopyBytes(ra.Size);
                     T($"movq {_sret}(%rbp), %rax");   // System V hands the pointer back
                 }
                 else
                 {
                     T($"leaq {_scratch}(%rbp), %rdi");
-                    T($"movl ${ra.Size}, %ecx");
-                    T("rep movsb");
+                    CopyBytes(ra.Size);
                     T($"movq {_scratch}(%rbp), %rax");
                     T($"movq {_scratch + 8}(%rbp), %rdx");
                 }

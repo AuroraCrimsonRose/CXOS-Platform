@@ -1,0 +1,728 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// The emitter's local improvements (roadmap 2.8a′4c,
+// language/CX_X_CODEGEN.md §3.5-3.7): small fixed copies as movs, narrow
+// operations at 32 bits, and a branch on a compare's own flags. What each
+// must keep right; each check returns its own code. Values come through
+// parameters so the IR pass cannot fold them away.
+
+// ---- small fixed copies (§3.5): every tail, the 64-byte limit either side;
+// the bytes either side of the copy, unaligned, are left alone
+struct p1 { pre: u8, b: [1]u8, post: u8 }
+fn cp1(seed: u32) -> u32 {
+    let s: p1;
+    let d: p1;
+    let i: u32 = 0;
+    while (i < 1) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 1) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p2 { pre: u8, b: [2]u8, post: u8 }
+fn cp2(seed: u32) -> u32 {
+    let s: p2;
+    let d: p2;
+    let i: u32 = 0;
+    while (i < 2) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 2) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p3 { pre: u8, b: [3]u8, post: u8 }
+fn cp3(seed: u32) -> u32 {
+    let s: p3;
+    let d: p3;
+    let i: u32 = 0;
+    while (i < 3) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 3) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p4 { pre: u8, b: [4]u8, post: u8 }
+fn cp4(seed: u32) -> u32 {
+    let s: p4;
+    let d: p4;
+    let i: u32 = 0;
+    while (i < 4) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 4) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p5 { pre: u8, b: [5]u8, post: u8 }
+fn cp5(seed: u32) -> u32 {
+    let s: p5;
+    let d: p5;
+    let i: u32 = 0;
+    while (i < 5) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 5) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p7 { pre: u8, b: [7]u8, post: u8 }
+fn cp7(seed: u32) -> u32 {
+    let s: p7;
+    let d: p7;
+    let i: u32 = 0;
+    while (i < 7) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 7) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p8 { pre: u8, b: [8]u8, post: u8 }
+fn cp8(seed: u32) -> u32 {
+    let s: p8;
+    let d: p8;
+    let i: u32 = 0;
+    while (i < 8) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 8) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p9 { pre: u8, b: [9]u8, post: u8 }
+fn cp9(seed: u32) -> u32 {
+    let s: p9;
+    let d: p9;
+    let i: u32 = 0;
+    while (i < 9) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 9) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p15 { pre: u8, b: [15]u8, post: u8 }
+fn cp15(seed: u32) -> u32 {
+    let s: p15;
+    let d: p15;
+    let i: u32 = 0;
+    while (i < 15) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 15) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p16 { pre: u8, b: [16]u8, post: u8 }
+fn cp16(seed: u32) -> u32 {
+    let s: p16;
+    let d: p16;
+    let i: u32 = 0;
+    while (i < 16) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 16) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p17 { pre: u8, b: [17]u8, post: u8 }
+fn cp17(seed: u32) -> u32 {
+    let s: p17;
+    let d: p17;
+    let i: u32 = 0;
+    while (i < 17) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 17) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p31 { pre: u8, b: [31]u8, post: u8 }
+fn cp31(seed: u32) -> u32 {
+    let s: p31;
+    let d: p31;
+    let i: u32 = 0;
+    while (i < 31) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 31) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p32 { pre: u8, b: [32]u8, post: u8 }
+fn cp32(seed: u32) -> u32 {
+    let s: p32;
+    let d: p32;
+    let i: u32 = 0;
+    while (i < 32) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 32) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p63 { pre: u8, b: [63]u8, post: u8 }
+fn cp63(seed: u32) -> u32 {
+    let s: p63;
+    let d: p63;
+    let i: u32 = 0;
+    while (i < 63) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 63) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p64 { pre: u8, b: [64]u8, post: u8 }
+fn cp64(seed: u32) -> u32 {
+    let s: p64;
+    let d: p64;
+    let i: u32 = 0;
+    while (i < 64) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 64) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+struct p65 { pre: u8, b: [65]u8, post: u8 }
+fn cp65(seed: u32) -> u32 {
+    let s: p65;
+    let d: p65;
+    let i: u32 = 0;
+    while (i < 65) { s.b[i] = (i + seed) as u8; d.b[i] = 0; i += 1; }
+    d.pre = 0xA5; d.post = 0x5A;
+    s.pre = 1; s.post = 2;
+    d.b = s.b;
+    i = 0;
+    while (i < 65) { if (d.b[i] != ((i + seed) as u8)) { return 1; } i += 1; }
+    if (d.pre != 0xA5 || d.post != 0x5A) { return 2; }
+    return 0;
+}
+
+// Aggregates by value: in registers (12 bytes), on the stack (40), through
+// the result pointer (40), and past the limit (72).
+struct r12 { a: u32, b: u32, c: u32 }
+struct r40 { a: [10]u32 }
+struct r72 { a: [18]u32 }
+fn mk12(k: u32) -> r12 { let r: r12; r.a = k; r.b = k + 1; r.c = k + 2; return r; }
+fn sum12(r: r12) -> u32 { return r.a + r.b + r.c; }
+fn mk40(k: u32) -> r40 { let r: r40; let i: u32 = 0; while (i < 10) { r.a[i] = k + i; i += 1; } return r; }
+fn sum40(r: r40) -> u32 { let s: u32 = 0; let i: u32 = 0; while (i < 10) { s += r.a[i]; i += 1; } return s; }
+fn mk72(k: u32) -> r72 { let r: r72; let i: u32 = 0; while (i < 18) { r.a[i] = k + i; i += 1; } return r; }
+fn sum72(r: r72) -> u32 { let s: u32 = 0; let i: u32 = 0; while (i < 18) { s += r.a[i]; i += 1; } return s; }
+
+// ---- clears: an enum's payload is zeroed past its tag (60 bytes as movs, 80
+// with rep stosb)
+enum z64 { full { b: [60]u8 }, empty }
+enum z84 { full { b: [80]u8 }, empty }
+global gz64: z64;
+global gz84: z84;
+fn bytes64(p: *z64) -> *u8 { return p as *u8; }
+fn bytes84(p: *z84) -> *u8 { return p as *u8; }
+fn clear64(fill: u8) -> u32 {
+    let f: [60]u8;
+    let i: u32 = 0;
+    while (i < 60) { f[i] = fill; i += 1; }
+    gz64 = z64.full { b: f };
+    let p: *u8 = bytes64(&gz64);
+    if (p[4] != fill || p[63] != fill) { return 1; }
+    gz64 = z64.empty;
+    i = 4;
+    while (i < 64) { if (p[i] != 0) { return 2; } i += 1; }
+    return 0;
+}
+fn clear84(fill: u8) -> u32 {
+    let f: [80]u8;
+    let i: u32 = 0;
+    while (i < 80) { f[i] = fill; i += 1; }
+    gz84 = z84.full { b: f };
+    let p: *u8 = bytes84(&gz84);
+    if (p[4] != fill || p[83] != fill) { return 1; }
+    gz84 = z84.empty;
+    i = 4;
+    while (i < 84) { if (p[i] != 0) { return 2; } i += 1; }
+    return 0;
+}
+
+// ---- narrow operations (§3.6): a value worked on at 32 bits wraps at its
+// own width, and widening it afterwards sees only its own bits
+fn add8(a: u8, b: u8) -> u8 { return a + b; }
+fn sub32(a: u32, b: u32) -> u32 { return a - b; }
+fn mul32(a: i32, b: i32) -> i32 { return a * b; }
+fn mul16(a: u16, b: u16) -> u16 { return a * b; }
+fn neg16(a: u16) -> u16 { return 0 - a; }
+fn negi8(a: i8) -> i8 { return 0 - a; }
+fn not8(a: u8) -> u8 { return ~a; }
+fn noti32(a: i32) -> i32 { return ~a; }
+fn or32(a: u32, b: u32) -> u32 { return a | b; }
+fn xor16(a: u16, b: u16) -> u16 { return a ^ b; }
+fn and32(a: u32, b: u32) -> u32 { return a & b; }
+fn narrow() -> u32 {
+    if ((add8(200, 100) as u64) != 44) { return 1; }
+    if ((sub32(0, 1) as u64) != 0xFFFFFFFF) { return 2; }
+    if ((mul32(46341, 46341) as i64) != -2147479015) { return 3; }
+    if ((mul16(300, 300) as u32) != 24464) { return 4; }
+    if ((neg16(1) as u32) != 0xFFFF) { return 5; }
+    if ((negi8(1) as i64) != -1) { return 6; }
+    if ((not8(0x0F) as u32) != 0xF0) { return 7; }
+    if ((noti32(0) as i64) != -1) { return 8; }
+    if ((or32(0x80000000, 1) as u64) != 0x80000001) { return 9; }
+    if ((xor16(0xFFFF, 0x00FF) as u64) != 0xFF00) { return 10; }
+    if ((and32(0xFFFFFFFF, 0x8000000F) as u64) != 0x8000000F) { return 11; }
+    // a narrow result compared, stored and loaded at its width
+    let w: u8 = add8(255, 1);
+    if (w != 0) { return 12; }
+    let big: u64 = (sub32(5, 7) as u64) + 2;
+    if (big != 0x100000000) { return 13; }
+    return 0;
+}
+
+// ---- conditions from flags (§3.7): each condition, at each width, branched
+// on; five values in ascending order give fixed counts of pairs: < 10, <= 15,
+// > 10, >= 15, == 5, != 20
+fn lt_u8(a: u8, b: u8) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_u8(a: u8, b: u8) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_u8(a: u8, b: u8) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_u8(a: u8, b: u8) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_u8(a: u8, b: u8) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_u8(a: u8, b: u8) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_u8(one: u8) -> u32 {
+    let zero: u8 = one - one;
+    let top: u8 = one << 7;
+    let v: [5]u8;
+    v[0] = zero; v[1] = one; v[2] = top - one; v[3] = top; v[4] = zero - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_u8(v[i], v[j]);
+            n[1] += le_u8(v[i], v[j]);
+            n[2] += gt_u8(v[i], v[j]);
+            n[3] += ge_u8(v[i], v[j]);
+            n[4] += eq_u8(v[i], v[j]);
+            n[5] += ne_u8(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_i8(a: i8, b: i8) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_i8(a: i8, b: i8) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_i8(a: i8, b: i8) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_i8(a: i8, b: i8) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_i8(a: i8, b: i8) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_i8(a: i8, b: i8) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_i8(one: i8) -> u32 {
+    let zero: i8 = one - one;
+    let top: i8 = one << 7;
+    let v: [5]i8;
+    v[0] = top; v[1] = zero - one; v[2] = zero; v[3] = one; v[4] = top - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_i8(v[i], v[j]);
+            n[1] += le_i8(v[i], v[j]);
+            n[2] += gt_i8(v[i], v[j]);
+            n[3] += ge_i8(v[i], v[j]);
+            n[4] += eq_i8(v[i], v[j]);
+            n[5] += ne_i8(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_u16(a: u16, b: u16) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_u16(a: u16, b: u16) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_u16(a: u16, b: u16) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_u16(a: u16, b: u16) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_u16(a: u16, b: u16) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_u16(a: u16, b: u16) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_u16(one: u16) -> u32 {
+    let zero: u16 = one - one;
+    let top: u16 = one << 15;
+    let v: [5]u16;
+    v[0] = zero; v[1] = one; v[2] = top - one; v[3] = top; v[4] = zero - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_u16(v[i], v[j]);
+            n[1] += le_u16(v[i], v[j]);
+            n[2] += gt_u16(v[i], v[j]);
+            n[3] += ge_u16(v[i], v[j]);
+            n[4] += eq_u16(v[i], v[j]);
+            n[5] += ne_u16(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_i16(a: i16, b: i16) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_i16(a: i16, b: i16) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_i16(a: i16, b: i16) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_i16(a: i16, b: i16) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_i16(a: i16, b: i16) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_i16(a: i16, b: i16) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_i16(one: i16) -> u32 {
+    let zero: i16 = one - one;
+    let top: i16 = one << 15;
+    let v: [5]i16;
+    v[0] = top; v[1] = zero - one; v[2] = zero; v[3] = one; v[4] = top - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_i16(v[i], v[j]);
+            n[1] += le_i16(v[i], v[j]);
+            n[2] += gt_i16(v[i], v[j]);
+            n[3] += ge_i16(v[i], v[j]);
+            n[4] += eq_i16(v[i], v[j]);
+            n[5] += ne_i16(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_u32(a: u32, b: u32) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_u32(a: u32, b: u32) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_u32(a: u32, b: u32) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_u32(a: u32, b: u32) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_u32(a: u32, b: u32) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_u32(a: u32, b: u32) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_u32(one: u32) -> u32 {
+    let zero: u32 = one - one;
+    let top: u32 = one << 31;
+    let v: [5]u32;
+    v[0] = zero; v[1] = one; v[2] = top - one; v[3] = top; v[4] = zero - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_u32(v[i], v[j]);
+            n[1] += le_u32(v[i], v[j]);
+            n[2] += gt_u32(v[i], v[j]);
+            n[3] += ge_u32(v[i], v[j]);
+            n[4] += eq_u32(v[i], v[j]);
+            n[5] += ne_u32(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_i32(a: i32, b: i32) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_i32(a: i32, b: i32) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_i32(a: i32, b: i32) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_i32(a: i32, b: i32) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_i32(a: i32, b: i32) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_i32(a: i32, b: i32) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_i32(one: i32) -> u32 {
+    let zero: i32 = one - one;
+    let top: i32 = one << 31;
+    let v: [5]i32;
+    v[0] = top; v[1] = zero - one; v[2] = zero; v[3] = one; v[4] = top - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_i32(v[i], v[j]);
+            n[1] += le_i32(v[i], v[j]);
+            n[2] += gt_i32(v[i], v[j]);
+            n[3] += ge_i32(v[i], v[j]);
+            n[4] += eq_i32(v[i], v[j]);
+            n[5] += ne_i32(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_u64(a: u64, b: u64) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_u64(a: u64, b: u64) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_u64(a: u64, b: u64) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_u64(a: u64, b: u64) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_u64(a: u64, b: u64) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_u64(a: u64, b: u64) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_u64(one: u64) -> u32 {
+    let zero: u64 = one - one;
+    let top: u64 = one << 63;
+    let v: [5]u64;
+    v[0] = zero; v[1] = one; v[2] = top - one; v[3] = top; v[4] = zero - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_u64(v[i], v[j]);
+            n[1] += le_u64(v[i], v[j]);
+            n[2] += gt_u64(v[i], v[j]);
+            n[3] += ge_u64(v[i], v[j]);
+            n[4] += eq_u64(v[i], v[j]);
+            n[5] += ne_u64(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_i64(a: i64, b: i64) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_i64(a: i64, b: i64) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_i64(a: i64, b: i64) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_i64(a: i64, b: i64) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_i64(a: i64, b: i64) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_i64(a: i64, b: i64) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_i64(one: i64) -> u32 {
+    let zero: i64 = one - one;
+    let top: i64 = one << 63;
+    let v: [5]i64;
+    v[0] = top; v[1] = zero - one; v[2] = zero; v[3] = one; v[4] = top - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_i64(v[i], v[j]);
+            n[1] += le_i64(v[i], v[j]);
+            n[2] += gt_i64(v[i], v[j]);
+            n[3] += ge_i64(v[i], v[j]);
+            n[4] += eq_i64(v[i], v[j]);
+            n[5] += ne_i64(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_u128(a: u128, b: u128) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_u128(a: u128, b: u128) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_u128(a: u128, b: u128) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_u128(a: u128, b: u128) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_u128(a: u128, b: u128) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_u128(a: u128, b: u128) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_u128(one: u128) -> u32 {
+    let zero: u128 = one - one;
+    let top: u128 = one << 127;
+    let v: [5]u128;
+    v[0] = zero; v[1] = one; v[2] = top - one; v[3] = top; v[4] = zero - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_u128(v[i], v[j]);
+            n[1] += le_u128(v[i], v[j]);
+            n[2] += gt_u128(v[i], v[j]);
+            n[3] += ge_u128(v[i], v[j]);
+            n[4] += eq_u128(v[i], v[j]);
+            n[5] += ne_u128(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+fn lt_i128(a: i128, b: i128) -> u32 { if (a < b) { return 1; } return 0; }
+fn le_i128(a: i128, b: i128) -> u32 { if (a <= b) { return 1; } return 0; }
+fn gt_i128(a: i128, b: i128) -> u32 { if (a > b) { return 1; } return 0; }
+fn ge_i128(a: i128, b: i128) -> u32 { if (a >= b) { return 1; } return 0; }
+fn eq_i128(a: i128, b: i128) -> u32 { if (a == b) { return 1; } return 0; }
+fn ne_i128(a: i128, b: i128) -> u32 { if (a != b) { return 1; } return 0; }
+fn chk_i128(one: i128) -> u32 {
+    let zero: i128 = one - one;
+    let top: i128 = one << 127;
+    let v: [5]i128;
+    v[0] = top; v[1] = zero - one; v[2] = zero; v[3] = one; v[4] = top - one;
+    let n: [6]u32 = [0, 0, 0, 0, 0, 0];
+    let i: u32 = 0;
+    while (i < 5) {
+        let j: u32 = 0;
+        while (j < 5) {
+            n[0] += lt_i128(v[i], v[j]);
+            n[1] += le_i128(v[i], v[j]);
+            n[2] += gt_i128(v[i], v[j]);
+            n[3] += ge_i128(v[i], v[j]);
+            n[4] += eq_i128(v[i], v[j]);
+            n[5] += ne_i128(v[i], v[j]);
+            j += 1;
+        }
+        i += 1;
+    }
+    if (n[0] != 10) { return 1; }
+    if (n[1] != 15) { return 2; }
+    if (n[2] != 10) { return 3; }
+    if (n[3] != 15) { return 4; }
+    if (n[4] != 5) { return 5; }
+    if (n[5] != 20) { return 6; }
+    return 0;
+}
+
+// A compare read twice (here it ends its block, and the second branch reads
+// it in another), or not last in its block, keeps its 0/1 value.
+global tw: u32 = 0;
+fn twice(a: u32, b: u32) -> u32 {
+    tw = 0;
+    let c: bool = a < b;
+    if (c) { tw += 1; }
+    if (c) { tw += 2; }
+    return tw;
+}
+fn not_last(a: u32, b: u32) -> u32 {
+    let c: bool = a < b;
+    let d: u32 = a + b;
+    if (c) { return d; }
+    return 0;
+}
+// A branch whose then-block does not come next, and loops on a compare.
+fn loops(n: u32) -> u32 {
+    let s: u32 = 0;
+    let i: u32 = 0;
+    while (i < n) {
+        if (i == 3) { i += 1; continue; }
+        if (i >= 7) { break; }
+        s += i;
+        i += 1;
+    }
+    return s;
+}
+
+fn main() -> i32 {
+    if (cp1(4) != 0) { return 10; }
+    if (cp2(7) != 0) { return 11; }
+    if (cp3(10) != 0) { return 12; }
+    if (cp4(13) != 0) { return 13; }
+    if (cp5(16) != 0) { return 14; }
+    if (cp7(22) != 0) { return 15; }
+    if (cp8(25) != 0) { return 16; }
+    if (cp9(28) != 0) { return 17; }
+    if (cp15(46) != 0) { return 18; }
+    if (cp16(49) != 0) { return 19; }
+    if (cp17(52) != 0) { return 20; }
+    if (cp31(94) != 0) { return 21; }
+    if (cp32(97) != 0) { return 22; }
+    if (cp63(190) != 0) { return 23; }
+    if (cp64(193) != 0) { return 24; }
+    if (cp65(196) != 0) { return 25; }
+    if (sum12(mk12(10)) != 33) { return 30; }
+    if (sum40(mk40(100)) != 1045) { return 31; }
+    if (sum72(mk72(5)) != 243) { return 32; }
+    let r: r40 = mk40(1);
+    let q: r40 = r;
+    if (q.a[0] != 1 || q.a[9] != 10) { return 33; }
+    if (clear64(0xEE) != 0) { return 34; }
+    if (clear84(0x77) != 0) { return 35; }
+    let nr: u32 = narrow();
+    if (nr != 0) { return 40 + (nr as i32); }
+    if (chk_u8(1) != 0) { return 60 + (chk_u8(1) as i32); }
+    if (chk_i8(1) != 0) { return 67 + (chk_i8(1) as i32); }
+    if (chk_u16(1) != 0) { return 74 + (chk_u16(1) as i32); }
+    if (chk_i16(1) != 0) { return 81 + (chk_i16(1) as i32); }
+    if (chk_u32(1) != 0) { return 88 + (chk_u32(1) as i32); }
+    if (chk_i32(1) != 0) { return 95 + (chk_i32(1) as i32); }
+    if (chk_u64(1) != 0) { return 102 + (chk_u64(1) as i32); }
+    if (chk_i64(1) != 0) { return 109 + (chk_i64(1) as i32); }
+    if (chk_u128(1) != 0) { return 116 + (chk_u128(1) as i32); }
+    if (chk_i128(1) != 0) { return 123 + (chk_i128(1) as i32); }
+    if (twice(1, 2) != 3 || twice(2, 1) != 0) { return 140; }
+    if (not_last(1, 2) != 3 || not_last(2, 1) != 0) { return 141; }
+    if (loops(100) != 0 + 1 + 2 + 4 + 5 + 6) { return 142; }
+    return 0;
+}

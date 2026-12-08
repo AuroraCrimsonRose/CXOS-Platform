@@ -3,7 +3,7 @@
 // xc/asmdump.xfxn - print the assembly the X compiler generates for programs.
 // Aurora Tejeda / CATX Systems
 //
-//   asmdump [-s] [--regs] [--no-propagate] [--no-regalloc] [--target x86_64] [--prelude FILE | --no-prelude] [-I DIR]... [--std DIR] [--object] PROGRAM...
+//   asmdump [-s] [--regs] [--no-propagate] [--no-regalloc] [--no-peephole] [--target x86_64] [--prelude FILE | --no-prelude] [-I DIR]... [--std DIR] [--object] PROGRAM...
 //
 // The same format as `cxk asm` in the DevKit (devkit/), so the code generator written in
 // X (x64.xfxn, from the IR) can be compared with the C# one. x86_32 has no
@@ -47,6 +47,7 @@ fn xc_main() -> i32 {
             x.syspage = o.have_prelude;
             x.regs = o.regs;
             x.alloc = !o.noalloc;
+            x.peep = !o.nopeep;
             x.prop = !o.noprop;
             x64_program(&x, &f.decls, &asm);
             have = dg_count(&f.dg) == 0;

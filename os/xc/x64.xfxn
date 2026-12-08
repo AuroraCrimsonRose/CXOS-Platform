@@ -46,6 +46,12 @@ global x6_c1: [5]*u8 = ["%bl", "%r12b", "%r13b", "%r14b", "%r15b"];
 
 // IrCmp's condition codes, in its order.
 global x6_cc: [10]*u8 = ["e", "ne", "l", "le", "g", "ge", "b", "be", "a", "ae"];
+// ... and each one's opposite (X64Emitter.Invert).
+global x6_ncc: [10]*u8 = ["ne", "e", "ge", "g", "le", "l", "ae", "a", "be", "b"];
+
+// How x6_opnd treats a value: escaping, touched by the allocator, or counted.
+const X6_ESCAPE: u32 = 0; const X6_TOUCH: u32 = 1; const X6_COUNT: u32 = 2;
+const X6_SMALL_COPY: u32 = 64;                          // X64Emitter.SmallCopy
 
 struct x64e {
     l: *irlow,
@@ -76,6 +82,10 @@ struct x64e {
     // bit in used, and where its caller's value waits
     alloc: bool, vreg: list, sreg: list, used: u32, save: list,
     prop: bool,         // the IR pass first (irprop.xfxn): on
+    // the emitter's local improvements (X64Emitter.Peephole): on; per
+    // register number its uses and whether it is a compare left in the flags
+    // (x6_find_fused); the condition the last such compare left
+    peep: bool, uses: list, fused: list, flags: u32,
     // the allocator's working lists: per slot its width (0 not seen,
     // IR_NONE escapes) and candidate; per register number its candidate; per
     // candidate start, end, weight (u64s in a buf), slot or not, number,
@@ -102,6 +112,7 @@ fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
     e.depth = list_new(); e.kept = list_new(); e.lend = list_new();
     e.alloc = true; e.vreg = list_new(); e.sreg = list_new(); e.used = 0; e.save = list_new();
     e.prop = true;
+    e.peep = true; e.uses = list_new(); e.fused = list_new(); e.flags = 0;
     e.swidth = list_new(); e.sidx = list_new(); e.vidx = list_new();
     e.cstart = list_new(); e.cend = list_new(); e.cwt = buf_new(); e.cslot = list_new(); e.cid = list_new(); e.cphys = list_new();
     e.bstart = list_new(); e.bend = list_new(); e.order = list_new(); e.active = list_new(); e.aw = 1;
@@ -244,7 +255,7 @@ fn x6_assign(e: *x64e, sret: bool) -> void {
 fn x6_alloc(size: *u32, n: u32, align: u32) -> u32 { size[0] = x6_round(size[0] + n, align); return size[0]; }
 
 fn x6_home(e: *x64e, size: *u32, reg: u32, ty: u32) -> void {
-    if (e.home.items[reg] != 0 || e.vreg.items[reg] != IR_NONE) { return; }
+    if (e.home.items[reg] != 0 || e.vreg.items[reg] != IR_NONE || e.fused.items[reg] != 0) { return; }
     if (ty == IR_I128) { e.home.items[reg] = x6_alloc(size, 16, 16); } else { e.home.items[reg] = x6_alloc(size, 8, 8); }
 }
 
@@ -256,6 +267,7 @@ fn x6_fn(e: *x64e) -> void {
     let size: u32 = 0;
 
     let maxd: u32 = x6_depths(e);
+    x6_find_fused(e);
     x6_alloc_regs(e);
     e.slot.len = 0;
     let i: u32 = 0;
@@ -508,7 +520,7 @@ fn x6_hit(e: *x64e, k: u32, pos: u32) -> void {
 }
 
 fn x6_touch_reg(e: *x64e, reg: u32, ty: u32, pos: u32) -> void {
-    if (ty == IR_I128) { return; }
+    if (ty == IR_I128 || e.fused.items[reg] != 0) { return; }
     let k: u32 = e.vidx.items[reg];
     if (k == IR_NONE) { k = x6_cand(e, false, reg, pos); e.vidx.items[reg] = k; }
     x6_hit(e, k, pos);
@@ -524,12 +536,15 @@ fn x6_touch(e: *x64e, v: u32, pos: u32) -> void {
     x6_hit(e, k, pos);
 }
 
-fn x6_opnd(e: *x64e, v: u32, touch: bool, pos: u32) -> void {
-    if (touch) { x6_touch(e, v, pos); } else { x6_escape(e, v); }
+fn x6_opnd(e: *x64e, v: u32, mode: u32, pos: u32) -> void {
+    if (mode == X6_TOUCH) { x6_touch(e, v, pos); }
+    else if (mode == X6_COUNT) {
+        if (v != IR_NONE && x6_v(e, v).kind == IV_REG) { let id: u32 = x6_v(e, v).id; e.uses.items[id] += 1; }
+    } else { x6_escape(e, v); }
 }
 
 // The values an instruction reads, in X64Emitter.Operands's order.
-fn x6_opnds(e: *x64e, i: *irins, touch: bool, pos: u32) -> void {
+fn x6_opnds(e: *x64e, i: *irins, touch: u32, pos: u32) -> void {
     let f: *irfn = &e.l.f;
     let op: u32 = i.op;
     if (op == IO_TLSBASE) { return; }
@@ -546,9 +561,41 @@ fn x6_opnds(e: *x64e, i: *irins, touch: bool, pos: u32) -> void {
     } else if (op == IO_ATOMIC) { x6_opnd(e, i.b, touch, pos); x6_opnd(e, i.n, touch, pos); }
 }
 
-fn x6_topnd(e: *x64e, b: *irblk, touch: bool, pos: u32) -> void {
+fn x6_topnd(e: *x64e, b: *irblk, touch: u32, pos: u32) -> void {
     let t: u32 = b.term;
     if (t == IT_BRIF || t == IT_SWITCH || t == IT_RET || t == IT_RETAGG) { x6_opnd(e, b.ta, touch, pos); }
+}
+
+/* The compares whose result only the brif after them reads
+   (X64Emitter.FindFused): its block's last instruction, whose result is the
+   block's brif condition and is read nowhere else. Into e.fused. */
+fn x6_find_fused(e: *x64e) -> void {
+    let f: *irfn = &e.l.f;
+    e.uses.len = 0; e.fused.len = 0;
+    let i: u32 = 0;
+    while (i < f.nregs) { list_push(&e.uses, 0); list_push(&e.fused, 0); i += 1; }
+    if (!e.peep) { return; }
+    let r: u32 = 0;
+    while (r < ir_nblks(f)) {
+        let b: *irblk = ir_blk(f, r);
+        if (b.id != IR_NONE) {
+            let j: u32 = b.first;
+            while (j < ir_blk_end(f, r)) { x6_opnds(e, ir_ins(f, j), X6_COUNT, 0); j += 1; }
+            x6_topnd(e, b, X6_COUNT, 0);
+        }
+        r += 1;
+    }
+    r = 0;
+    while (r < ir_nblks(f)) {
+        let b: *irblk = ir_blk(f, r);
+        let end: u32 = ir_blk_end(f, r);
+        if (b.id != IR_NONE && b.term == IT_BRIF && end > b.first && x6_v(e, b.ta).kind == IV_REG) {
+            let last: *irins = ir_ins(f, end - 1);
+            let c: u32 = x6_v(e, b.ta).id;
+            if (last.op == IO_CMP && x6_v(e, last.dst).id == c && e.uses.items[c] == 1) { e.fused.items[c] = 1; }
+        }
+        r += 1;
+    }
 }
 
 // Into e.vreg, e.sreg and e.used; after x6_depths.
@@ -575,10 +622,10 @@ fn x6_alloc_regs(e: *x64e) -> void {
                 let ins: *irins = ir_ins(f, j);
                 if (ins.op == IO_LOAD) { x6_access(e, ins.a, x6_ty(e, ins.dst)); }
                 else if (ins.op == IO_STORE) { x6_escape(e, ins.a); x6_access(e, ins.b, x6_ty(e, ins.a)); }
-                else { x6_opnds(e, ins, false, 0); }
+                else { x6_opnds(e, ins, X6_ESCAPE, 0); }
                 j += 1;
             }
-            x6_topnd(e, b, false, 0);
+            x6_topnd(e, b, X6_ESCAPE, 0);
         }
         r += 1;
     }
@@ -611,12 +658,12 @@ fn x6_alloc_regs(e: *x64e) -> void {
             while (j < ir_blk_end(f, r)) {
                 at += 1;
                 let ins: *irins = ir_ins(f, j);
-                x6_opnds(e, ins, true, at);
+                x6_opnds(e, ins, X6_TOUCH, at);
                 x6_touch(e, ins.dst, at);
                 j += 1;
             }
             at += 1;
-            x6_topnd(e, b, true, at);
+            x6_topnd(e, b, X6_TOUCH, at);
             list_push(&e.bend, at);
         }
         r += 1;
@@ -756,10 +803,19 @@ fn x6_ins(e: *x64e, i: *irins) -> void {
     } else if (op == IO_COPY) {
         x6_get(e, i.a, XR_DI);
         x6_get(e, i.b, XR_SI);
-        x_imm(e, "movl $", i.n, ", %ecx");
-        xt(e, "rep movsb");
+        x6_copy_bytes(e, i.n);
     } else if (op == IO_ZERO) {
         x6_get(e, i.a, XR_DI);
+        if (e.peep && i.n <= X6_SMALL_COPY) {
+            xt(e, "xorl %eax, %eax");
+            let at: u32 = 0;
+            while (at < i.n) {
+                let k: u32 = x6_chunk(i.n - at);
+                xb(e); xs(e, "mov"); xs(e, x6_suffix(k)); xs(e, " "); xs(e, x6_reg(XR_AX, k)); xs(e, ", "); xu(e, at); xs(e, "(%rdi)"); xe(e);
+                at += k;
+            }
+            return;
+        }
         x_imm(e, "movl $", i.n, ", %ecx");
         xt(e, "xorl %eax, %eax");
         xt(e, "rep stosb");
@@ -963,6 +1019,31 @@ fn x6_sdiv_magic(e: *x64e, d: u64, bits: u32) -> void {
     xt(e, "addq %rdx, %rax");
 }
 
+/* N bytes from (%rsi) to (%rdi) (X64Emitter.CopyBytes): up to
+   X6_SMALL_COPY as movs through rax, widest first; more, or with peep off,
+   rep movsb. */
+fn x6_copy_bytes(e: *x64e, size: u32) -> void {
+    if (e.peep && size <= X6_SMALL_COPY) {
+        let at: u32 = 0;
+        while (at < size) {
+            let k: u32 = x6_chunk(size - at);
+            xb(e); xs(e, "mov"); xs(e, x6_suffix(k)); xs(e, " "); xu(e, at); xs(e, "(%rsi), "); xs(e, x6_reg(XR_AX, k)); xe(e);
+            xb(e); xs(e, "mov"); xs(e, x6_suffix(k)); xs(e, " "); xs(e, x6_reg(XR_AX, k)); xs(e, ", "); xu(e, at); xs(e, "(%rdi)"); xe(e);
+            at += k;
+        }
+        return;
+    }
+    x_imm(e, "movl $", size, ", %ecx");
+    xt(e, "rep movsb");
+}
+
+fn x6_chunk(left: u32) -> u32 {
+    if (left >= 8) { return 8; }
+    if (left >= 4) { return 4; }
+    if (left >= 2) { return 2; }
+    return 1;
+}
+
 fn x6_binary(e: *x64e, b: *irins) -> void {
     let n: u32 = x6_bytes(x6_ty(e, b.dst));
     let op: u32 = b.sub;
@@ -973,12 +1054,15 @@ fn x6_binary(e: *x64e, b: *irins) -> void {
         return;
     }
     x6_get(e, b.b, XR_CX);
-    if (op == IB_ADD) { xt(e, "addq %rcx, %rax"); }
-    else if (op == IB_SUB) { xt(e, "subq %rcx, %rax"); }
-    else if (op == IB_MUL) { xt(e, "imulq %rcx, %rax"); }
-    else if (op == IB_AND) { xt(e, "andq %rcx, %rax"); }
-    else if (op == IB_OR) { xt(e, "orq %rcx, %rax"); }
-    else if (op == IB_XOR) { xt(e, "xorq %rcx, %rax"); }
+    // a value of 32 bits or fewer is worked on at 32 (X64Emitter.Binary)
+    let w: *u8 = "q %rcx, %rax";
+    if (e.peep && n <= 4) { w = "l %ecx, %eax"; }
+    if (op == IB_ADD) { xb(e); xs(e, "add"); xs(e, w); xe(e); }
+    else if (op == IB_SUB) { xb(e); xs(e, "sub"); xs(e, w); xe(e); }
+    else if (op == IB_MUL) { xb(e); xs(e, "imul"); xs(e, w); xe(e); }
+    else if (op == IB_AND) { xb(e); xs(e, "and"); xs(e, w); xe(e); }
+    else if (op == IB_OR) { xb(e); xs(e, "or"); xs(e, w); xe(e); }
+    else if (op == IB_XOR) { xb(e); xs(e, "xor"); xs(e, w); xe(e); }
     else if (op == IB_SDIV || op == IB_SREM || op == IB_UDIV || op == IB_UREM) {
         let signed: bool = op == IB_SDIV || op == IB_SREM;
         if (n == 8) {
@@ -1061,7 +1145,11 @@ fn x6_binary128(e: *x64e, b: *irins) -> void {
 fn x6_unary(e: *x64e, u: *irins) -> void {
     x6_get(e, u.a, XR_AX);
     if (x6_ty(e, u.dst) != IR_I128) {
-        if (u.sub == IU_NEG) { xt(e, "negq %rax"); } else { xt(e, "notq %rax"); }
+        let w: *u8 = "q %rax";
+        if (e.peep && x6_bytes(x6_ty(e, u.dst)) <= 4) { w = "l %eax"; }
+        xb(e);
+        if (u.sub == IU_NEG) { xs(e, "neg"); } else { xs(e, "not"); }
+        xs(e, w); xe(e);
         x6_put(e, u.dst, XR_AX);
         return;
     }
@@ -1083,14 +1171,12 @@ fn x6_compare(e: *x64e, c: *irins) -> void {
         x6_get(e, c.a, XR_AX);
         x6_get(e, c.b, XR_CX);
         xb(e); xs(e, "cmp"); xs(e, x6_suffix(n)); xs(e, " "); xs(e, x6_reg(XR_CX, n)); xs(e, ", "); xs(e, x6_reg(XR_AX, n)); xe(e);
-        xb(e); xs(e, "set"); xs(e, x6_cc[cc]); xs(e, " %al"); xe(e);
     } else if (cc == IC_EQ || cc == IC_NE) {
         x6_get(e, c.a, XR_AX); x6_get_hi(e, c.a, XR_DX);
         x6_get(e, c.b, XR_CX); x6_get_hi(e, c.b, XR_SI);
         xt(e, "xorq %rcx, %rax");
         xt(e, "xorq %rsi, %rdx");
         xt(e, "orq %rdx, %rax");
-        xb(e); xs(e, "set"); xs(e, x6_cc[cc]); xs(e, " %al"); xe(e);
     } else {
         let x: u32 = c.a;
         let y: u32 = c.b;
@@ -1099,11 +1185,13 @@ fn x6_compare(e: *x64e, c: *irins) -> void {
         x6_get(e, y, XR_CX); x6_get_hi(e, y, XR_SI);
         xt(e, "cmpq %rcx, %rax");
         xt(e, "sbbq %rsi, %rdx");
-        if (cc == IC_SLT || cc == IC_SGT) { xt(e, "setl %al"); }
-        else if (cc == IC_SGE || cc == IC_SLE) { xt(e, "setge %al"); }
-        else if (cc == IC_ULT || cc == IC_UGT) { xt(e, "setb %al"); }
-        else { xt(e, "setae %al"); }
+        if (cc == IC_SLT || cc == IC_SGT) { cc = IC_SLT; }
+        else if (cc == IC_SGE || cc == IC_SLE) { cc = IC_SGE; }
+        else if (cc == IC_ULT || cc == IC_UGT) { cc = IC_ULT; }
+        else { cc = IC_UGE; }
     }
+    if (e.fused.items[x6_v(e, c.dst).id] != 0) { e.flags = cc; return; }   // the brif next reads the flags
+    xb(e); xs(e, "set"); xs(e, x6_cc[cc]); xs(e, " %al"); xe(e);
     xt(e, "movzbl %al, %eax");
     x6_put(e, c.dst, XR_AX);
 }
@@ -1169,8 +1257,7 @@ fn x6_call(e: *x64e, c: *irins) -> void {
         if (a_agg > 0) {
             x6_get(e, v, XR_SI);
             xb(e); xs(e, "leaq "); x6_arg_at(e, reg, stk, 0); xs(e, ", %rdi"); xe(e);
-            x_imm(e, "movl $", a_agg, ", %ecx");
-            xt(e, "rep movsb");
+            x6_copy_bytes(e, a_agg);
             k += 1;
             continue;
         }
@@ -1199,8 +1286,7 @@ fn x6_call(e: *x64e, c: *irins) -> void {
         xb(e); xs(e, "movq %rdx, "); x6_frame(e, e.scratch, 8); xe(e);
         x6_get(e, c.b, XR_DI);
         xb(e); xs(e, "leaq "); x6_frame(e, e.scratch, 0); xs(e, ", %rsi"); xe(e);
-        x_imm(e, "movl $", agg, ", %ecx");
-        xt(e, "rep movsb");
+        x6_copy_bytes(e, agg);
     }
 }
 
@@ -1230,9 +1316,11 @@ fn x6_term(e: *x64e, b: *irblk, next: u32) -> void {
     if (b.term == IT_BR) {
         if (b.ta != next) { x6_jump(e, "jmp ", b.ta); }
     } else if (b.term == IT_BRIF) {
-        x6_get(e, b.ta, XR_AX);
-        xt(e, "testb %al, %al");
-        x6_jump(e, "jne ", b.tb);
+        let cc: u32 = IC_NE;
+        if (x6_v(e, b.ta).kind == IV_REG && e.fused.items[x6_v(e, b.ta).id] != 0) { cc = e.flags; }
+        else { x6_get(e, b.ta, XR_AX); xt(e, "testb %al, %al"); }
+        if (e.peep && b.tb == next) { xb(e); xs(e, "j"); xs(e, x6_ncc[cc]); xs(e, " "); x6_label(e, b.tc); xe(e); return; }
+        xb(e); xs(e, "j"); xs(e, x6_cc[cc]); xs(e, " "); x6_label(e, b.tb); xe(e);
         if (b.tc != next) { x6_jump(e, "jmp ", b.tc); }
     } else if (b.term == IT_SWITCH) {
         let ty: u32 = x6_ty(e, b.ta);
@@ -1271,13 +1359,11 @@ fn x6_term(e: *x64e, b: *irblk, next: u32) -> void {
         x6_get(e, b.ta, XR_SI);
         if (e.has_sret) {
             xb(e); xs(e, "movq "); x6_frame(e, e.sret, 0); xs(e, ", %rdi"); xe(e);
-            x_imm(e, "movl $", b.tb, ", %ecx");
-            xt(e, "rep movsb");
+            x6_copy_bytes(e, b.tb);
             xb(e); xs(e, "movq "); x6_frame(e, e.sret, 0); xs(e, ", %rax"); xe(e);
         } else {
             xb(e); xs(e, "leaq "); x6_frame(e, e.scratch, 0); xs(e, ", %rdi"); xe(e);
-            x_imm(e, "movl $", b.tb, ", %ecx");
-            xt(e, "rep movsb");
+            x6_copy_bytes(e, b.tb);
             xb(e); xs(e, "movq "); x6_frame(e, e.scratch, 0); xs(e, ", %rax"); xe(e);
             xb(e); xs(e, "movq "); x6_frame(e, e.scratch, 8); xs(e, ", %rdx"); xe(e);
         }

@@ -167,12 +167,12 @@ public class X64BackEndTests
     [Fact]
     public void The_register_report_counts_homes_and_slots_weighted_by_loop_depth()
     {
-        /* With the allocator off every value has a home, so each count is
-           what the frame-only back end makes. */
+        /* With the allocator and the peephole off every value has a home,
+           so each count is what the frame-only back end makes. */
         var (_, ir) = Lower(Looped, XTarget.X86_64);
         var regs = new System.Text.StringBuilder();
-        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs, Allocate = false }.Emit();
-        string plain = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Allocate = false }.Emit();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs, Allocate = false, Peephole = false }.Emit();
+        string plain = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Allocate = false, Peephole = false }.Emit();
         Assert.Equal(plain, asm);   // the report changes nothing emitted
         var lines = regs.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("fn straight vregs 3 regs 0 spills 3 reloads 3 loads 1 stores 1 depth 0", lines[0]);
@@ -265,6 +265,46 @@ public class X64BackEndTests
         Assert.Contains("    movabsq $2635249153387078803, %rcx\n    mulq %rcx\n", Body("u7"));
         Assert.Contains("    shrq $2, %rax\n", Body("u7"));
         Assert.Contains("    movl $2454267027, %ecx\n    imulq %rcx, %rax\n    sarq $34, %rax\n", Body("s7"));
+    }
+
+    /* The emitter's local improvements (CX_X_CODEGEN.md §3.5-3.7), pinned;
+       x64/run/peephole.xfxn runs them. A copy of up to 64 bytes is movs,
+       65 is rep movsb; a 32-bit add is addl, a 64-bit one addq; a compare
+       read only by the brif after it leaves no 0/1 value and no home, one
+       read twice keeps its value; and with Peephole off each is as before. */
+    [Fact]
+    public void Small_copies_narrow_operations_and_branches_on_flags()
+    {
+        const string src =
+            "struct s64 { b: [64]u8 }\n" +
+            "struct s65 { b: [65]u8 }\n" +
+            "fn c64(d: *s64, s: *s64) -> void { *d = *s; }\n" +
+            "fn c65(d: *s65, s: *s65) -> void { *d = *s; }\n" +
+            "fn add32(a: u32, b: u32) -> u32 { return a + b; }\n" +
+            "fn add64(a: u64, b: u64) -> u64 { return a + b; }\n" +
+            "fn lt(a: i16, b: i16) -> u32 { if (a < b) { return 7; } return 9; }\n" +
+            "fn two(a: u32, b: u32) -> u32 { let c: bool = a < b; let r: u32 = 0; if (c) { r = 1; } if (c) { r += 2; } return r; }\n" +
+            "fn _start() -> void { }\n";
+        var (_, ir) = Lower(src, XTarget.X86_64);
+        var regs = new System.Text.StringBuilder();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
+        string old = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Peephole = false }.Emit();
+        static string Body(string a, string f) { int at = a.IndexOf(f + ":\n", StringComparison.Ordinal); return a[at..a.IndexOf(".text", at, StringComparison.Ordinal)]; }
+
+        Assert.DoesNotContain("rep movsb", Body(asm, "c64"));
+        Assert.Contains("    movq 56(%rsi), %rax\n    movq %rax, 56(%rdi)\n", Body(asm, "c64"));
+        Assert.Contains("rep movsb", Body(asm, "c65"));
+        Assert.Contains("addl %ecx, %eax", Body(asm, "add32"));
+        Assert.Contains("addq %rcx, %rax", Body(asm, "add64"));
+        Assert.Contains("    cmpw %cx, %ax\n    jge .Llt.b", Body(asm, "lt"));
+        Assert.DoesNotContain("set", Body(asm, "lt"));
+        Assert.Contains("fn lt vregs 0 ", regs.ToString());
+        Assert.Contains("setb %al", Body(asm, "two"));
+
+        Assert.Contains("rep movsb", Body(old, "c64"));
+        Assert.Contains("addq %rcx, %rax", Body(old, "add32"));
+        Assert.Contains("    setl %al\n", Body(old, "lt"));
+        Assert.Contains("    testb %al, %al\n    jne .Llt.b", Body(old, "lt"));
     }
 
     /* x86_32 has no back end since roadmap step 6d3c: `compile` and `asm`
