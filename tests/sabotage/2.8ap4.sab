@@ -170,19 +170,21 @@ edit = os/std/toolkit.xfxn
 # ---- sharing and the setting ----
 
 [map-unchecked]
-# a face handed over is taken without its check
+# a face handed over unsealed is taken without its check
 expect = x: fonts: a shared face, the UI setting @ failed at step 8311
 group = g1
 narrow = yes
 edit = os/std/fontfile.xfxn
 <<<
-    rc = of_check(f, p, n as u32);
+        rc = of_check(f, p, n as u32);
+    }
     if (rc != 0) {
         let why: u32 = f.why;
         vm_unmap(a.addr, 0);
 ===
-    rc = of_check(f, p, n as u32);
-    rc = 0;
+        rc = of_check(f, p, n as u32);
+        rc = 0;
+    }
     if (rc != 0) {
         let why: u32 = f.why;
         vm_unmap(a.addr, 0);

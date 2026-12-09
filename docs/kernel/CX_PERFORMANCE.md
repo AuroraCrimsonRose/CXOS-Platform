@@ -50,6 +50,7 @@ One full test boot (4 CPUs, `--full`), guest seconds:
 | Disk by DMA | 798 | 511 | 287 | ATA bus-master DMA (`drivers/storage/hardware/ata.c`, Haiku's `ata_adapter.cpp`) where the firmware selected a DMA mode, PIO the fallback; 362 self-tests. Each transfer is still waited on by polling and read a 4 KB block a call |
 | Reads by extent | 794 | 508 | 286 | `cxfs_read_file` and `cxfs_read_at` read a file's contiguous whole blocks in one request (`drivers/storage/filesys/cxfs.c`), served by the disk layer 64 KB a DMA transfer, rather than one 4 KB block a call; only a partial last block is staged. The DMA wait is still polled: an interrupt wait needs a storage lock that sleeps (below) |
 | Disk waits by interrupt | 782 | 508 | 274 | The storage lock a recursive lock held by a thread that sleeps (`sync/rmutex.h`); the ATA driver blocks for its channel's IRQ 14 or 15 under it rather than polling the bus-master status. The kernel tests' 12 s are the poll's instructions, which `-icount` charged; 363 self-tests |
+| Faces checked once | 774 | 500 | 274 | `of_load` seals a face's memory object against writes before checking it, and a client's `of_map` believes the seal, reading only the header again (`system/CX_FONTS.md`, Aurora 2026-12-09); every client had walked both UI faces' glyphs again. A block cache was measured before this and not built (below) |
 
 The X tests are two thirds of the boot (`language/CX_X_CODEGEN.md` for what
 the X compiler does and does not do yet).
@@ -72,9 +73,13 @@ In order (roadmap 2.8a′4b, then a′4c):
 1. **A verified image remembered per file.** A signed program is checked
    once until the file changes, as XNU keeps a code signature with the vnode
    (`load_code_signature`).
-2. **The disk read by DMA or interrupt, by extent, through a block cache**
-   (Haiku's `block_cache.cpp`).
-3. **Font faces checked once,** and the blend without divisions.
+2. **The disk read by DMA or interrupt, by extent.** Done. The block cache
+   (Haiku's `block_cache.cpp`) was measured first and not built: at
+   `c24367c` the self-tests read 4058 CXFS blocks, 1904 of them distinct,
+   in 4.3 s guest, 2.5 s of it re-reads, so a cache could save at most
+   ~0.3% (Aurora, 2026-12-09). The bitmap and the manifest are already
+   held in RAM. On the rig, where a disk seeks, it may be worth it.
+3. **Font faces checked once** (done), and the blend without divisions.
 4. **The deadlines brought back down:** 1500 s for the boot and `-t 1800`,
    and the gallery's 450 s down with them.
 5. **The X compiler's code** (a′4c): a register report with a committed

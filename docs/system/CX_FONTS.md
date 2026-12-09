@@ -264,10 +264,20 @@ that size only.
   /System/Fonts itself. displayd loads the regular and bold faces of the
   configured family and passes each memory object to every client it
   starts, in spawn slots 6 and 7 with `MAP|INSPECT` rights. The client maps
-  the object read-only and runs `of_check` on it as it would on a file
-  (`of_map`). The server can still change a face after the client has
-  checked it, which is the same trust the client already gives the
-  server's bitmap font.
+  the object read-only (`of_map`).
+- **Checked once** (2.8a′4b, Aurora 2026-12-09). `of_load` reads the
+  file, lets go of its writable mapping, seals the object
+  (`MEM_SEAL_WRITE | MEM_SEAL_SEAL`, binding every holder including the
+  loader) and only then checks it, through a read-only mapping. `of_map`
+  believes an object sealed against writes: it reads the header again,
+  which keeps every section inside the object, and skips the per-glyph
+  walk. An unsealed object is checked whole, as a file is. The seal
+  proves nobody can change the bytes. That they were checked is the
+  sender's word, as is everything else a program is started with: a
+  program started by something other than displayd can be handed a
+  sealed face that is broken inside its sections. At worst it then reads
+  its own memory wrongly or faults. Every client checking the faces again had cost
+  about 10 s of the boot's 782 s guest.
 
 Sizes in the toolkit: body text is 13, headings are 18 bold (Aurora,
 2026-11-26). The x tests (`os/apps/font_tests.xfxn`, 8000–8399) hold drawn

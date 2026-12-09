@@ -1,0 +1,53 @@
+# Step 2.8a′4b, faces checked once: of_load seals a face's memory object
+# against writes before it checks it, and of_map believes the seal, reading
+# only the header again (std/fontfile.xfxn). Run by `cxk test sabotage`.
+# All four land in the same test at different steps, so each boots alone.
+# Not sabotaged: of_load checking before it seals rather than after. That
+# order matters only against this process's own threads, and no test can
+# tell the two apart. Format: docs/devkit/CX_CXK_PLAN.md,
+# "cxk test sabotage".
+
+[load-unsealed]
+# a loaded face is left writable
+expect = x: fonts: a shared face, the UI setting @ failed at step 8309
+narrow = yes
+edit = os/std/fontfile.xfxn
+<<<
+    let rc: i32 = mem_seal(m, MEM_SEAL_WRITE | MEM_SEAL_SEAL);
+===
+    let rc: i32 = 0;
+>>>
+
+[trust-unsealed]
+# every face handed over is believed, sealed or not
+expect = x: fonts: a shared face, the UI setting @ failed at step 8315
+narrow = yes
+edit = os/std/fontfile.xfxn
+<<<
+    if ((mi.seals & MEM_SEAL_WRITE) != 0) {
+===
+    if ((mi.seals & MEM_SEAL_WRITE) == 0 || mi.seals != 0) {
+>>>
+
+[trust-none]
+# a sealed face is checked whole again: the boot's ~10 s come back
+expect = x: fonts: a shared face, the UI setting @ failed at step 8324
+narrow = yes
+edit = os/std/fontfile.xfxn
+<<<
+    if ((mi.seals & MEM_SEAL_WRITE) != 0) {
+===
+    if ((mi.seals & MEM_SEAL_WRITE) == 0 && mi.seals != 0) {
+>>>
+
+[sealed-header-ignored]
+# a sealed face's header is read for its layout but its refusal ignored
+expect = x: fonts: a shared face, the UI setting @ failed at step 8318
+narrow = yes
+edit = os/std/fontfile.xfxn
+<<<
+        rc = of_check_header(f, p, n as u32);
+===
+        let ig: i32 = of_check_header(f, p, n as u32);
+        rc = 0;
+>>>

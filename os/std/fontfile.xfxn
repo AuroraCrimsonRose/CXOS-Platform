@@ -22,6 +22,12 @@ import "file.xfxn";
 // like), E_CORRUPT with f.why set, or E_NO_MEMORY. The file is read into
 // a memory object of its own (f.mem), so a server can share it; of_free
 // lets go of it.
+//
+// The object is sealed before the face is checked (2.8a′4b): its writable
+// mapping is let go of, MEM_SEAL_WRITE and MEM_SEAL_SEAL bind every holder,
+// this process too, and the check reads a read-only mapping. So the bytes
+// checked are the bytes every holder will ever see, and of_map believes
+// the seal rather than checking them again in every client.
 fn of_load(f: *of_face, name: *u8) -> i32 {
     memzero(f as *u8, sizeof *f);
     if (of_name_ok(name) == 0) { return E_INVALID_ARGS; }
@@ -40,20 +46,29 @@ fn of_load(f: *of_face, name: *u8) -> i32 {
     if (m <= 0) { return m; }
     let p: *u8 = addr as *u8;
     let got: i32 = file_slurp(&path[0], p, n + 1);
-    let rc: i32 = 0;
-    if (got < 0) { rc = got; }
-    else if ((got as u32) != n) { f.why = OF_W_LENGTH; rc = E_CORRUPT; }
-    else { rc = of_check(f, p, n); }
+    vm_unmap(addr, 0);
+    if (got < 0) { handle_close(m); return got; }
+    if ((got as u32) != n) { handle_close(m); f.why = OF_W_LENGTH; return E_CORRUPT; }
+    let rc: i32 = mem_seal(m, MEM_SEAL_WRITE | MEM_SEAL_SEAL);
+    if (rc != 0) { handle_close(m); return rc; }
+    let a: vm_map_args;
+    memzero((&a) as *u8, sizeof a);
+    a.object = m as u32;
+    a.length = (n + 1) as u64;
+    a.prot = MPROT_READ;
+    rc = vm_map(&a);
+    if (rc != E_OK) { handle_close(m); return rc; }
+    rc = of_check(f, a.addr as *u8, n);
     if (rc != 0) {
         let why: u32 = f.why;
-        vm_unmap(addr, 0);
+        vm_unmap(a.addr, 0);
         handle_close(m);
         memzero(f as *u8, sizeof *f);
         f.why = why;
         return rc;
     }
     f.mem = m;
-    f.addr = addr;
+    f.addr = a.addr;
     return 0;
 }
 
@@ -70,9 +85,16 @@ fn of_free(f: *of_face) -> void {
 
 // A face another process loaded (of_load's f.mem, handed over with
 // HRIGHT_MAP and HRIGHT_INSPECT, as the display server gives its clients
-// theirs): mapped read-only and checked as the file would be. 0,
-// E_CORRUPT with f.why set, or the error mapping it gave. The mapping is
-// the face's (of_free lets go of it); the handle stays the caller's.
+// theirs): mapped read-only and checked. 0, E_CORRUPT with f.why set, or
+// the error mapping it gave. The mapping is the face's (of_free lets go of
+// it); the handle stays the caller's.
+//
+// Checked once (2.8a′4b, Aurora 2026-12-09): an object sealed against
+// writes (MEM_SEAL_WRITE, as of_load leaves it) is taken as its sender
+// checked it, and only its header is read again, which holds every section
+// inside the object; anything else is checked whole, as the file would be.
+// The seal says nobody can change the bytes; that they were checked is the
+// sender's word, as the rest of what a program is started with is.
 fn of_map(f: *of_face, h: i32) -> i32 {
     memzero(f as *u8, sizeof *f);
     let mi: mem_info;
@@ -93,7 +115,14 @@ fn of_map(f: *of_face, h: i32) -> i32 {
     // the file is as long as its counts say; the object is whole pages
     let n: u64 = of_length(of_u32(p, 28), of_u32(p, 32), of_u32(p, 36), of_u32(p, 40));
     if (n > mi.size) { n = mi.size; }
-    rc = of_check(f, p, n as u32);
+    if ((mi.seals & MEM_SEAL_WRITE) != 0) {
+        memzero(f as *u8, sizeof *f);
+        rc = of_check_header(f, p, n as u32);
+        f.p = p;
+        f.n = n as u32;
+    } else {
+        rc = of_check(f, p, n as u32);
+    }
     if (rc != 0) {
         let why: u32 = f.why;
         vm_unmap(a.addr, 0);

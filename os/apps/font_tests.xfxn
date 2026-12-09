@@ -354,6 +354,13 @@ fn fh_field(arg: u64) -> i32 {
 fn fh_share(arg: u64) -> i32 {
     let f: of_face;
     if (of_load(&f, "cxsans") != 0) { return 8300; }
+    // a loaded face is sealed against writes, every holder bound, the
+    // loader too: what it checked is what any holder will ever read
+    let mi: mem_info;
+    let oi: object_info_args;
+    memzero((&oi) as *u8, sizeof oi);
+    oi.handle = f.mem; oi.topic = OBJINFO_MEM; oi.buf = (&mi) as u64; oi.cap = sizeof mi;
+    if (object_info(&oi) < 0 || mi.seals != (MEM_SEAL_WRITE | MEM_SEAL_SEAL)) { of_free(&f); return 8309; }
     // a face handed over as its memory object maps, read-only, as loaded
     let g: of_face;
     if (of_map(&g, f.mem) != 0) { of_free(&f); return 8301; }
@@ -392,8 +399,30 @@ fn fh_share(arg: u64) -> i32 {
     if (of_map(&h, mh) != E_CORRUPT) { vm_unmap(addr, 0); handle_close(mh); return 8312; }
     p[29] = p[29] ^ 0x40;
     if (of_map(&h, mh) != 0) { vm_unmap(addr, 0); handle_close(mh); return 8313; }
+    let at: u32 = h.on_at;
     of_free(&h);
+    // unsealed, the body is checked too: a broken one the header cannot see
+    // is refused
+    p[at] = 7;                                          // an on-curve flag not 0 or 1
+    if (of_map(&h, mh) != E_CORRUPT || h.why != OF_W_FLAG) { vm_unmap(addr, 0); handle_close(mh); return 8315; }
+    // sealed, the header is still read: a copy with a count it cannot hold
+    // is refused
+    let addr2: u64 = 0;
+    let mh2: i32 = ds_mem(size as u64, &addr2);
+    if (mh2 <= 0) { vm_unmap(addr, 0); handle_close(mh); return 8316; }
+    let q: *u8 = addr2 as *u8;
+    memcpy(q, p, size as u32);
+    q[29] = q[29] ^ 0x40;
+    vm_unmap(addr2, 0);
+    if (mem_seal(mh2, MEM_SEAL_WRITE | MEM_SEAL_SEAL) != 0) { handle_close(mh2); vm_unmap(addr, 0); handle_close(mh); return 8317; }
+    if (of_map(&h, mh2) != E_CORRUPT || h.why == 0) { handle_close(mh2); vm_unmap(addr, 0); handle_close(mh); return 8318; }
+    handle_close(mh2);
+    // sealed, the body is the sender's word (checked once, 2.8a′4b): the
+    // broken flag is not looked at again
     vm_unmap(addr, 0);
+    if (mem_seal(mh, MEM_SEAL_WRITE | MEM_SEAL_SEAL) != 0) { handle_close(mh); return 8319; }
+    if (of_map(&h, mh) != 0) { handle_close(mh); return 8324; }
+    of_free(&h);
     handle_close(mh);
     if (of_map(&h, 0x7FFF) >= 0) { return 8314; }       // not a handle
     // the setting: a percentage, 100 to 400 in steps of 25
