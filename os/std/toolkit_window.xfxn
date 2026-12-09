@@ -240,7 +240,8 @@ fn tk_win_clip(tw: *tk_win) -> void {
 }
 
 // The next thing for the app, blocking: widgets' events, keys nobody took,
-// TK_EV_CLOSE, or TK_EV_GONE with the error in value. Drawing happens in
+// TK_EV_CLOSE, TK_EV_WAKE (another thread's win_wake), or TK_EV_GONE with
+// the error in value. Drawing happens in
 // here, between events.
 fn tk_win_next(tw: *tk_win, ev: *tk_event) -> void {
     while (1 == 1) {
@@ -259,6 +260,7 @@ fn tk_win_next(tw: *tk_win, ev: *tk_event) -> void {
         if (we.kind == WM_EV_TIMER) { tk_tick(tw.ui, time_now_ms()); }
         else if (we.kind == WM_EV_FRAME) { tw.in_flight = 0; }
         else if (we.kind == WM_EV_CLOSE) { ev.kind = TK_EV_CLOSE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
+        else if (we.kind == WM_EV_WAKE) { ev.kind = TK_EV_WAKE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
         else if (we.kind == WM_EV_KEY) {
             tk_key(tw.ui, we.a as u32, we.b as u32, we.c as u32);
             tk_win_clip(tw);

@@ -190,6 +190,9 @@ fn dsv_locale_mem(s: *dsv, path: *u8) -> i32 {
     return m;
 }
 
+// The terminal (2.8b1), the one client given more than the console.
+fn dsv_terminal() -> *u8 { return "/System/Programs/terminal.xsex"; }
+
 // Start `path` as a client: its process handle's slot, or an error. args and
 // args_len are the argument blob, as spawn_args takes it.
 fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
@@ -240,6 +243,10 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
     a.name = path as u64;
     a.broker_endpoint = 0 - 1;
     a.caps = GRANT_CONSOLE;
+    // The terminal starts the shell, and the shell runs programs off the
+    // disk: as much as the server holds of both (2.8b1). The system's own
+    // copy only, never a same-named program elsewhere.
+    if (streq(path, dsv_terminal()) == 1) { a.caps = a.caps | GRANT_SPAWN | GRANT_DISK; }
     a.args = args as u64;
     a.args_len = args_len as u64;
     a.handles = (&sh[0]) as u64;
@@ -452,6 +459,7 @@ fn dsv_receive(s: *dsv) -> void {
             if (asked == 1) { return; }     // answered when the user has
             rep.status = asked;
         }
+        if (req.op == DS_OP_WAKE && count == 0) { wm_wake(&s.w, c); rep.status = 0; }
         if (req.op == DS_OP_CAPTURE) { rep.status = dsv_capture(s, c, count); }
         if (req.op == DS_OP_CLIP_SET || req.op == DS_OP_CLIP_GET) { rep.status = dsv_clip(s, c, req, count); }
     }

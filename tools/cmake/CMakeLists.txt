@@ -724,6 +724,7 @@ endforeach()
 set(DISK_APP_NAME hi)
 set(XC_INCS ${SRC_DIR}/os/xc/cxk ${SRC_DIR}/os/xc ${SRC_DIR}/os/std)
 cx_x_program(SHELL_XSEX      ${SRC_DIR}/os/apps/shell.xfxn        system xsex ${SRC_DIR}/os/std)
+cx_x_program(TERMINAL_XSEX   ${SRC_DIR}/os/apps/terminal.xfxn     system xsex ${SRC_DIR}/os/std)
 cx_x_program(DISK_APP_XUEX   ${SRC_DIR}/os/apps/hi.xfxn           user   xuex ${SRC_DIR}/os/std)
 cx_x_program(SETCHECK_XUEX   ${SRC_DIR}/os/apps/setcheck.xfxn     user   xuex ${SRC_DIR}/os/std)
 cx_x_program(UPPER_XUEX      ${SRC_DIR}/os/apps/upper.xfxn        user   xuex ${SRC_DIR}/os/std)
@@ -829,6 +830,7 @@ set(CXK_STAGED_PROGRAMS
     --stage Shared/Programs/${DISK_APP_NAME}.xuex=${DISK_APP_XUEX}
     --stage System/Programs/supervisor.xsex=${SUPERVISOR_XSEX}
     --stage System/Programs/shell.xsex=${SHELL_XSEX}
+    --stage System/Programs/terminal.xsex=${TERMINAL_XSEX}
     --stage Shared/Programs/upper.xuex=${UPPER_XUEX}
     --stage Shared/Programs/threads.xuex=${THREADS_XUEX}
     --stage Shared/Programs/futex.xuex=${FUTEX_XUEX}
@@ -890,7 +892,7 @@ add_custom_command(
             ${CXK_STAGED_PROGRAMS} ${CXK_STAGED_SHARED}
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
-            ${SETCHECK_XUEX} ${SHELL_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
+            ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
             ${SERVICE_XOSV} ${KERNEL_XKCO} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )

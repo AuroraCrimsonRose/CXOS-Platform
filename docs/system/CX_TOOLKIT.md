@@ -400,7 +400,16 @@ setting and can be forced per ui (the gallery does).
   grids' cells together at most 4096 a ui; a cell is a code point and
   two colours, the theme's or one of 16 (`tk_palette`). Put, write UTF-8
   along a row, clear, scroll up, a cursor drawn reversed. The terminal
-  (2.8b) is built on it.
+  (2.8b) is built on it. A grid flagged `TK_F_KEYS` (2.8b1) keeps every
+  plain key while it has the focus, Tab, Enter and Esc too: they go to the
+  app as `TK_EV_KEY` and the dialog manager never sees them (a terminal's
+  program reads them). Unflagged, Tab leaves it as it leaves any widget.
+- **A wake** (2.8b1): another thread of the app calls `win_wake(ep)`
+  (`DS_OP_WAKE`); the server answers the window's waiting call, or its
+  next, with `WM_EV_WAKE`, one however many were asked for before it was
+  read, and `tk_win_next` returns `TK_EV_WAKE`. The terminal's reader
+  thread hands over the shell's output this way, as Haiku's Terminal's
+  reader posts to its window (`src/apps/terminal/TermParse.cpp`, `PtyReader`).
 - **The gallery** is three pages in tabs (Controls; Collections, a list,
   a tree and a table each larger than its view; Menus and dialogs, with a
   tooltip, a text grid and a dialog), a menu bar whose Edit menu is the

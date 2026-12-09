@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// std/term.xfxn - a terminal's screen: bytes in, a text grid's cells out
+// (roadmap 2.8b1).
+// Aurora Tejeda / CATX Systems
+// Threads: one (the grid's ui is one thread's).
+//
+//   import "term.xfxn";
+//
+// What a program writes to a terminal goes on a toolkit text grid
+// (TK_TEXTGRID) as a console would show it: UTF-8 characters left to right,
+// a line full goes on to the next, and a line past the last moves every row
+// up. Line feed is a new line at its start (the shell writes "\n" alone),
+// carriage return the start of this one, backspace one column back, tab
+// the next multiple of 8. Other control bytes are not shown; a byte that is
+// not UTF-8, or a character cut short, is shown as '?'. No escape
+// sequences yet: the shell writes none.
+//
+// A character in the last column leaves the cursor past it until the next
+// one, which goes on a new line first (the "pending wrap" of xterm and
+// SerenityOS's LibVT, Terminal.cpp), so a line exactly as wide as the grid
+// is not followed by an empty one.
+//
+// The other way, a key the window was given becomes the bytes the program
+// reads (tm_key): what it types, Enter as line feed, Backspace as 8.
+// Haiku's Terminal (src/apps/terminal/TermParse.cpp) and SerenityOS's
+// (Userland/Libraries/LibVT) do both over a pseudo-terminal; here the
+// shell's own pipes are enough, and line editing is in io.xfxn.
+
+import "toolkit.xfxn";
+
+const TM_TAB: u32 = 8;
+
+struct tm_term {
+    ui: *tk_ui,
+    grid: u32,      // the text grid's id
+    cols: u32,
+    rows: u32,
+    col: u32,       // where the next character goes; cols: wrap first
+    row: u32,
+    u_cp: u32,      // a UTF-8 character being read: its bits so far,
+    u_left: u32,    //   the continuation bytes still to come,
+    u_min: u32      //   and the least it may be (an overlong one is '?')
+}
+
+// A terminal on grid `grid` of ui, cols x rows, blank, the cursor at its
+// corner: 0 or an error (tk_grid_size's).
+fn tm_init(t: *tm_term, ui: *tk_ui, grid: u32, cols: u32, rows: u32) -> i32 {
+    memzero(t as *u8, sizeof *t);
+    t.ui = ui;
+    t.grid = grid;
+    let rc: i32 = tk_grid_size(ui, grid, cols, rows);
+    if (rc != 0) { return rc; }
+    t.cols = cols;
+    t.rows = rows;
+    tm_cursor(t);
+    return 0;
+}
+
+// The grid's cursor where the next character goes (on the last column
+// while a wrap is pending).
+fn tm_cursor(t: *tm_term) -> void {
+    let c: u32 = t.col;
+    if (c >= t.cols) { c = t.cols - 1; }
+    tk_grid_cursor(t.ui, t.grid, c, t.row, 1);
+}
+
+fn tm_newline(t: *tm_term) -> void {
+    t.col = 0;
+    if (t.row + 1 < t.rows) { t.row = t.row + 1; }
+    else { tk_grid_scroll(t.ui, t.grid, 1); }
+}
+
+fn tm_put(t: *tm_term, cp: u32) -> void {
+    if (t.col >= t.cols) { tm_newline(t); }
+    tk_grid_put(t.ui, t.grid, t.col, t.row, cp, 0, 0);
+    t.col = t.col + 1;
+}
+
+// One control byte (below 32, or 127).
+fn tm_control(t: *tm_term, b: u32) -> void {
+    if (b == 10) { tm_newline(t); return; }
+    if (b == 13) { t.col = 0; return; }
+    // from a pending wrap (col == cols) that is the last column
+    if (b == 8) {
+        if (t.col > 0) { t.col = t.col - 1; }
+        return;
+    }
+    if (b == 9) {
+        if (t.col >= t.cols) { return; }
+        let next: u32 = (t.col / TM_TAB + 1) * TM_TAB;
+        if (next > t.cols - 1) { next = t.cols - 1; }
+        t.col = next;
+        return;
+    }
+    // the rest (bell, escape, delete, ...) are not shown
+}
+
+// One byte of output.
+fn tm_byte(t: *tm_term, b: u32) -> void {
+    if (t.u_left > 0) {
+        if ((b & 0xC0) == 0x80) {
+            t.u_cp = (t.u_cp << 6) | (b & 0x3F);
+            t.u_left = t.u_left - 1;
+            if (t.u_left == 0) {
+                let cp: u32 = t.u_cp;
+                if (cp < t.u_min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { cp = 63; }
+                tm_put(t, cp);
+            }
+            return;
+        }
+        // cut short: the character so far is '?', and this byte is its own
+        t.u_left = 0;
+        tm_put(t, 63);
+    }
+    if (b < 32 || b == 127) { tm_control(t, b); return; }
+    if (b < 0x80) { tm_put(t, b); return; }
+    if (b >= 0xC2 && b <= 0xDF) { t.u_cp = b & 0x1F; t.u_left = 1; t.u_min = 0x80; return; }
+    if (b >= 0xE0 && b <= 0xEF) { t.u_cp = b & 0x0F; t.u_left = 2; t.u_min = 0x800; return; }
+    if (b >= 0xF0 && b <= 0xF4) { t.u_cp = b & 0x07; t.u_left = 3; t.u_min = 0x10000; return; }
+    tm_put(t, 63);      // a continuation byte alone, or one UTF-8 never uses
+}
+
+// n bytes a program wrote, then the cursor where the next goes.
+fn tm_feed(t: *tm_term, p: *u8, n: u32) -> void {
+    let k: u32 = 0;
+    while (k < n) {
+        tm_byte(t, p[k] as u32);
+        k = k + 1;
+    }
+    tm_cursor(t);
+}
+
+// A key press (TK_EV_KEY's code, ch, mods) as the bytes a program reads,
+// into out (room for 4): how many, 0 for a key that types nothing.
+fn tm_key(code: u32, ch: u32, mods: u32, out: *u8) -> u32 {
+    if (code == KC_ENTER) { out[0] = 10; return 1; }
+    if (code == KC_BACKSPACE) { out[0] = 8; return 1; }
+    if (code == KC_TAB) { out[0] = 9; return 1; }
+    if (code == KC_ESC) { out[0] = 27; return 1; }
+    if ((mods & KEYMOD_CTRL) != 0) {
+        // Ctrl and a letter is its control byte (Ctrl+C is 3)
+        if (ch >= 97 && ch <= 122) { out[0] = (ch - 96) as u8; return 1; }
+        if (ch >= 65 && ch <= 90) { out[0] = (ch - 64) as u8; return 1; }
+        return 0;
+    }
+    if (ch < 32 || ch == 127 || ch > 0x10FFFF || (ch >= 0xD800 && ch <= 0xDFFF)) { return 0; }
+    return tk_utf8_put(ch, out);
+}

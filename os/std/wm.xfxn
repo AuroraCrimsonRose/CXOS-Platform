@@ -141,6 +141,7 @@ const WM_EV_FOCUS: u32 = 3;         // a: 1 gained, 0 lost
 const WM_EV_CLOSE: u32 = 4;         // its close box was pressed
 const WM_EV_FRAME: u32 = 5;         // what it committed is on the screen: draw the next
 const WM_EV_TIMER: u32 = 6;         // a timed wait ran out with nothing else to give (2.8a3)
+const WM_EV_WAKE: u32 = 7;          // the client asked to be woken (DS_OP_WAKE, from another of its threads; 2.8b1)
 
 struct wm_event {
     kind: u32,
@@ -400,6 +401,20 @@ fn wm_push(w: *wm, c: u32, kind: u32, win: u32, a: i32, b: i32, e: i32) -> void 
     ev.kind = kind; ev.win = win; ev.a = a; ev.b = b; ev.c = e; ev.reserved = 0;
     if (cl.n == 0) { cl.since = w.now; }
     cl.n = cl.n + 1;
+}
+
+// Wake a client's waiting call, now or when it next waits: one
+// WM_EV_WAKE, however many are asked for before it reads one. Another of
+// its threads asks (DS_OP_WAKE) when it has something for the one that
+// waits, such as a terminal's reader with the output it read (2.8b1).
+fn wm_wake(w: *wm, c: u32) -> void {
+    let cl: *wm_client = &w.client[c];
+    let k: u32 = 0;
+    while (k < cl.n) {
+        if (cl.ring[(cl.head + k) % WM_RING].kind == WM_EV_WAKE) { return; }
+        k = k + 1;
+    }
+    wm_push(w, c, WM_EV_WAKE, WM_NONE, 0, 0, 0);
 }
 
 // The oldest event for a client: 1 and *ev, or 0.

@@ -87,7 +87,8 @@ const TK_F_SHOW_RING: u32 = 2048;   // drawn as if focused (a gallery's state)
 const TK_F_CANCEL: u32 = 4096;      // the button Esc presses
 const TK_F_CURSOR: u32 = 8192;      // a text grid shows its cursor
 const TK_F_OPEN: u32 = 16384;       // a tree item shows its children
-const TK_F_APP: u32 = 32703;        // what tk_set_flags may change: all but FOCUS
+const TK_F_KEYS: u32 = 32768;       // a text grid takes every plain key, Tab, Enter and Esc too (a terminal's, 2.8b1)
+const TK_F_APP: u32 = 65471;        // what tk_set_flags may change: all but FOCUS
 const TK_F_LAYOUT: u32 = 16769;     // HIDDEN | GROW | FILL | OPEN: a change lays out again
 const TK_F_USED: u32 = 0x80000000;
 
@@ -133,6 +134,7 @@ const TK_EV_GONE: u32 = 5;          // value: the server has gone, or a commit f
 const TK_EV_COMMAND: u32 = 6;       // value: a command ran (id: the widget, or 0 for a key)
 const TK_EV_DIALOG: u32 = 7;        // id: a dialog closed, value: the TK_DLG_* button that closed it
 const TK_EV_EXPAND: u32 = 8;        // id: a tree, code: its item, value: 1 opened, 0 closed
+const TK_EV_WAKE: u32 = 9;          // another thread woke the window (win_wake; toolkit_window.xfxn, 2.8b1)
 // TK_EV_CHANGE also comes from a list, tree or table (value: the row, code:
 // the item's id) and from tabs (value: the page); TK_EV_ACTIVATE from a
 // row (Enter: id the item) and from a menu item without a command.
@@ -3284,7 +3286,12 @@ fn tk_key_in(ui: *tk_ui, code: u32, ch: u32, mods: u32) -> u32 {
         if (tk_im_key(ui, ui.focus, code, ch, held) == 1) { return 1; }
     }
     if (tk_widget_key(ui, code, ch, held) == 1) { return 1; }
-    if ((held & TK_MODS_CAS) == 0) {
+    // a focused text grid flagged TK_F_KEYS gives every plain key to the
+    // app, Tab, Enter and Esc with them: a terminal's program reads them
+    // (2.8b1). Unflagged, Tab leaves it as it leaves any widget.
+    let grid: u32 = 0;
+    if (ui.focus != TK_NONE && ui.node[ui.focus].kind == TK_TEXTGRID && (ui.node[ui.focus].flags & TK_F_KEYS) != 0) { grid = 1; }
+    if ((held & TK_MODS_CAS) == 0 && grid == 0) {
         if (code == KC_TAB) {
             if ((held & KEYMOD_SHIFT) != 0) { tk_focus_prev(ui); } else { tk_focus_next(ui); }
             return 1;

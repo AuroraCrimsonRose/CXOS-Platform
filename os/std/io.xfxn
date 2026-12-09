@@ -119,6 +119,25 @@ fn getkey() -> i32 {
 // 1 once the input handle has nothing more to give
 fn input_ended() -> u32 { return io_in_ended; }
 
+// A terminal (2.8b1) puts a handle in slot ARGS_TERMINAL beside the pipes
+// it gives a program for its input and output. Its input is then someone
+// typing, and the program shows what is typed, as it would for keys: the
+// terminal only passes the bytes (line editing is here, not there). The
+// slot means "my input is a terminal"; the handle is its control pipe.
+const ARGS_TERMINAL: u32 = 10;      // after the window's slots (window.xfxn)
+
+global io_term_known: i32;          // 0: not asked yet; 1: a terminal; 2: none
+
+// 1 if this program's input is a terminal's
+fn io_terminal() -> u32 {
+    if (io_term_known == 0) {
+        io_term_known = 2;
+        if (args_handle(ARGS_TERMINAL) >= 0 && io_stdin() >= 0) { io_term_known = 1; }
+    }
+    if (io_term_known == 1) { return 1; }
+    return 0;
+}
+
 // return a key if one is waiting, else 0 - never blocks
 fn poll_key() -> i32 { return input_poll(); }
 
@@ -127,12 +146,13 @@ fn poll_key() -> i32 { return input_poll(); }
 // Read a line into caller storage, echoing as it goes. Handles Backspace.
 // Stops at Enter, the end of the input, or when the buffer is full. Returns
 // the length (excluding the NUL terminator, which is always written).
-// Only keystrokes are echoed: a line from an input handle is not the
-// user's typing, and the output may be that same pipe's other end.
+// Only someone typing is echoed, at keys or a terminal (io_terminal): a
+// line from any other input handle is not the user's typing, and the
+// output may be that same pipe's other end.
 fn read_line(buf: *u8, cap: u32) -> u32 {
     let n: u32 = 0;
     let keys: u32 = 0;
-    if (io_stdin() < 0) { keys = 1; }
+    if (io_stdin() < 0 || io_terminal() == 1) { keys = 1; }
 
     while (1 == 1) {
         if (n + 1 >= cap) { break; }
@@ -143,6 +163,10 @@ fn read_line(buf: *u8, cap: u32) -> u32 {
         if (c == KEY_BACKSPACE) {
             if (n > 0) {
                 n = n - 1;
+                // a terminal's bytes are UTF-8: the whole character goes
+                if (io_terminal() == 1) {
+                    while (n > 0 && (buf[n] & 0xC0) == 0x80) { n = n - 1; }
+                }
                 if (keys != 0) { puts("\b \b"); }   // erase the character on screen
             }
             continue;

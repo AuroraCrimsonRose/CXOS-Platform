@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/term_tests.xfxn - the terminal's screen and keys (roadmap 2.8b1),
+// with no window: run by xtest.
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+
+import "term.xfxn";
+import "toolkit.xfxn";
+
+global tr_ui: tk_ui;
+global tr_t: tm_term;
+
+// A terminal of cols x rows on a fresh ui with no font: 0 or an error.
+fn tr_new(cols: u32, rows: u32) -> i32 {
+    tk_init(&tr_ui, 4, 0 as *ds_font);
+    let g: u32 = tk_add(&tr_ui, tk_root(&tr_ui), TK_TEXTGRID, 0 as *u8);
+    if (g == TK_NONE) { return E_NO_RESOURCES; }
+    return tm_init(&tr_t, &tr_ui, g, cols, rows);
+}
+
+fn tr_feed(s: *u8) -> void { tm_feed(&tr_t, s, strlen(s)); }
+
+// A cell's character (0 blank).
+fn tr_at(col: u32, row: u32) -> u32 { return tk_grid_cell(&tr_ui, tr_t.grid, col, row) & 0x1FFFFF; }
+
+// 1 if a row holds exactly s (ASCII), blanks after it.
+fn tr_row(row: u32, s: *u8) -> u32 {
+    let n: u32 = strlen(s);
+    let c: u32 = 0;
+    while (c < tr_t.cols) {
+        let want: u32 = 0;
+        if (c < n) { want = s[c] as u32; }
+        if (tr_at(c, row) != want) { return 0; }
+        c = c + 1;
+    }
+    return 1;
+}
+
+// 1 if the grid shows its cursor on (col, row).
+fn tr_cursor(col: u32, row: u32) -> u32 {
+    let i: u32 = tk_index(&tr_ui, tr_t.grid);
+    let n: *tk_node = &tr_ui.node[i];
+    if ((n.flags & TK_F_CURSOR) == 0 || n.sx != (col as i32) || n.sy != (row as i32)) { return 0; }
+    return 1;
+}
+
+// 7600: bytes onto the grid as a console shows them: lines, a full line's
+// pending wrap (no empty line after a line exactly as wide), scrolling,
+// carriage return, backspace, tab, control bytes not shown, and UTF-8,
+// with every malformed form a '?'
+fn tr_screen(arg: u64) -> i32 {
+    if (tr_new(4, 3) != 0) { return 7600; }
+    tr_feed("ab\ncd");
+    if (tr_row(0, "ab") == 0 || tr_row(1, "cd") == 0) { tk_free(&tr_ui); return 7601; }
+    if (tr_cursor(2, 1) == 0) { tk_free(&tr_ui); return 7602; }
+    // a full line: the cursor stays on its last column until the next
+    tr_feed("\rwxyz");
+    if (tr_row(1, "wxyz") == 0 || tr_cursor(3, 1) == 0) { tk_free(&tr_ui); return 7603; }
+    tr_feed("\n");
+    if (tr_cursor(0, 2) == 0) { tk_free(&tr_ui); return 7604; }
+    // the last row full, then one more: every row moves up
+    tr_feed("pqrst");
+    if (tr_row(0, "wxyz") == 0 || tr_row(1, "pqrs") == 0 || tr_row(2, "t") == 0 || tr_cursor(1, 2) == 0) { tk_free(&tr_ui); return 7605; }
+    // backspace: one back, never past the start; from a pending wrap, onto
+    // the last column
+    tr_feed("\b\b");
+    if (tr_cursor(0, 2) == 0) { tk_free(&tr_ui); return 7606; }
+    tr_feed("uvwx\bZ");
+    if (tr_row(2, "uvwZ") == 0) { tk_free(&tr_ui); return 7607; }
+    // control bytes that are not shown, and take no column
+    tr_feed("\r");
+    let ctl: [4]u8;
+    ctl[0] = 7; ctl[1] = 27; ctl[2] = 127; ctl[3] = 0;
+    tr_feed(&ctl[0]);
+    tr_feed("k");
+    if (tr_row(2, "kvwZ") == 0) { tk_free(&tr_ui); return 7608; }
+    tk_free(&tr_ui);
+
+    // tab: the next multiple of 8, the last column at most
+    if (tr_new(20, 2) != 0) { return 7610; }
+    tr_feed("a\tb");
+    if (tr_at(8, 0) != 98 || tr_at(1, 0) != 0) { tk_free(&tr_ui); return 7611; }
+    tr_feed("\t\t");
+    if (tr_cursor(19, 0) == 0) { tk_free(&tr_ui); return 7612; }
+    tr_feed("\tc");
+    if (tr_at(19, 0) != 99) { tk_free(&tr_ui); return 7613; }
+    tk_free(&tr_ui);
+
+    // UTF-8: two, three and four bytes; then a continuation byte alone, a
+    // character cut short (its next byte its own), a lead never used, an
+    // overlong form and a surrogate, each one '?'
+    if (tr_new(12, 2) != 0) { return 7620; }
+    let u: [32]u8;
+    let k: u32 = 0;
+    u[k] = 0xC3; k += 1; u[k] = 0xA9; k += 1;                                   // é
+    u[k] = 0xE2; k += 1; u[k] = 0x82; k += 1; u[k] = 0xAC; k += 1;               // €
+    u[k] = 0xF0; k += 1; u[k] = 0x9F; k += 1; u[k] = 0x98; k += 1; u[k] = 0x80; k += 1;  // U+1F600
+    u[k] = 0x80; k += 1;                                                         // alone
+    u[k] = 0xC3; k += 1; u[k] = 0x41; k += 1;                                   // cut short, then A
+    u[k] = 0xC0; k += 1;                                                         // never a lead
+    u[k] = 0xE0; k += 1; u[k] = 0x80; k += 1; u[k] = 0x80; k += 1;               // overlong NUL
+    u[k] = 0xED; k += 1; u[k] = 0xA0; k += 1; u[k] = 0x80; k += 1;               // U+D800
+    u[k] = 0x5A; k += 1;                                                         // Z
+    tm_feed(&tr_t, &u[0], k);
+    if (tr_at(0, 0) != 0xE9 || tr_at(1, 0) != 0x20AC || tr_at(2, 0) != 0x1F600) { tk_free(&tr_ui); return 7621; }
+    if (tr_at(3, 0) != 63 || tr_at(4, 0) != 63 || tr_at(5, 0) != 65) { tk_free(&tr_ui); return 7622; }
+    if (tr_at(6, 0) != 63 || tr_at(7, 0) != 63 || tr_at(8, 0) != 63 || tr_at(9, 0) != 90) { tk_free(&tr_ui); return 7623; }
+    // a character split between two writes is still one
+    u[0] = 0xE2; u[1] = 0x82;
+    tm_feed(&tr_t, &u[0], 2);
+    u[0] = 0xAC;
+    tm_feed(&tr_t, &u[0], 1);
+    if (tr_at(10, 0) != 0x20AC) { tk_free(&tr_ui); return 7624; }
+    tk_free(&tr_ui);
+    return 0;
+}
+
+// 7650: keys as the bytes a program reads; a text grid flagged TK_F_KEYS
+// gives Tab and Enter to the app, one not flagged lets Tab move the focus
+fn tr_keys(arg: u64) -> i32 {
+    let b: [4]u8;
+    if (tm_key(KC_ENTER, 0, 0, &b[0]) != 1 || b[0] != 10) { return 7650; }
+    if (tm_key(KC_BACKSPACE, 0, 0, &b[0]) != 1 || b[0] != 8) { return 7651; }
+    if (tm_key(KC_TAB, 0, 0, &b[0]) != 1 || b[0] != 9) { return 7652; }
+    if (tm_key(KC_ESC, 27, 0, &b[0]) != 1 || b[0] != 27) { return 7653; }
+    if (tm_key(KC_A + 2, 99, KEYMOD_CTRL, &b[0]) != 1 || b[0] != 3) { return 7654; }
+    if (tm_key(KC_A, 97, 0, &b[0]) != 1 || b[0] != 97) { return 7655; }
+    if (tm_key(KC_A, 65, KEYMOD_SHIFT, &b[0]) != 1 || b[0] != 65) { return 7656; }
+    if (tm_key(KC_E, 0xE9, 0, &b[0]) != 2 || b[0] != 0xC3 || b[1] != 0xA9) { return 7657; }
+    if (tm_key(KC_UP, 0, 0, &b[0]) != 0) { return 7658; }
+    if (tm_key(KC_A, 0xD800, 0, &b[0]) != 0) { return 7659; }
+
+    tk_init(&tr_ui, 4, 0 as *ds_font);
+    let root: u32 = tk_root(&tr_ui);
+    let g1: u32 = tk_add(&tr_ui, root, TK_TEXTGRID, 0 as *u8);
+    let g2: u32 = tk_add(&tr_ui, root, TK_TEXTGRID, 0 as *u8);
+    if (tk_grid_size(&tr_ui, g1, 4, 2) != 0 || tk_grid_size(&tr_ui, g2, 4, 2) != 0) { tk_free(&tr_ui); return 7660; }
+    tk_set_flags(&tr_ui, g1, TK_F_KEYS, 0);
+    tk_focus(&tr_ui, g1);
+    let ev: tk_event;
+    tk_key(&tr_ui, KC_TAB, 9, 0);
+    if (tk_focused(&tr_ui) != g1) { tk_free(&tr_ui); return 7661; }
+    if (tk_next(&tr_ui, &ev) != 1 || ev.kind != TK_EV_KEY || ev.code != KC_TAB) { tk_free(&tr_ui); return 7662; }
+    tk_key(&tr_ui, KC_ENTER, 10, 0);
+    if (tk_next(&tr_ui, &ev) != 1 || ev.kind != TK_EV_KEY || ev.code != KC_ENTER) { tk_free(&tr_ui); return 7663; }
+    tk_focus(&tr_ui, g2);
+    tk_key(&tr_ui, KC_TAB, 9, 0);
+    if (tk_focused(&tr_ui) != g1) { tk_free(&tr_ui); return 7664; }
+    tk_free(&tr_ui);
+    return 0;
+}

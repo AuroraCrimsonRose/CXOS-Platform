@@ -32,6 +32,7 @@ import "outline_tests.xfxn";
 import "ai_tests.xfxn";
 import "font_tests.xfxn";
 import "icon_tests.xfxn";
+import "term_tests.xfxn";
 
 const MS: u64 = 1000000;
 
@@ -3530,6 +3531,203 @@ fn gx_gallery_qps(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- the terminal (2.8b1) ----
+
+// 7750: a wake is a WM_EV_WAKE; once read, another may come; and it is one
+// however many are asked for before it is read (a terminal's reader wakes
+// the window). The kind is looked at first: a wrong kind is also never
+// found by the check for one already queued.
+fn w_wake(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 7750; }
+    let c: u32 = wm_client_new(&wx.w);
+    if (c == WM_NONE) { wx_down(); return 7750; }
+    wm_wake(&wx.w, c);
+    if (wx.w.client[c].n != 1) { wx_down(); return 7751; }
+    let ev: wm_event;
+    wx_next(c, &ev);
+    if (ev.kind != WM_EV_WAKE) { wx_down(); return 7752; }
+    wm_wake(&wx.w, c);
+    wm_wake(&wx.w, c);
+    if (wx.w.client[c].n != 1) { wx_down(); return 7753; }
+    wx_down();
+    return 0;
+}
+
+const TR_OUT: u32 = 2048;
+global tr_out: [2048]u8;           // TR_OUT: what the shell wrote
+
+// 1 if s holds pat
+fn tr_has(s: *u8, pat: *u8) -> u32 {
+    let n: u32 = strlen(s);
+    let m: u32 = strlen(pat);
+    let k: u32 = 0;
+    while (k + m <= n) {
+        if (strneq(&s[k], pat, m) != 0) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The shell, given n bytes of input through a pipe that then ends, and
+// (term 1) a control pipe in ARGS_TERMINAL as a terminal gives it: what it
+// wrote, NUL-terminated in tr_out, by the time it ended; its length, or an
+// error.
+fn tr_shell(input: *u8, n: u32, term: u32) -> i32 {
+    let inp: [2]i32;
+    let outp: [2]i32;
+    let ctl: [2]i32;
+    ctl[0] = 0 - 1;
+    ctl[1] = 0 - 1;
+    let rc: i32 = pipe_create(0, &inp[0]);
+    if (rc < 0) { return rc; }
+    rc = pipe_create(0, &outp[0]);
+    if (rc < 0) { handle_close(inp[0]); handle_close(inp[1]); return rc; }
+    if (term == 1) { rc = pipe_create(0, &ctl[0]); }
+    if (rc >= 0 && file_write(inp[1], input, n as u64) != (n as i32)) { rc = E_NO_RESOURCES; }
+    handle_close(inp[1]);
+    if (rc < 0) {
+        handle_close(inp[0]); handle_close(outp[0]); handle_close(outp[1]);
+        if (ctl[0] >= 0) { handle_close(ctl[0]); handle_close(ctl[1]); }
+        return rc;
+    }
+    let sh: [3]spawn_handle;
+    sh[0].handle = inp[0];  sh[0].op = IPC_HANDLE_MOVE; sh[0].rights = IPC_RIGHTS_SAME; sh[0].slot = ARGS_STDIN;
+    sh[1].handle = outp[1]; sh[1].op = IPC_HANDLE_MOVE; sh[1].rights = IPC_RIGHTS_SAME; sh[1].slot = ARGS_STDOUT;
+    sh[2].handle = ctl[0];  sh[2].op = IPC_HANDLE_MOVE; sh[2].rights = IPC_RIGHTS_SAME; sh[2].slot = ARGS_TERMINAL;
+    let blob: [8]u8;
+    let bn: u32 = strcopy(&blob[0], "shell", 8) + 1;
+    let path: *u8 = "/System/Programs/shell.xsex";
+    let a: spawn_args;
+    memzero((&a) as *u8, sizeof a);
+    a.name = path as u64;
+    a.broker_endpoint = 0 - 1;
+    a.caps = GRANT_SPAWN | GRANT_DISK;
+    a.args = (&blob[0]) as u64;
+    a.args_len = bn as u64;
+    a.handles = (&sh[0]) as u64;
+    a.handle_count = 2 + term;
+    let ph: i32 = exec_path(path, &a);
+    if (ph <= 0) {
+        handle_close(inp[0]); handle_close(outp[0]); handle_close(outp[1]);
+        if (ctl[0] >= 0) { handle_close(ctl[0]); handle_close(ctl[1]); }
+        if (ph == 0) { return E_INVALID_ARGS; }
+        return ph;
+    }
+    let got: u32 = 0;
+    while (got + 1 < TR_OUT) {
+        let r: i32 = file_read(outp[0], &tr_out[got], (TR_OUT - 1 - got) as u64);
+        if (r <= 0) { break; }
+        got = got + (r as u32);
+    }
+    tr_out[got] = 0;
+    handle_close(outp[0]);
+    if (ctl[1] >= 0) { handle_close(ctl[1]); }
+    let seen: u32 = 0;
+    object_wait(ph, SIGNAL_PROCESS_ENDED, time_deadline_ms(30000), &seen);
+    handle_close(ph);
+    return got as i32;
+}
+
+fn tr_shell_s(input: *u8, term: u32) -> i32 { return tr_shell(input, strlen(input), term); }
+
+// 7700: the shell shows what is typed when its input is a terminal's, and
+// only then; Backspace takes a whole UTF-8 character; and the program
+// reading the shell's input is told it is a terminal's too (a shell
+// started by `run`, which shows its own line)
+fn tr_echo(arg: u64) -> i32 {
+    if (tr_shell_s("echo hi\n", 1) < 0) { return 7700; }
+    if (streq(&tr_out[0], "CXK shell - type 'help'\ncxk> echo hi\nhi\ncxk> \n") != 1) { return 7701; }
+    if (tr_shell_s("echo hi\n", 0) < 0) { return 7702; }
+    if (streq(&tr_out[0], "CXK shell - type 'help'\ncxk> hi\ncxk> ") != 1) { return 7703; }
+    if (tr_shell_s("echo hx\bi\n", 1) < 0) { return 7704; }
+    if (streq(&tr_out[0], "CXK shell - type 'help'\ncxk> echo hx\b \bi\nhi\ncxk> \n") != 1) { return 7705; }
+    // "echo é", Backspace, "i": the line is "echo i"
+    let u: [16]u8;
+    let k: u32 = strcopy(&u[0], "echo ", 16);
+    u[k] = 0xC3; u[k + 1] = 0xA9; u[k + 2] = 8; u[k + 3] = 105; u[k + 4] = 10; u[k + 5] = 0;
+    if (tr_shell(&u[0], k + 5, 1) < 0) { return 7706; }
+    if (tr_has(&tr_out[0], "\b \bi\ni\ncxk> ") == 0) { return 7707; }
+    if (tr_shell_s("run shell\necho hi\n", 1) < 0) { return 7708; }
+    if (tr_has(&tr_out[0], "cxk> echo hi\nhi\n") == 0) { return 7709; }
+    return 0;
+}
+
+// A line typed into the server's focused window, as keys: lower-case
+// letters and spaces, then Enter.
+fn tr_type(s: *u8) -> void {
+    let k: u32 = 0;
+    while (s[k] != 0) {
+        let c: u32 = s[k] as u32;
+        let code: u32 = KC_SPACE;
+        if (c >= 97 && c <= 122) { code = KC_A + (c - 97); }
+        wm_key(&wx.w, code, c, 0);
+        k = k + 1;
+    }
+    wm_key(&wx.w, KC_ENTER, 10, 0);
+}
+
+// Why the terminal's window did not match, given the step for "its pixels
+// differ": 7807 the terminal has gone, 7808 it has no window shown, 7809
+// its window is not the replay's size.
+fn tr_why(differs: i32) -> i32 {
+    if (dsv_clients(&wx) == 0) { return 7807; }
+    let i: u32 = gx_window();
+    if (i == WM_NONE) { return 7808; }
+    if (wx.w.win[i].w != gx_ui.canvas.width || wx.w.win[i].h != gx_ui.canvas.height) { return 7809; }
+    // what it shows instead (the replay is not needed after this): a blank
+    // grid, nothing having come (7810), or its word that the shell or the
+    // reader would not start (7811, 7812)
+    let win: *wm_win = &wx.w.win[i];
+    let d: ds_damage;
+    tm_init(&tr_t, &gx_ui, tr_t.grid, 80, 24);
+    tk_paint(&gx_ui, &d);
+    if (gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { return 7810; }
+    tr_feed("terminal: the shell would not start\n");
+    tk_paint(&gx_ui, &d);
+    if (gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { return 7811; }
+    tm_init(&tr_t, &gx_ui, tr_t.grid, 80, 24);
+    tr_feed("terminal: no thread to read the shell with\n");
+    tk_paint(&gx_ui, &d);
+    if (gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { return 7812; }
+    return differs;
+}
+
+// 7800: the terminal, a real program under the server, starts the shell and
+// shows its output, then a line typed into the window and what it printed,
+// exactly as the same bytes on a grid with no window are drawn
+fn tr_window(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 7800; }
+    dsv_ui_load(&wx);
+    let blob: [16]u8;
+    let n: u32 = strcopy(&blob[0], "terminal", 16) + 1;
+    if (dsv_launch(&wx, dsv_terminal(), &blob[0], n) < 0) { wx_down(); return 7801; }
+    tk_init(&gx_ui, wx.scale, 0 as *ds_font);
+    if (gx_fonts() != 0) { wx_down(); return 7802; }
+    let g: u32 = tk_add(&gx_ui, tk_root(&gx_ui), TK_TEXTGRID, 0 as *u8);
+    if (g == TK_NONE || tm_init(&tr_t, &gx_ui, g, 80, 24) != 0) { tk_free(&gx_ui); gx_unfonts(); wx_down(); return 7803; }
+    tk_set_flags(&gx_ui, g, TK_F_KEYS, 0);
+    tk_focus(&gx_ui, g);
+    let w: u32 = 0;
+    let h: u32 = 0;
+    tk_fit(&gx_ui, &w, &h);
+    if (tk_size(&gx_ui, w, h) != 0) { tk_free(&gx_ui); gx_unfonts(); wx_down(); return 7804; }
+    tr_feed("CXK shell - type 'help'\ncxk> ");
+    let d: ds_damage;
+    tk_paint(&gx_ui, &d);
+    let rc: i32 = 0;
+    if (gx_matches(120000) == 0) { rc = tr_why(7805); }
+    if (rc == 0) {
+        tr_type("echo hi");
+        tr_feed("echo hi\nhi\ncxk> ");
+        tk_paint(&gx_ui, &d);
+        if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7806); }
+    }
+    tk_free(&gx_ui);
+    gx_unfonts();
+    wx_down();
+    return rc;
+}
+
 fn all() -> void {
     test_run("test: ktest.only read by the kernel's rules", test_only_rules,           30000);
     test_run("threads: create refusals",               t_create_refused,           30000);
@@ -3583,6 +3781,7 @@ fn all() -> void {
     test_run("windows: not answering, grey and ended", w_hung,                     30000);
     test_run("windows: a client gone takes its own",   w_gone,                     30000);
     test_run("windows: a timed wait runs out once",     w_timed,                    30000);
+    test_run("windows: a wake, however many asked",    w_wake,                     30000);
     test_run("windows: how many a client may have",    w_limits,                   30000);
     test_run("windows: a title's pixels",              w_text,                     30000);
     test_run("windows: real clients, the whole way",   w_real,                     400000);
@@ -3639,6 +3838,10 @@ fn all() -> void {
     test_run("gallery: audited at every scale and locale", ai_gallery,             300000);
     test_run("gallery: the window holds what was drawn", gx_gallery,                300000);
     test_run("gallery: in the pseudo-locale",          gx_gallery_qps,             300000);
+    test_run("terminal: bytes onto the grid",          tr_screen,                  30000);
+    test_run("terminal: keys as bytes, Tab kept",      tr_keys,                    30000);
+    test_run("terminal: the shell shows what is typed", tr_echo,                   120000);
+    test_run("terminal: the shell in a window",        tr_window,                  300000);
 }
 
 fn _start() -> void { test_main(all); }

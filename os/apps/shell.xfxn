@@ -59,7 +59,7 @@ const RUN_NAME:   u32 = 32;
 global run_seg:   [4]*u8;
 global run_names: [128]u8;
 global run_ph:    [4]i32;
-global run_sh:    [3]spawn_handle;
+global run_sh:    [4]spawn_handle;   // stdin, stdout, stderr, the terminal
 
 fn register(name: *u8, f: cmd_fn, desc: *u8) -> void {
     if (cmd_n >= MAX_CMDS) { return; }
@@ -208,6 +208,9 @@ fn cmd_gui(arg: *u8) -> void {
     cmd_run(&gui_line[0]);
     puts("returned from gui\n");
 }
+
+// The shell again, in a window: the terminal, under the display server (2.8b1).
+fn cmd_term(arg: *u8) -> void { cmd_gui("/System/Programs/terminal.xsex"); }
 
 fn cmd_ver(arg: *u8) -> void {
     puts("CXK v5 - shell in X native, ");
@@ -837,6 +840,9 @@ fn run_start(arg: *u8, stage: u32, inh: i32, outh: i32, bg: u32) -> i32 {
     let hn: u32 = run_slot(0, ARGS_STDIN, inh);
     hn = run_slot(hn, ARGS_STDOUT, outh);
     hn = run_slot(hn, ARGS_STDERR, 0 - 1);
+    // the program reading the shell's own input reads the terminal, if that
+    // is a terminal (2.8b1): it shows what is typed, as the shell does
+    if (inh < 0) { hn = run_slot(hn, ARGS_TERMINAL, 0 - 1); }
 
     let a: spawn_args;
     memzero((&a) as *u8, sizeof a);
@@ -1048,6 +1054,7 @@ fn _start() -> void {
     register("heap",   cmd_heap,   "allocation: quota, use, and a round trip");
     register("math",   cmd_math,   "fixed-point demo");
     register("gui",    cmd_gui,    "start the display server: gui [client ...], the widget gallery by default");
+    register("term",   cmd_term,   "the shell in a window, under the display server");
     register("ver",    cmd_ver,    "version");
     register("ls",     cmd_ls,     "list a directory");
     register("cat",    cmd_cat,    "print a file");
@@ -1069,7 +1076,8 @@ fn _start() -> void {
     register("reboot", cmd_reboot, "restart the machine");
     register("shutdown", cmd_shutdown, "ACPI soft off");
 
-    console_restore_font();
+    // in a terminal (2.8b1) the console is not this shell's to change
+    if (io_terminal() == 0) { console_restore_font(); }
     puts("CXK shell - type 'help'\n");
 
     while (1 == 1) {

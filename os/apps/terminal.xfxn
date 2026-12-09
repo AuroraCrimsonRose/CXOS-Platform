@@ -1,0 +1,187 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/terminal.xfxn - the terminal: the shell in a window (roadmap 2.8b1).
+// Aurora Tejeda / CATX Systems
+// Threads: two. The first has the window; the reader reads the shell's
+// output and hands it over.
+//
+//   gui /System/Programs/terminal.xsex      (the shell's `term`)
+//
+// A display server's client (displayd starts it; dsv_terminal gives it
+// GRANT_SPAWN and GRANT_DISK beside the console) that starts the shell,
+// /System/Programs/shell.xsex, with three pipes: its input, which the
+// window's keys are written into (tm_key); its output (no standard error
+// yet), which goes on the text grid (std/term.xfxn); and the terminal's
+// control pipe in slot ARGS_TERMINAL, which says to the shell and to the
+// program reading its input that someone is typing (io_terminal: they show
+// what is typed; line editing is theirs, std/io.xfxn).
+//
+// The window's thread waits in the server (win_wait), so the shell's output
+// is read by a second thread, as Haiku's Terminal reads its pseudo-terminal
+// (src/apps/terminal/TermParse.cpp, PtyReader: a thread posting to the window). It
+// reads, hands the bytes over (one buffer: it reads no more until they are
+// taken), and wakes the window (win_wake, WM_EV_WAKE). When the output ends
+// (the shell has gone, and every program it left running) the terminal
+// ends too; closing the window ends the shell.
+//
+// Exit codes: 0 the shell ended or the window was closed; 2 no server; 3
+// the grid; 4 the window; 5 the server went. A shell that would not start
+// (7) or a reader that would not (8) is said in the window, which stays
+// until it is closed and then ends with that code.
+
+import "toolkit_window.xfxn";
+import "term.xfxn";
+import "thread.xfxn";
+import "sync.xfxn";
+import "io.xfxn";
+
+const TE_COLS: u32 = 80;
+const TE_ROWS: u32 = 24;
+const TE_READ: u32 = 512;
+
+global te_win: tk_win;
+global te_ui: tk_ui;
+global te_tm: tm_term;
+global te_grid: u32;
+global te_shell: i32;       // the shell's process handle
+
+// the reader's hand-over (te_mu): one buffer, full while te_n > 0
+global te_mu: mutex;
+global te_cv: cond;         // signalled when the buffer is taken
+global te_buf: [512]u8;     // TE_READ
+global te_n: u32;
+global te_ended: u32;       // the output has ended
+global te_out: i32;         // the shell's output's read end (the reader's)
+global te_ep: i32;          // the connection, for win_wake
+
+// The reader: the shell's output, a buffer at a time, until it ends.
+fn te_reader(arg: u64) -> i32 {
+    let b: [512]u8;         // TE_READ
+    while (1 == 1) {
+        let got: i32 = file_read(te_out, &b[0], TE_READ as u64);
+        mutex_lock(&te_mu);
+        while (te_n != 0) { cond_wait(&te_cv, &te_mu); }
+        if (got <= 0) { te_ended = 1; }
+        else { memcpy(&te_buf[0], &b[0], got as u32); te_n = got as u32; }
+        mutex_unlock(&te_mu);
+        win_wake(te_ep);
+        if (got <= 0) { return 0; }
+    }
+    return 0;
+}
+
+// What the reader handed over, on the grid: 1 once the output has ended.
+fn te_take() -> u32 {
+    mutex_lock(&te_mu);
+    if (te_n > 0) {
+        tm_feed(&te_tm, &te_buf[0], te_n);
+        te_n = 0;
+        cond_signal(&te_cv);
+    }
+    let ended: u32 = te_ended;
+    mutex_unlock(&te_mu);
+    return ended;
+}
+
+fn te_end(code: i32) -> void {
+    if (te_shell > 0) { process_kill(te_shell); }
+    tk_win_close(&te_win);
+    exit(code);
+}
+
+// The shell, its pipes' far ends moved into it: its process handle, or an
+// error. *keys is the write end of its input, *out the read end of its
+// output; the control pipe's write end is kept in *ctl.
+fn te_start_shell(keys: *i32, out: *i32, ctl: *i32) -> i32 {
+    let inp: [2]i32;
+    let outp: [2]i32;
+    let ctlp: [2]i32;
+    let rc: i32 = pipe_create(0, &inp[0]);
+    if (rc < 0) { return rc; }
+    rc = pipe_create(0, &outp[0]);
+    if (rc < 0) { handle_close(inp[0]); handle_close(inp[1]); return rc; }
+    rc = pipe_create(0, &ctlp[0]);
+    if (rc < 0) {
+        handle_close(inp[0]); handle_close(inp[1]);
+        handle_close(outp[0]); handle_close(outp[1]);
+        return rc;
+    }
+    // No standard error yet: nothing in X writes it, and one handle may be
+    // named only once a transfer (check_send), so it would need a
+    // handle_duplicate of the output's write end.
+    let sh: [3]spawn_handle;
+    sh[0].handle = inp[0];  sh[0].op = IPC_HANDLE_MOVE; sh[0].rights = IPC_RIGHTS_SAME; sh[0].slot = ARGS_STDIN;
+    sh[1].handle = outp[1]; sh[1].op = IPC_HANDLE_MOVE; sh[1].rights = IPC_RIGHTS_SAME; sh[1].slot = ARGS_STDOUT;
+    sh[2].handle = ctlp[0]; sh[2].op = IPC_HANDLE_MOVE; sh[2].rights = IPC_RIGHTS_SAME; sh[2].slot = ARGS_TERMINAL;
+    let blob: [8]u8;
+    let n: u32 = strcopy(&blob[0], "shell", 8) + 1;
+    let path: *u8 = "/System/Programs/shell.xsex";
+    let a: spawn_args;
+    memzero((&a) as *u8, sizeof a);
+    a.name = path as u64;
+    a.broker_endpoint = 0 - 1;
+    a.caps = GRANT_CONSOLE | GRANT_SPAWN | GRANT_DISK;  // as much of it as this holds
+    a.args = (&blob[0]) as u64;
+    a.args_len = n as u64;
+    a.handles = (&sh[0]) as u64;
+    a.handle_count = 3;
+    let ph: i32 = exec_path(path, &a);
+    if (ph <= 0) {
+        // a refused start takes none of them
+        handle_close(inp[0]); handle_close(inp[1]);
+        handle_close(outp[0]); handle_close(outp[1]);
+        handle_close(ctlp[0]); handle_close(ctlp[1]);
+        if (ph == 0) { return E_INVALID_ARGS; }
+        return ph;
+    }
+    *keys = inp[1];
+    *out = outp[0];
+    *ctl = ctlp[1];
+    return ph;
+}
+
+fn _start() -> void {
+    let ep: i32 = win_connection();
+    if (ep <= 0) { exit(2); }
+    te_ep = ep;
+    let font: *ds_font = 0 as *ds_font;
+    if (tk_win_font(&te_win) == 1) { font = &te_win.font; }
+    tk_init(&te_ui, tk_win_scale(), font);
+    tk_win_fonts(&te_win, &te_ui);
+    te_grid = tk_add(&te_ui, tk_root(&te_ui), TK_TEXTGRID, 0 as *u8);
+    if (te_grid == TK_NONE) { exit(3); }
+    if (tm_init(&te_tm, &te_ui, te_grid, TE_COLS, TE_ROWS) != 0) { exit(3); }
+    tk_set_flags(&te_ui, te_grid, TK_F_KEYS, 0);
+    tk_focus(&te_ui, te_grid);
+    if (tk_win_open(&te_win, &te_ui, ep, "Terminal", 0) != 0) { exit(4); }
+
+    // Without a shell the window says so and stays until it is closed.
+    let keys: i32 = 0 - 1;
+    let ctl: i32 = 0 - 1;
+    let fail: i32 = 0;
+    te_shell = te_start_shell(&keys, &te_out, &ctl);
+    if (te_shell < 0) {
+        te_shell = 0;
+        fail = 7;
+        let why: *u8 = "terminal: the shell would not start\n";
+        tm_feed(&te_tm, why, strlen(why));
+    } else if (thread_spawn(te_reader, 0, 0) < 0) {
+        fail = 8;
+        let why: *u8 = "terminal: no thread to read the shell with\n";
+        tm_feed(&te_tm, why, strlen(why));
+    }
+
+    let ev: tk_event;
+    while (1 == 1) {
+        tk_win_next(&te_win, &ev);
+        if (ev.kind == TK_EV_CLOSE) { te_end(fail); }
+        if (ev.kind == TK_EV_GONE) { te_end(5); }
+        // the output ended: the shell, and all it left running, are gone
+        if (ev.kind == TK_EV_WAKE && te_take() == 1) { te_shell = 0; te_end(0); }
+        if (ev.kind == TK_EV_KEY && keys >= 0) {
+            let b: [4]u8;
+            let n: u32 = tm_key(ev.code, ev.ch, ev.mods, &b[0]);
+            if (n > 0) { file_write(keys, &b[0], n as u64); }
+        }
+    }
+}

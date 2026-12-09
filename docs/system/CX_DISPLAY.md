@@ -150,7 +150,13 @@ the server's loop wakes every 16 ms and composes nothing. Until the trusted UI
 as it holds Ctrl+Alt+F2 (end the session). They were Ctrl+N, B, W, E, R and Q
 until 2.8a2, which gave the Ctrl keys back to apps. The server also holds the
 clipboard (2.8a2: `DS_OP_CLIP_SET`, `DS_OP_CLIP_GET`; who may use it, and
-when: `system/CX_TOOLKIT.md` §9).
+when: `system/CX_TOOLKIT.md` §9). `DS_OP_WAKE` (2.8b1) lets another thread
+of a client answer its waiting call with `WM_EV_WAKE` (one, however many
+are asked for before it is read): what a terminal's reader thread uses.
+Clients are started with `GRANT_CONSOLE` alone, except the terminal,
+`/System/Programs/terminal.xsex` by that path only, which is also given
+`GRANT_SPAWN` and `GRANT_DISK` (as far as the server holds them) to start
+the shell (`dsv_terminal`; until 2.8c settles the session's grants).
 
 ## 7. Input and trusted UI
 

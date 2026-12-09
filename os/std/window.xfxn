@@ -51,6 +51,7 @@ const DS_OP_CONSENT: u32 = 8;      // flags: the WM_CAP_ asked for; answered onc
 const DS_OP_CAPTURE: u32 = 9;      // handle: memory for width x height x 4 of the screen
 const DS_OP_CLIP_SET: u32 = 10;    // w: bytes; handle: memory holding them (WM_CLIP_MAX)
 const DS_OP_CLIP_GET: u32 = 11;    // handle: memory for WM_CLIP_MAX; -> the bytes
+const DS_OP_WAKE: u32 = 12;        // the waiting call (or the next) answered with WM_EV_WAKE: from another thread (2.8b1)
 
 const DS_RECTS_MAX: u32 = 4;
 
@@ -247,6 +248,28 @@ fn win_wait_ms(w: *win, ev: *wm_event, ms: u32) -> i32 {
     if (rc != 0) { return rc; }
     *ev = rep.ev;
     return 0;
+}
+
+// Wake this client's waiting call with WM_EV_WAKE (or its next, if none
+// waits): for a thread other than the one that waits. It takes only the
+// connection (w.ep), so it never touches the win that thread is using.
+// 0 or an error.
+fn win_wake(ep: i32) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_WAKE;
+    let a: ipc_call_args;
+    memzero((&a) as *u8, sizeof a);
+    a.ep_handle = ep;
+    a.req = (&req) as u64;
+    a.req_len = sizeof req;
+    a.reply = (&rep) as u64;
+    a.reply_cap = sizeof rep;
+    let n: i32 = ipc_call(&a);
+    if (n < 0) { return n; }
+    if ((n as u64) != (sizeof rep)) { return E_INVALID_ARGS; }
+    return rep.status;
 }
 
 // ---- retained layers (roadmap 2.5) ----

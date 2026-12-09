@@ -1629,7 +1629,19 @@ language work in `language/CX_X_PLAN.md`.
      handle; under a terminal it reads the pipe, and the terminal turns
      window key events into bytes. Needed with it: line editing over a
      pipe, scrollback, resize, and a way to interrupt a program (no Ctrl-C
-     or `kill` in the shell yet).
+     or `kill` in the shell yet). **Line editing is the program's**
+     (Aurora, 2026-12-09, over a kernel pseudo-terminal or NT's cooked mode
+     in the terminal): `io.xfxn`'s `read_line` shows and edits what is typed
+     when the launcher marks its input a terminal's (slot `ARGS_TERMINAL`,
+     the terminal's control pipe); the terminal only passes bytes. Interrupt
+     and resize go to the shell over that control pipe. In three parts:
+     **b1** the terminal (`apps/terminal.xfxn`, `std/term.xfxn`): the shell
+     over pipes, its output on an 80x24 grid (UTF-8, pending wrap, scroll),
+     keys as bytes, a reader thread that wakes the window (`DS_OP_WAKE`),
+     a grid that keeps Tab (`TK_F_KEYS`), the shell's `term`; displayd
+     gives the terminal alone `GRANT_SPAWN` and `GRANT_DISK` (Aurora to
+     confirm). **b2** scrollback and resize. **b3** the interrupt over the
+     control pipe, then history.
    - **2.8c, the default session:** the executive starts displayd and a
      terminal instead of the console shell, and falls back to the console
      shell when displayd cannot start or ends. Esc / Ctrl+Alt+Del behaviour

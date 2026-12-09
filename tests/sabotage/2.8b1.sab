@@ -1,0 +1,245 @@
+# Step 2.8b1, the terminal: the shell in a window. The window's wake
+# (wm_wake, DS_OP_WAKE, WM_EV_WAKE, TK_EV_WAKE), the screen and keys
+# (std/term.xfxn), a text grid that keeps its keys (TK_F_KEYS), the
+# shell's echo at a terminal (io_terminal, std/io.xfxn) and what it passes
+# on (shell.xfxn), the terminal's grants (dserver.xfxn) and the terminal
+# itself (apps/terminal.xfxn). Each sabotage removes one rule or one step,
+# and the x test that covers it must fail at the step named.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[wake-every-time]
+# a wake asked for twice is two events
+expect = x: windows: a wake, however many asked @ step 7753
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (cl.ring[(cl.head + k) % WM_RING].kind == WM_EV_WAKE) { return; }
+===
+>>>
+
+[wake-wrong-kind]
+# a wake arrives as a timer
+expect = x: windows: a wake, however many asked @ step 7752
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    wm_push(w, c, WM_EV_WAKE, WM_NONE, 0, 0, 0);
+===
+    wm_push(w, c, WM_EV_TIMER, WM_NONE, 0, 0, 0);
+>>>
+
+[server-ignores-wake]
+# DS_OP_WAKE refused: the window never hears of the shell's output
+expect = x: terminal: the shell in a window @ step 7810
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (req.op == DS_OP_WAKE && count == 0) { wm_wake(&s.w, c); rep.status = 0; }
+===
+>>>
+
+[toolkit-drops-wake]
+# the toolkit swallows WM_EV_WAKE
+expect = x: terminal: the shell in a window @ step 7810
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+        else if (we.kind == WM_EV_WAKE) { ev.kind = TK_EV_WAKE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
+===
+>>>
+
+[terminal-no-grants]
+# the terminal is given only the console: no shell
+expect = x: terminal: the shell in a window @ step 7811
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (streq(path, dsv_terminal()) == 1) { a.caps = a.caps | GRANT_SPAWN | GRANT_DISK; }
+===
+>>>
+
+[terminal-drops-output]
+# what the reader hands over never reaches the grid
+expect = x: terminal: the shell in a window @ step 7810
+narrow = yes
+edit = os/apps/terminal.xfxn
+<<<
+        tm_feed(&te_tm, &te_buf[0], te_n);
+===
+>>>
+
+[terminal-drops-keys]
+# keys never reach the shell
+expect = x: terminal: the shell in a window @ step 7806
+narrow = yes
+edit = os/apps/terminal.xfxn
+<<<
+            if (n > 0) { file_write(keys, &b[0], n as u64); }
+===
+>>>
+
+[echo-keys-only]
+# a terminal's typing is not shown
+expect = x: terminal: the shell shows what is typed @ step 7701
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+    if (io_stdin() < 0 || io_terminal() == 1) { keys = 1; }
+===
+    if (io_stdin() < 0) { keys = 1; }
+>>>
+
+[echo-any-pipe]
+# a line from any pipe is shown as if typed
+expect = x: terminal: the shell shows what is typed @ step 7703
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+    if (io_stdin() < 0 || io_terminal() == 1) { keys = 1; }
+===
+    keys = 1;
+>>>
+
+[backspace-one-byte]
+# Backspace takes one byte of a UTF-8 character
+expect = x: terminal: the shell shows what is typed @ step 7707
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+                    while (n > 0 && (buf[n] & 0xC0) == 0x80) { n = n - 1; }
+===
+>>>
+
+[run-keeps-terminal]
+# a program the shell runs is not told its input is a terminal's
+expect = x: terminal: the shell shows what is typed @ step 7709
+narrow = yes
+edit = os/apps/shell.xfxn
+<<<
+    if (inh < 0) { hn = run_slot(hn, ARGS_TERMINAL, 0 - 1); }
+===
+>>>
+
+[no-cursor]
+# the grid's cursor stays where it was
+expect = x: terminal: bytes onto the grid @ step 7602
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        k = k + 1;
+    }
+    tm_cursor(t);
+===
+        k = k + 1;
+    }
+>>>
+
+[eager-wrap]
+# a full line goes to the next at once: a line exactly as wide is followed by an empty one
+expect = x: terminal: bytes onto the grid @ step 7603
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    t.col = t.col + 1;
+===
+    t.col = t.col + 1;
+    if (t.col >= t.cols) { tm_newline(t); }
+>>>
+
+[no-scroll]
+# past the last row, nothing moves up
+expect = x: terminal: bytes onto the grid @ step 7605
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    else { tk_grid_scroll(t.ui, t.grid, 1); }
+===
+>>>
+
+[backspace-past-start]
+# Backspace at the start goes before it
+expect = x: terminal: bytes onto the grid @ step 7606
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        if (t.col > 0) { t.col = t.col - 1; }
+===
+        t.col = t.col - 1;
+>>>
+
+[tab-past-edge]
+# a tab goes past the last column (the cursor is still drawn on it: the next character shows it)
+expect = x: terminal: bytes onto the grid @ step 7613
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        if (next > t.cols - 1) { next = t.cols - 1; }
+===
+>>>
+
+[cut-short-unmarked]
+# a character cut short leaves no '?'
+expect = x: terminal: bytes onto the grid @ step 7622
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        t.u_left = 0;
+        tm_put(t, 63);
+===
+        t.u_left = 0;
+>>>
+
+[overlong-taken]
+# an overlong form is taken as its character
+expect = x: terminal: bytes onto the grid @ step 7623
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+                if (cp < t.u_min || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { cp = 63; }
+===
+                if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { cp = 63; }
+>>>
+
+[split-character]
+# a character split between two writes is lost
+expect = x: terminal: bytes onto the grid @ step 7624
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        tm_byte(t, p[k] as u32);
+===
+        if (k == 0) { t.u_left = 0; }
+        tm_byte(t, p[k] as u32);
+>>>
+
+[ctrl-letter]
+# Ctrl and a letter is the wrong byte
+expect = x: terminal: keys as bytes, Tab kept @ step 7654
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        if (ch >= 97 && ch <= 122) { out[0] = (ch - 96) as u8; return 1; }
+===
+        if (ch >= 97 && ch <= 122) { out[0] = (ch - 95) as u8; return 1; }
+>>>
+
+[keys-flag-ignored]
+# a flagged grid lets Tab move the focus
+expect = x: terminal: keys as bytes, Tab kept @ step 7661
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (ui.focus != TK_NONE && ui.node[ui.focus].kind == TK_TEXTGRID && (ui.node[ui.focus].flags & TK_F_KEYS) != 0) { grid = 1; }
+===
+>>>
+
+[keys-every-grid]
+# every text grid keeps Tab, flagged or not
+expect = x: terminal: keys as bytes, Tab kept @ step 7664
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (ui.focus != TK_NONE && ui.node[ui.focus].kind == TK_TEXTGRID && (ui.node[ui.focus].flags & TK_F_KEYS) != 0) { grid = 1; }
+===
+    if (ui.focus != TK_NONE && ui.node[ui.focus].kind == TK_TEXTGRID) { grid = 1; }
+>>>
