@@ -7,7 +7,7 @@
 // builds the same pages with no window and requires the gallery's window to
 // hold exactly the pixels the test drew, key for key.
 //
-// Every widget in every state: the states a pointer or the focus makes
+// Every widget in every state, and some icons (2.8a′5b): the states a pointer or the focus makes
 // (hover, pressed, focused) are also shown fixed, beside a live one. Three
 // pages (2.8a3): the controls; lists, trees and tables in scroll views;
 // menus, tooltips, a dialog and a text grid. Every text is a message key
@@ -38,6 +38,14 @@ fn gp_item(ui: *tk_ui, menu: u32, key: *u8, cmd: u32) -> u32 {
     if (key == (0 as *u8)) { it = tk_add(ui, menu, TK_MENUITEM, key); } else { it = tk_add_key(ui, menu, TK_MENUITEM, key); }
     if (it != 0 && cmd != 0) { tk_set_command(ui, it, cmd); }
     return it;
+}
+
+// An icon by name (2.8a′5b), its text the key of what it is called: its
+// id, or 0.
+fn gp_icon(ui: *tk_ui, row: u32, name: *u8, key: *u8, flags: u32) -> u32 {
+    let id: u32 = gp_add(ui, row, TK_ICON, key, flags);
+    if (id == 0 || tk_set_icon(ui, id, name) != 0) { return 0; }
+    return id;
 }
 
 // The first page: every control in every state. 0, or 1 out of room.
@@ -96,6 +104,18 @@ fn gp_controls(ui: *tk_ui, page: u32) -> u32 {
     gp_add(ui, r, TK_LABEL, "gallery-text", 0);
     gp_add(ui, r, TK_LABEL, "gallery-muted", TK_F_MUTED);
     if (gp_add(ui, r, TK_LABEL, "gallery-off", TK_F_DISABLED) == 0) { return 1; }
+
+    // 2.8a′5b: symbolic icons in the text's colour; at 100 % the first,
+    // fourth, fifth and sixth draw Carbon's 16 px drawing, the rest scale
+    r = gp_row(ui, grid, "gallery-icons");
+    gp_icon(ui, r, "document-save", "gallery-icon-save", 0);
+    gp_icon(ui, r, "edit-copy", "gallery-icon-copy", 0);
+    gp_icon(ui, r, "edit-delete", "gallery-icon-delete", 0);
+    gp_icon(ui, r, "system-search", "gallery-icon-search", 0);
+    gp_icon(ui, r, "dialog-warning", "gallery-icon-warning", 0);
+    gp_icon(ui, r, "go-next", "gallery-icon-next", 0);
+    gp_icon(ui, r, "notification", "gallery-icon-notifications", TK_F_MUTED);
+    if (gp_icon(ui, r, "edit-paste", "gallery-icon-paste", TK_F_DISABLED) == 0) { return 1; }
 
     // dead keys are on: an apostrophe then e is one character
     r = gp_row(ui, grid, "gallery-text-field");

@@ -31,6 +31,7 @@ import "picture_tests.xfxn";
 import "outline_tests.xfxn";
 import "ai_tests.xfxn";
 import "font_tests.xfxn";
+import "icon_tests.xfxn";
 
 const MS: u64 = 1000000;
 
@@ -3270,24 +3271,32 @@ fn v_sim(arg: u64) -> i32 {
 global gx_ui: tk_ui;
 global gx_face: [2]of_face;
 global gx_ft: [3]tk_font;
+global gx_iface: of_face;
+global gx_icons: tk_icons;
 
-// The replay in the faces the server gives its clients (2.8a′4), mapped as
-// a client maps them, at the server's scale: 0, or 1.
+// The replay in the faces and icons the server gives its clients (2.8a′4,
+// 2.8a′5b), mapped as a client maps them, at the server's scale: 0, or 1.
 fn gx_fonts() -> i32 {
-    if (wx.face[0].mem <= 0 || wx.face[1].mem <= 0 || wx.ui_mem <= 0) { return 1; }
+    if (wx.face[0].mem <= 0 || wx.face[1].mem <= 0 || wx.ui_mem <= 0 || wx.icons.mem <= 0) { return 1; }
     if (of_map(&gx_face[0], wx.face[0].mem) != 0) { return 1; }
     if (of_map(&gx_face[1], wx.face[1].mem) != 0) { of_free(&gx_face[0]); return 1; }
+    if (of_map(&gx_iface, wx.icons.mem) != 0 || tk_icons_init(&gx_icons, &gx_iface, wx.scale) != 0) {
+        of_free(&gx_iface); of_free(&gx_face[0]); of_free(&gx_face[1]); return 1;
+    }
     tk_font_init(&gx_ft[0], &gx_face[0], TK_TEXT_SIZE, wx.scale);
     tk_font_init(&gx_ft[1], &gx_face[1], TK_TEXT_SIZE, wx.scale);
     tk_font_init(&gx_ft[2], &gx_face[1], TK_HEAD_SIZE, wx.scale);
     tk_set_fonts(&gx_ui, &gx_ft[0], &gx_ft[1], &gx_ft[2]);
+    tk_set_icons(&gx_ui, &gx_icons);
     return 0;
 }
 
 fn gx_unfonts() -> void {
     tk_set_fonts(&gx_ui, 0 as *tk_font, 0 as *tk_font, 0 as *tk_font);
+    tk_set_icons(&gx_ui, 0 as *tk_icons);
     tk_font_free(&gx_ft[0]); tk_font_free(&gx_ft[1]); tk_font_free(&gx_ft[2]);
-    of_free(&gx_face[0]); of_free(&gx_face[1]);
+    tk_icons_free(&gx_icons);
+    of_free(&gx_face[0]); of_free(&gx_face[1]); of_free(&gx_iface);
 }
 // how long a key may take to reach the window: the slowest, a new scale,
 // takes about 25 s under icount (a full canvas, drawn on both sides)
@@ -3625,6 +3634,7 @@ fn all() -> void {
     test_run("fonts: text drawn as rs_draw draws it",    fh_draw,                    60000);
     test_run("fonts: layout and the text field",         fh_field,                   60000);
     test_run("fonts: a shared face, the UI setting",     fh_share,                   60000);
+    test_run("toolkit: icons drawn by name",            ih_icons_t,                 60000);
     test_run("gallery: audited at every scale and locale", ai_gallery,             300000);
     test_run("gallery: the window holds what was drawn", gx_gallery,                300000);
     test_run("gallery: in the pseudo-locale",          gx_gallery_qps,             300000);

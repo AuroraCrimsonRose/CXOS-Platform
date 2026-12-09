@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
-// std/toolkit_font.xfxn - the toolkit's font handle (roadmap 2.8a′4).
+// std/toolkit_font.xfxn - the toolkit's font handle (roadmap 2.8a′4) and its icons (2.8a′5b).
 // Aurora Tejeda / CATX Systems
 // Threads: one. A font belongs to its ui's thread, as its glyph cache does.
 //
@@ -155,4 +155,68 @@ fn tk_font_glyph(t: *tk_font, cp: u32, out: **rs_bitmap) -> i32 {
     if (tk_font_unseen(cp) == 1) { return E_NOT_FOUND; }
     if (cp < 256) { return rs_cache_get(&t.cache, tk_font_low(t, cp), out); }
     return rs_cache_get(&t.cache, of_lookup(t.face, cp), out);
+}
+
+// ---- icons (2.8a′5b) ----
+//
+// A symbolic icon is a named glyph of an icon face (cxicons,
+// system/CX_ICONS.md §2), drawn as a square TK_ICON_SIZE logical units on
+// a side in one colour. Its glyph fills the em with its baseline at the
+// square's bottom (the converter's frame), so the square is ppem device
+// pixels. At exactly TK_ICON_SMALL device pixels a name's hand-tuned small
+// glyph (Carbon's 16 px drawing) is drawn where it has one; at every other
+// size, the scalable one.
+
+const TK_ICON_SIZE: u32 = 16;          // logical units
+const TK_ICON_SMALL: u32 = 16;         // the device size the small glyphs are drawn for
+const TK_ICON_BUDGET: u32 = 65536;     // coverage bytes the icons' cache keeps
+
+struct tk_icons {
+    face: *of_face,
+    ppem: u32,          // device pixels to the em (and the square's side)
+    cache: rs_cache
+}
+
+// The device size for a ui at `scale` quarters; the cache starts again.
+fn tk_icons_scale(t: *tk_icons, scale: u32) -> void {
+    let ppem: u32 = (TK_ICON_SIZE * scale + 2) / 4;
+    if (ppem < 1) { ppem = 1; }
+    if (ppem > RS_MAX_PPEM) { ppem = RS_MAX_PPEM; }
+    if (t.cache.face != (0 as *of_face)) { rs_cache_free(&t.cache); }
+    t.ppem = ppem;
+    rs_cache_init(&t.cache, t.face, ppem, TK_ICON_BUDGET);
+}
+
+// An icon face (one with names) for a ui at `scale` quarters: 0, or
+// E_INVALID_ARGS. t keeps a pointer to face, which must outlive it.
+fn tk_icons_init(t: *tk_icons, face: *of_face, scale: u32) -> i32 {
+    memzero(t as *u8, sizeof *t);
+    if (face == (0 as *of_face) || face.p == (0 as *u8) || face.names == 0) { return E_INVALID_ARGS; }
+    t.face = face;
+    tk_icons_scale(t, scale);
+    return 0;
+}
+
+fn tk_icons_free(t: *tk_icons) -> void {
+    if (t.cache.face != (0 as *of_face)) { rs_cache_free(&t.cache); }
+    memzero(t as *u8, sizeof *t);
+}
+
+// The glyph drawn for name at t's size: the small one at TK_ICON_SMALL
+// where the name has one, else the scalable one; 0 for a name the face
+// does not hold.
+fn tk_icon_find(t: *tk_icons, name: *u8) -> u32 {
+    let small: u32 = 0;
+    let g: u32 = of_named(t.face, name, &small);
+    if (g != 0 && small != 0 && t.ppem == TK_ICON_SMALL) { return small; }
+    return g;
+}
+
+// name's glyph, drawn or kept: 0 and *out (the cache's, valid until the
+// next call), E_NOT_FOUND for a name the face does not hold, or what
+// rs_cache_get returns.
+fn tk_icon_glyph(t: *tk_icons, name: *u8, out: **rs_bitmap) -> i32 {
+    let g: u32 = tk_icon_find(t, name);
+    if (g == 0) { return E_NOT_FOUND; }
+    return rs_cache_get(&t.cache, g, out);
 }

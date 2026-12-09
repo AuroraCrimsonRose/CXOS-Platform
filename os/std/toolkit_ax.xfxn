@@ -194,6 +194,7 @@ fn tk_role_word(role: u32) -> *u8 {
     if (role == TK_ROLE_HEADER) { return "header"; }
     if (role == TK_ROLE_CELL) { return "cell"; }
     if (role == TK_ROLE_TEXTGRID) { return "textgrid"; }
+    if (role == TK_ROLE_IMAGE) { return "image"; }
     return "?";
 }
 

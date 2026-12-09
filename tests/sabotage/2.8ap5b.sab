@@ -1,0 +1,166 @@
+# Step 2.8a′5b, the toolkit draws symbolic icons by name: the icon handle
+# (std/toolkit_font.xfxn), TK_ICON and tk_set_icon (std/toolkit.xfxn), the
+# server handing clients cxicons (std/dserver.xfxn) and a client mapping it
+# (std/toolkit_window.xfxn). Each sabotage removes one rule or one step, and
+# the x test that covers it must fail at the step named.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[small-never]
+# the hand-tuned 16 px drawing never chosen
+expect = x: toolkit: icons drawn by name @ step 8406
+narrow = yes
+edit = os/std/toolkit_font.xfxn
+<<<
+    if (g != 0 && small != 0 && t.ppem == TK_ICON_SMALL) { return small; }
+===
+>>>
+
+[small-at-every-size]
+# the 16 px drawing scaled up to 24 and 32
+expect = x: toolkit: icons drawn by name @ step 8409
+narrow = yes
+edit = os/std/toolkit_font.xfxn
+<<<
+    if (g != 0 && small != 0 && t.ppem == TK_ICON_SMALL) { return small; }
+===
+    if (g != 0 && small != 0) { return small; }
+>>>
+
+[icons-not-sized-when-set]
+# a ui given icons last sized for another scale keeps that size
+expect = x: toolkit: icons drawn by name @ step 8411
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (icons != (0 as *tk_icons)) { tk_icons_scale(icons, ui.scale); }
+    tk_damage_all(ui);
+===
+    tk_damage_all(ui);
+>>>
+
+[icons-not-rescaled]
+# a new scale leaves the icons at the old size
+expect = x: toolkit: icons drawn by name @ step 8480
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (ui.icons != (0 as *tk_icons)) { tk_icons_scale(ui.icons, ui.scale); }
+}
+===
+}
+>>>
+
+[no-role]
+expect = x: toolkit: icons drawn by name @ step 8412
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (k == TK_ICON) { return TK_ROLE_IMAGE; }
+===
+>>>
+
+[name-length-unchecked]
+# a name longer than a glyph name's field is kept (and matches nothing)
+expect = x: toolkit: icons drawn by name @ step 8415
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (n == 0 || n > OF_GLYPH_NAME) { return E_INVALID_ARGS; }
+===
+    if (n == 0) { return E_INVALID_ARGS; }
+>>>
+
+[not-measured]
+# the icon asks for no room: its box is not its square, seen at the
+# first check (the unknown name's, which checks the box too)
+expect = x: toolkit: icons drawn by name @ step 8418
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    else if (k == TK_ICON) { w = TK_ICON_SIZE as i32; h = TK_ICON_SIZE as i32; }
+===
+>>>
+
+[not-drawn]
+expect = x: toolkit: icons drawn by name @ step 8424
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    else if (k == TK_ICON) { tk_draw_icon(ui, n, c); }
+===
+>>>
+
+[baseline-at-top]
+# the glyph's baseline at the square's top: drawn above it
+expect = x: toolkit: icons drawn by name @ step 8424
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    tk_glyph_cov(ui, &cl, x, (n.dy as i32) + s, b, tk_text_colour(ui, n));
+===
+    tk_glyph_cov(ui, &cl, x, n.dy as i32, b, tk_text_colour(ui, n));
+>>>
+
+[tint-fixed]
+# always the text's colour: a disabled icon is not dimmed
+expect = x: toolkit: icons drawn by name @ step 8444
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    tk_glyph_cov(ui, &cl, x, (n.dy as i32) + s, b, tk_text_colour(ui, n));
+===
+    tk_glyph_cov(ui, &cl, x, (n.dy as i32) + s, b, ui.theme.text);
+>>>
+
+[mirror-ignored]
+# a mirrored ui draws the icon where an unmirrored one would
+expect = x: toolkit: icons drawn by name @ step 8464
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        x = w - x - s;
+===
+>>>
+
+[name-left-in-old-arena]
+# a new locale rebuilds the arena without the icon's name
+expect = x: toolkit: icons drawn by name @ step 8474
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        n.icon = tk_arena_copy(ui, n.icon);
+===
+>>>
+
+[server-never-loads]
+expect = x: gallery: the window holds what was drawn @ step 4643
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    of_load(&s.icons, "cxicons");      // the icons (2.8a′5b): none if it will not load
+===
+>>>
+
+[server-keeps-icons]
+# the server loads the icons but gives its clients none: the gallery's
+# window lacks what the replay draws
+expect = x: gallery: the window holds what was drawn @ step 4604
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        sh[nh].rights = HRIGHT_MAP | HRIGHT_INSPECT; sh[nh].slot = WIN_ICONS_SLOT;
+        nh += 1;
+===
+        sh[nh].rights = HRIGHT_MAP | HRIGHT_INSPECT; sh[nh].slot = WIN_ICONS_SLOT;
+>>>
+
+[client-ignores-icons]
+expect = x: gallery: the window holds what was drawn @ step 4604
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+    tk_set_icons(ui, &tw.icons);
+    return 1;
+===
+    return 1;
+>>>

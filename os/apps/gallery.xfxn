@@ -28,6 +28,7 @@ fn _start() -> void {
     if (tk_win_font(&ga_win) == 1) { font = &ga_win.font; }
     tk_init(&ga_ui, tk_win_scale(), font);    // at the scale the user chose (2.8a′4)
     tk_win_fonts(&ga_win, &ga_ui);             // its text in the UI face, CX Sans
+    tk_win_icons(&ga_win, &ga_ui);             // and the symbolic icons (2.8a′5b)
     tk_win_locale(&ga_win, &ga_ui);     // its strings, as the server's locale has them (2.8a4)
     if (gp_build(&ga_ui) != 0) { exit(3); }
     if (tk_win_open(&ga_win, &ga_ui, ep, "Widget gallery", 0) != 0) { exit(4); }

@@ -26,7 +26,10 @@ struct tk_win {
     en: lc_table,
     // 2.8a′4: the UI face from the server, regular and bold (tk_win_fonts)
     face: [2]of_face,
-    ft: [3]tk_font      // body text, a table's heads, headings
+    ft: [3]tk_font,     // body text, a table's heads, headings
+    // 2.8a′5b: the symbolic icons from the server (tk_win_icons)
+    iface: of_face,
+    icons: tk_icons
 }
 
 // The server's font, from slot WIN_FONT_SLOT, mapped read-only and checked
@@ -82,6 +85,16 @@ fn tk_win_fonts(tw: *tk_win, ui: *tk_ui) -> u32 {
     return 1;
 }
 
+// The server's symbolic icons (2.8a′5b), from slot WIN_ICONS_SLOT, mapped
+// read-only and checked (of_map), set as ui's (tk_set_icons): 1 if taken,
+// else 0 (its icons draw nothing).
+fn tk_win_icons(tw: *tk_win, ui: *tk_ui) -> u32 {
+    let h: i32 = args_handle(WIN_ICONS_SLOT);
+    if (h <= 0 || of_map(&tw.iface, h) != 0) { return 0; }
+    if (tk_icons_init(&tw.icons, &tw.iface, ui.scale) != 0) { of_free(&tw.iface); return 0; }
+    tk_set_icons(ui, &tw.icons);
+    return 1;
+}
 
 // The program's string tables, from slot WIN_LOCALE_SLOT (the server's,
 // window.xfxn), mapped read-only, copied and checked (lc_parse) and given

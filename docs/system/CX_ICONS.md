@@ -1,7 +1,7 @@
 # Icons
 ### CX Design Spec: Aurora Tejeda / CATX Systems
 
-> **Status: DECIDED 2026-11-11; the set chosen 2026-11-25: IBM's Carbon. Symbolic icons built 2026-12-09 (2.8a′5a, §4 item 1); drawing them in the toolkit is 2.8a′5b.** An open set for the UI's
+> **Status: DECIDED 2026-11-11; the set chosen 2026-11-25: IBM's Carbon. Symbolic icons built 2026-12-09 (2.8a′5a, §4 item 1) and drawn by the toolkit (2.8a′5b, the same day).** An open set for the UI's
 > symbols, CXOS's own drawing for what makes it recognisable, and one icon
 > format of our own that the OS reads. Built with the toolkit (roadmap 2.8a
 > and 2.8a′).
@@ -116,6 +116,16 @@ Apache-2.0's NOTICE travels with it.
    - The names section is XFNT v2's (`CX_FONTS.md` §4), checked by
      `of_check` and the host's checker rule for rule; `of_named` looks a
      name up.
+
+   **Drawn (2.8a′5b, 2026-12-09):** displayd loads `cxicons` and hands
+   every client it in spawn slot 9, read-only, as it does the UI faces; a
+   window maps and checks it (`tk_win_icons`). The toolkit's `TK_ICON`
+   draws an icon by name (`tk_set_icon`), a 16-unit square tinted with
+   its text's colour; at 16 device pixels it draws Carbon's 16 px glyph
+   where the name has one (`CX_TOOLKIT.md` §4). The gallery's first page
+   shows eight. Still to come: the toolkit's own symbols (a menu's check,
+   a tree's chevrons, a dialog's close) drawn as icons; icons in buttons
+   and menu items; directional icons swapped in right-to-left.
 2. Colour icons and CXOS's own drawing with the first system apps: the
    layer format, the document and folder template, the program trust badge.
 3. File-type lookup and previews with Phase 3's registry and Phase B's

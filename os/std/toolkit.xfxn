@@ -67,7 +67,8 @@ const TK_TABLE: u32 = 21;           // rows of cells: its first item is the head
 const TK_ITEM: u32 = 22;            // a list's, tree's or table's row, or a table row's cell
 const TK_MENUITEM: u32 = 23;        // a menu's; no text: a separator
 const TK_TEXTGRID: u32 = 24;        // a grid of character cells (the terminal's)
-const TK_KIND_LAST: u32 = 24;
+const TK_ICON: u32 = 25;            // a symbolic icon by name (tk_set_icon); its text names it (2.8a′5b)
+const TK_KIND_LAST: u32 = 25;
 
 // ---- flags ----
 
@@ -119,6 +120,7 @@ const TK_ROLE_ROW: u32 = 24;
 const TK_ROLE_HEADER: u32 = 25;     // a table's header row
 const TK_ROLE_CELL: u32 = 26;
 const TK_ROLE_TEXTGRID: u32 = 27;
+const TK_ROLE_IMAGE: u32 = 28;      // an icon (2.8a′5b)
 
 // ---- what the app is told ----
 
@@ -306,7 +308,9 @@ struct tk_node {
     key: u32,           // the message key its text is looked up by, in the arena, or TK_NONE
     tipkey: u32,        // its tooltip's key, or TK_NONE
     argn: u32,          // the name of the number its message is formatted with, or TK_NONE
-    argv: i32
+    argv: i32,
+    // 2.8a′5b
+    icon: u32           // its icon's name in the arena (TK_ICON draws it), or TK_NONE
 }
 
 struct tk_event {
@@ -408,7 +412,8 @@ struct tk_ui {
     // 2.8a′4: outline text (toolkit_font.xfxn), or 0 for the bitmap font
     ft_text: *tk_font,      // body text
     ft_strong: *tk_font,    // a table's heads (0: ft_text)
-    ft_head: *tk_font       // headings (0: ft_strong)
+    ft_head: *tk_font,      // headings (0: ft_strong)
+    icons: *tk_icons        // 2.8a′5b: the symbolic icons, or 0 (none drawn)
 }
 
 // ---- units ----
@@ -487,6 +492,7 @@ fn tk_node_new(ui: *tk_ui, kind: u32) -> u32 {
     n.field = TK_NONE;
     n.sel = TK_NONE; n.tip = TK_NONE; n.menu = TK_NONE;
     n.key = TK_NONE; n.tipkey = TK_NONE; n.argn = TK_NONE;
+    n.icon = TK_NONE;
     n.vmax = 100;
     n.step = 1;
     return i;
@@ -937,6 +943,7 @@ fn tk_set_locale(ui: *tk_ui, t: *lc_table, fallback: *lc_table) -> i32 {
         n.key = tk_arena_copy(ui, n.key);
         n.argn = tk_arena_copy(ui, n.argn);
         n.tipkey = tk_arena_copy(ui, n.tipkey);
+        n.icon = tk_arena_copy(ui, n.icon);
         if (n.key != TK_NONE) {
             n.text = TK_NONE;
             if (tk_relook(ui, i) != 0) { rc = E_NO_RESOURCES; }
@@ -1009,6 +1016,32 @@ fn tk_fonts_rescale(ui: *tk_ui) -> void {
     if (ui.ft_text != (0 as *tk_font)) { tk_font_scale(ui.ft_text, ui.scale); }
     if (ui.ft_strong != (0 as *tk_font) && ui.ft_strong != ui.ft_text) { tk_font_scale(ui.ft_strong, ui.scale); }
     if (ui.ft_head != (0 as *tk_font) && ui.ft_head != ui.ft_text && ui.ft_head != ui.ft_strong) { tk_font_scale(ui.ft_head, ui.scale); }
+    if (ui.icons != (0 as *tk_icons)) { tk_icons_scale(ui.icons, ui.scale); }
+}
+
+// The ui's symbolic icons (2.8a′5b), sized for its scale from now on (and
+// on every tk_set_scale); 0: none, and a TK_ICON draws nothing. They stay
+// the caller's, and must outlive the ui or the next tk_set_icons.
+fn tk_set_icons(ui: *tk_ui, icons: *tk_icons) -> void {
+    ui.icons = icons;
+    if (icons != (0 as *tk_icons)) { tk_icons_scale(icons, ui.scale); }
+    tk_damage_all(ui);
+}
+
+// The icon a widget shows, by name (os/icons/icons.tsv: `document-save`,
+// never a file): 0, E_INVALID_ARGS (no such widget, or a name of none or
+// more than OF_GLYPH_NAME bytes) or E_NO_RESOURCES. A name the ui's icons
+// do not hold draws nothing.
+fn tk_set_icon(ui: *tk_ui, id: u32, name: *u8) -> i32 {
+    let i: u32 = tk_index(ui, id);
+    if (i == TK_NONE || name == (0 as *u8)) { return E_INVALID_ARGS; }
+    let n: u32 = strlen(name);
+    if (n == 0 || n > OF_GLYPH_NAME) { return E_INVALID_ARGS; }
+    let at: u32 = tk_store(ui, name);
+    if (at == TK_NONE) { return E_NO_RESOURCES; }
+    ui.node[i].icon = at;
+    tk_damage_node(ui, i);
+    return 0;
 }
 
 // Set the ui's text in outline fonts (2.8a′4): body text, a table's heads
@@ -1122,6 +1155,7 @@ fn tk_role(ui: *tk_ui, id: u32) -> u32 {
     if (k == TK_TREE) { return TK_ROLE_TREE; }
     if (k == TK_TABLE) { return TK_ROLE_TABLE; }
     if (k == TK_TEXTGRID) { return TK_ROLE_TEXTGRID; }
+    if (k == TK_ICON) { return TK_ROLE_IMAGE; }
     if (k == TK_ITEM) {
         let o: u32 = tk_owner(ui, i);
         let ok: u32 = ui.node[o].kind;
@@ -1441,6 +1475,7 @@ fn tk_measure_leaf(ui: *tk_ui, i: u32) -> void {
     }
     else if (k == TK_SLIDER) { w = TK_SLIDER_W + 2 * TK_RING; h = TK_SLIDER_H + 2 * TK_RING; }
     else if (k == TK_PROGRESS) { w = TK_SLIDER_W; h = TK_PROG_H; }
+    else if (k == TK_ICON) { w = TK_ICON_SIZE as i32; h = TK_ICON_SIZE as i32; }
     else if (k == TK_TEXTFIELD) { w = TK_FIELD_W + 2 * TK_RING; h = TK_CTRL_H + 2 * TK_RING; }
     else if (k == TK_TEXTGRID) {
         w = tk_logical(ui, n.cols * tk_char_w(ui)) + 2 * TK_GRID_PAD;
@@ -2697,6 +2732,7 @@ fn tk_draw_node(ui: *tk_ui, i: u32, c: *ds_rect) -> void {
     else if (k == TK_MENU) { tk_draw_menu(ui, i, c); }
     else if (k == TK_DIALOG) { tk_draw_dialog(ui, n, c); }
     else if (k == TK_TEXTGRID) { tk_draw_textgrid(ui, i, c); }
+    else if (k == TK_ICON) { tk_draw_icon(ui, n, c); }
 }
 
 // Is child c of p drawn with it? Rows and what floats are not (their
@@ -5355,6 +5391,32 @@ fn tk_grid_cell(ui: *tk_ui, id: u32, col: u32, row: u32) -> u32 {
     let i: u32 = tk_grid_of(ui, id);
     if (i == TK_NONE || col >= ui.node[i].cols || row >= ui.node[i].rows) { return 0; }
     return ui.cell[ui.node[i].cells + row * ui.node[i].cols + col];
+}
+
+// An icon (2.8a′5b): its named glyph in its text's colour (muted and
+// disabled as text is), a square of the icons' size at its box's top left.
+// In a mirrored ui the square goes to the box's other side and the glyph
+// is not flipped, as text's are not (CX_TOOLKIT.md §10). Nothing without
+// the ui's icons, or for a name they do not hold.
+fn tk_draw_icon(ui: *tk_ui, n: *tk_node, c: *ds_rect) -> void {
+    let t: *tk_icons = ui.icons;
+    if (t == (0 as *tk_icons) || n.icon == TK_NONE) { return; }
+    let b: *rs_bitmap = 0 as *rs_bitmap;
+    if (tk_icon_glyph(t, &ui.arena[n.icon], &b) != 0) { return; }
+    let s: i32 = t.ppem as i32;
+    let x: i32 = n.dx as i32;
+    let cl: ds_rect;
+    ds_rect_set(&cl, c.x, c.y, c.w, c.h);
+    let was: u32 = ui.mirror;
+    if (was == 1) {
+        let w: i32 = ui.canvas.width as i32;
+        x = w - x - s;
+        let cx: i32 = tk_imax(w - (c.x as i32) - (c.w as i32), 0);
+        ds_rect_set(&cl, cx as u32, c.y, c.w, c.h);
+        ui.mirror = 0;
+    }
+    tk_glyph_cov(ui, &cl, x, (n.dy as i32) + s, b, tk_text_colour(ui, n));
+    ui.mirror = was;
 }
 
 fn tk_draw_textgrid(ui: *tk_ui, i: u32, c: *ds_rect) -> void {

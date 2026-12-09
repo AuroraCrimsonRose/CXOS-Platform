@@ -1616,9 +1616,13 @@ language work in `language/CX_X_PLAN.md`.
      (2026-12-09): Carbon vendored, the names section in XFNT v2 checked on
      both sides, `cxk icons build` and `os/icons/icons.tsv` (155 names),
      `cxicons.xfnt` in the image (`system/CX_ICONS.md` §4 item 1; 366
-     self-tests). **a′5b** next: displayd hands clients the icon face, the
-     toolkit draws an icon by name, tinted, at 16 px from the small glyph,
-     and the gallery shows them.
+     self-tests). **a′5b done** (2026-12-09): displayd hands clients
+     `cxicons` in spawn slot 9 (`tk_win_icons`), the toolkit's `TK_ICON`
+     draws an icon by name (`tk_set_icon`), tinted as its text, Carbon's
+     16 px glyph at 16 device pixels, and the gallery shows eight
+     (`system/CX_TOOLKIT.md` §4; 367 self-tests). **a′5c** next: the
+     toolkit's own symbols (check, chevrons, close) as icons, and icons in
+     buttons and menu items.
    - **2.8b, the terminal** (`os/apps`): a window with the text grid; the
      shell runs under it with its standard input and output as pipes. The
      shell today takes the keyboard (`GRANT_INPUT`) when it has no stdin

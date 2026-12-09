@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/icon_tests.xfxn - x tests: the toolkit's symbolic icons (2.8a′5b).
+// Aurora Tejeda / CATX Systems
+// Threads: one, the x test's.
+//
+// 8400-8499 icons drawn by name: the handle, its sizes and its choice of
+//           glyph, tk_set_icon's refusals, a TK_ICON drawn pixel for pixel
+//           as rs_draw draws its glyph (small at 16 px, scalable at 32),
+//           tinted as text, mirrored, kept through a new locale
+//
+// What is drawn is held to rs_draw (std/raster.xfxn, itself held to the C#
+// oracle by RasterDiff), never to the glyph cache the toolkit draws from:
+// the canvas with the icon must be the canvas without it, with the glyph's
+// coverage laid over in the widget's colour, and nothing else changed.
+
+import "toolkit_tests.xfxn";
+import "fontfile.xfxn";
+
+global ih_face: of_face;
+global ih_text: of_face;
+global ih_icons: tk_icons;
+global ih_ui: tk_ui;
+
+const IH_W: u32 = 80;
+const IH_H: u32 = 56;
+global ih_bg: [4480]u32;            // IH_W x IH_H: the canvas without the icon
+global ih_want: [4480]u32;          // and what it must be with it
+
+fn ih_down(rc: i32) -> i32 {
+    tk_set_icons(&ih_ui, 0 as *tk_icons);
+    tk_free(&ih_ui);
+    tk_icons_free(&ih_icons);
+    of_free(&ih_face);
+    return rc;
+}
+
+// Every pixel drawn again.
+fn ih_paint() -> void {
+    tk_damage_all(&ih_ui);
+    let d: ds_damage;
+    tk_paint(&ih_ui, &d);
+}
+
+// The canvas into ih_bg and ih_want.
+fn ih_keep() -> void {
+    let y: u32 = 0;
+    while (y < IH_H) {
+        let row: *u32 = ds_row(&ih_ui.canvas, y);
+        let x: u32 = 0;
+        while (x < IH_W) { ih_bg[y * IH_W + x] = row[x]; ih_want[y * IH_W + x] = row[x]; x = x + 1; }
+        y = y + 1;
+    }
+}
+
+// Glyph g at ppem over ih_want in argb, the em's square from (x, y): its
+// baseline at y + ppem. 0, or 1 if it would not draw.
+fn ih_expect(g: u32, ppem: u32, x: i32, y: i32, argb: u32) -> i32 {
+    let b: rs_bitmap;
+    if (rs_draw(&ih_face, g, ppem, &b) != 0) { return 1; }
+    let gx: i32 = x + b.left;
+    let gy: i32 = y + (ppem as i32) + b.top;
+    let r: u32 = 0;
+    while (r < b.height) {
+        let c: u32 = 0;
+        while (c < b.width) {
+            let px: i32 = gx + (c as i32);
+            let py: i32 = gy + (r as i32);
+            let a: u32 = b.cov[r * b.width + c] as u32;
+            if (a != 0 && px >= 0 && px < (IH_W as i32) && py >= 0 && py < (IH_H as i32)) {
+                let at: u32 = (py as u32) * IH_W + (px as u32);
+                if (a == 255 && (argb >> 24) == 255) { ih_want[at] = argb; }
+                else { ih_want[at] = ds_over(ds_fade(argb, a), ih_want[at]); }
+            }
+            c = c + 1;
+        }
+        r = r + 1;
+    }
+    rs_release(&b);
+    return 0;
+}
+
+// The canvas against ih_want: 0; 1 at the first pixel that differs; 2 if
+// nothing was drawn over ih_bg, which would prove nothing.
+fn ih_same() -> i32 {
+    let inked: u32 = 0;
+    let y: u32 = 0;
+    while (y < IH_H) {
+        let row: *u32 = ds_row(&ih_ui.canvas, y);
+        let x: u32 = 0;
+        while (x < IH_W) {
+            if (row[x] != ih_want[y * IH_W + x]) { return 1; }
+            if (row[x] != ih_bg[y * IH_W + x]) { inked = 1; }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    if (inked == 0) { return 2; }
+    return 0;
+}
+
+// 0 if the canvas is still exactly ih_bg (nothing drawn), else 1.
+fn ih_blank() -> i32 {
+    let y: u32 = 0;
+    while (y < IH_H) {
+        let row: *u32 = ds_row(&ih_ui.canvas, y);
+        let x: u32 = 0;
+        while (x < IH_W) { if (row[x] != ih_bg[y * IH_W + x]) { return 1; } x = x + 1; }
+        y = y + 1;
+    }
+    return 0;
+}
+
+// Icon id drawn against glyph g at the ui's size, from its box's top left
+// (mirrored: from the box's other side), in argb: 0, or a step (1-9).
+fn ih_check(id: u32, g: u32, argb: u32) -> i32 {
+    let i: u32 = tk_index(&ih_ui, id);
+    let name: u32 = ih_ui.node[i].icon;
+    // the canvas without the icon, then with it
+    ih_ui.node[i].icon = TK_NONE;
+    ih_paint();
+    ih_keep();
+    ih_ui.node[i].icon = name;
+    ih_paint();
+    let r: ds_rect;
+    if (tk_box_of(&ih_ui, id, &r) != 0) { return 1; }
+    let s: u32 = ih_icons.ppem;
+    if (r.w != s || r.h != s) { return 2; }      // the box is the icon's square
+    let x: i32 = r.x as i32;
+    if (ih_ui.mirror == 1) { x = (IH_W as i32) - x - (s as i32); }
+    if (ih_expect(g, s, x, r.y as i32, argb) != 0) { return 3; }
+    let rc: i32 = ih_same();
+    if (rc != 0) { return 3 + rc; }
+    return 0;
+}
+
+fn ih_icons_t(arg: u64) -> i32 {
+    // the handle: only a face with names, sized for the scale
+    if (of_load(&ih_text, "cxsans") != 0) { return 8400; }
+    let rc: i32 = tk_icons_init(&ih_icons, &ih_text, 4);
+    of_free(&ih_text);
+    if (rc != E_INVALID_ARGS) { return 8401; }
+    if (tk_icons_init(&ih_icons, 0 as *of_face, 4) != E_INVALID_ARGS) { return 8402; }
+    if (of_load(&ih_face, "cxicons") != 0) { return 8403; }
+    if (tk_icons_init(&ih_icons, &ih_face, 4) != 0 || ih_icons.ppem != 16) { of_free(&ih_face); return 8404; }
+
+    // the glyph for a name: the small one at 16 px alone, where there is one
+    let small: u32 = 0;
+    let search: u32 = of_named(&ih_face, "system-search", &small);
+    let search16: u32 = small;
+    let copy: u32 = of_named(&ih_face, "edit-copy", &small);
+    if (search == 0 || search16 == 0 || search16 == search || copy == 0 || small != 0) { tk_icons_free(&ih_icons); of_free(&ih_face); return 8405; }
+    if (tk_icon_find(&ih_icons, "system-search") != search16) { tk_icons_free(&ih_icons); of_free(&ih_face); return 8406; }
+    if (tk_icon_find(&ih_icons, "edit-copy") != copy) { tk_icons_free(&ih_icons); of_free(&ih_face); return 8407; }
+    let b: *rs_bitmap = 0 as *rs_bitmap;
+    if (tk_icon_find(&ih_icons, "no-such-icon") != 0 || tk_icon_glyph(&ih_icons, "no-such-icon", &b) != E_NOT_FOUND) { tk_icons_free(&ih_icons); of_free(&ih_face); return 8408; }
+    tk_icons_scale(&ih_icons, 6);
+    if (ih_icons.ppem != 24 || tk_icon_find(&ih_icons, "system-search") != search) { tk_icons_free(&ih_icons); of_free(&ih_face); return 8409; }
+    tk_icons_scale(&ih_icons, 8);
+    if (ih_icons.ppem != 32 || tk_icon_find(&ih_icons, "system-search") != search) { tk_icons_free(&ih_icons); of_free(&ih_face); return 8410; }
+
+    // a ui: its icons follow its scale
+    tk_init(&ih_ui, 4, 0 as *ds_font);
+    tk_set_icons(&ih_ui, &ih_icons);
+    if (ih_icons.ppem != 16) { return ih_down(8411); }
+    let root: u32 = tk_root(&ih_ui);
+    tk_set_spacing(&ih_ui, root, 1, 1);
+    let lbl: u32 = tk_add(&ih_ui, root, TK_LABEL, "x");
+    let id: u32 = tk_add(&ih_ui, root, TK_ICON, "Search");
+    if (lbl == 0 || id == 0 || tk_role(&ih_ui, id) != TK_ROLE_IMAGE) { return ih_down(8412); }
+
+    // what tk_set_icon refuses: no widget, no name, a name past the field
+    if (tk_set_icon(&ih_ui, 0, "edit-copy") != E_INVALID_ARGS) { return ih_down(8413); }
+    if (tk_set_icon(&ih_ui, id, "") != E_INVALID_ARGS || tk_set_icon(&ih_ui, id, 0 as *u8) != E_INVALID_ARGS) { return ih_down(8414); }
+    if (tk_set_icon(&ih_ui, id, "abcdefghijklmnopqrstuvwxyz-0123456789") != E_INVALID_ARGS) { return ih_down(8415); }
+    if (tk_set_icon(&ih_ui, id, "abcdefghijklmnopqrstuvwxyz-012345678") != 0) { return ih_down(8416); }
+    if (tk_size(&ih_ui, IH_W, IH_H) != 0) { return ih_down(8417); }
+
+    // a name the face lacks draws nothing
+    rc = ih_check(id, 0, 0);
+    if (rc != 3 + 2) { return ih_down(8418); }
+
+    // at 100 %: system-search's 16 px drawing, in the text's colour
+    if (tk_set_icon(&ih_ui, id, "system-search") != 0) { return ih_down(8419); }
+    rc = ih_check(id, search16, ih_ui.theme.text);
+    if (rc != 0) { return ih_down(8420 + rc); }
+    // an icon with no small drawing is the scalable one at 16
+    tk_set_icon(&ih_ui, id, "edit-copy");
+    rc = ih_check(id, copy, ih_ui.theme.text);
+    if (rc != 0) { return ih_down(8430 + rc); }
+    // muted and disabled, as text is
+    tk_set_flags(&ih_ui, id, TK_F_DISABLED, 0);
+    rc = ih_check(id, copy, ih_ui.theme.off_text);
+    if (rc != 0) { return ih_down(8440 + rc); }
+    tk_set_flags(&ih_ui, id, TK_F_MUTED, TK_F_DISABLED);
+    rc = ih_check(id, copy, ih_ui.theme.muted);
+    if (rc != 0) { return ih_down(8450 + rc); }
+    tk_set_flags(&ih_ui, id, 0, TK_F_MUTED);
+
+    // mirrored: the square at the box's other side, the glyph unflipped
+    tk_set_icon(&ih_ui, id, "system-search");
+    tk_set_mirror(&ih_ui, 1);
+    rc = ih_check(id, search16, ih_ui.theme.text);
+    tk_set_mirror(&ih_ui, 0);
+    if (rc != 0) { return ih_down(8460 + rc); }
+
+    // a new locale rebuilds the arena: the icon's name goes with it, and
+    // text stored after it lands where the old copy was
+    tk_set_locale(&ih_ui, 0 as *lc_table, 0 as *lc_table);
+    if (tk_set_text(&ih_ui, lbl, "................................................................................................................................................................") != 0) { return ih_down(8478); }
+    rc = ih_check(id, search16, ih_ui.theme.text);
+    if (rc != 0) { return ih_down(8470 + rc); }
+
+    // at 200 %: the scalable glyph at 32 px, the box 32 square
+    tk_set_scale(&ih_ui, 8);
+    if (ih_icons.ppem != 32) { return ih_down(8480); }
+    rc = ih_check(id, search, ih_ui.theme.text);
+    if (rc != 0) { return ih_down(8480 + rc); }
+
+    // the ui's icons taken away: nothing drawn, and given back: drawn
+    tk_set_icons(&ih_ui, 0 as *tk_icons);
+    ih_paint();
+    ih_keep();
+    tk_set_icons(&ih_ui, &ih_icons);
+    ih_paint();
+    if (ih_blank() == 0) { return ih_down(8490); }
+    tk_set_icons(&ih_ui, 0 as *tk_icons);
+    ih_paint();
+    if (ih_blank() != 0) { return ih_down(8491); }
+    return ih_down(0);
+}

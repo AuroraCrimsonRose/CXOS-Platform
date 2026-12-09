@@ -110,6 +110,21 @@ family in /System/Fonts) and `scale` (100–400 in steps of 25). The
 shell's `ui` command shows these settings and changes them. A change
 reaches the windows started after it.
 
+**2.8a′5b, as built (2026-12-09): icons.** A `TK_ICON` widget shows a
+symbolic icon (`CX_ICONS.md` §2) named with `tk_set_icon` (`document-save`,
+from `os/icons/icons.tsv`); its text is what it is called, a message key
+like any other. It is a square of `TK_ICON_SIZE` (16) logical units, its
+glyph filling the em, tinted with its text's colour (muted and disabled
+as text). The ui draws icons once `tk_set_icons` gives it a `tk_icons`
+(`toolkit_font.xfxn`: the face and a glyph cache at the ui's scale, which
+`tk_set_scale` resizes). At exactly 16 device pixels a name's hand-tuned
+16 px glyph is drawn where Carbon has one; every other size scales the
+32 px drawing. A mirrored ui moves the square, never flips the glyph, as
+with text (§10); directional icons (`go-next`) are not yet swapped in
+right-to-left. A window gets the icons with `tk_win_icons`, which maps
+the face displayd puts in spawn slot 9 (`WIN_ICONS_SLOT`, always
+`cxicons`). A name the face lacks, or a ui with no icons, draws nothing.
+
 ## 5. Layout
 
 Two passes over the tree, each a plain walk:

@@ -36,6 +36,9 @@ const WIN_FACE_BOLD_SLOT: u32 = 7;
 const WIN_UI_SLOT: u32 = 8;
 const WIN_UI_VERSION: u32 = 1;
 const WIN_UI_BYTES: u32 = 4096;
+// the symbolic icons (2.8a′5b): cxicons, an XFNT v2 face with names, in a
+// memory object to map read-only and check (of_map), as the faces are
+const WIN_ICONS_SLOT: u32 = 9;
 
 const DS_OP_WINDOW_NEW: u32 = 1;   // w, h, flags, title; handles: the two buffers
 const DS_OP_COMMIT: u32 = 2;       // win, buffer, nrects, rects; handle: the lease
