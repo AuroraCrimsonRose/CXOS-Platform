@@ -25,8 +25,8 @@ gives the boot's total, its X tests (names starting `x: `) and its kernel
 tests.
 
 **Deadlines.** Each ring-3 test has its own guest-time limit, the third
-argument of `test_run` in `os/apps/xtest.xfxn` (the gallery's is 450 s today,
-raised while it was slow). `cxk verify-boot -t <seconds>` is the host-time
+argument of `test_run` in `os/apps/xtest.xfxn` (the gallery's 300 s, back
+down from 450 s). `cxk verify-boot -t <seconds>` is the host-time
 limit on the whole boot.
 
 ## 2. Where it stands
@@ -81,8 +81,10 @@ In order (roadmap 2.8a′4b, then a′4c):
    ~0.3% (Aurora, 2026-12-09). The bitmap and the manifest are already
    held in RAM. On the rig, where a disk seeks, it may be worth it.
 3. **Font faces checked once** and **the blend without divisions** (done).
-4. **The deadlines brought back down:** 1500 s for the boot and `-t 1800`,
-   and the gallery's 450 s down with them.
+4. **The deadlines brought back down** (done): the x-test runner 1500 s
+   to 1000 s guest (its tests take 483 s), the gallery 450 s to 300 s (it
+   takes 116 s); a full boot takes about two minutes of host time, so
+   `verify-boot -t 600` is ample where `-t 1800` was needed.
 5. **The X compiler's code** (a′4c): a register report with a committed
    baseline first, then linear-scan allocation and the simple optimisations
    (`language/CX_X_CODEGEN.md`).

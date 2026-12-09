@@ -1,0 +1,33 @@
+# Step 2.8a′4b, the deadlines brought back down after the speed-ups: the
+# x-test runner's 1000 s (kernel/ktest_loader.c) and the gallery's 300 s
+# (os/apps/xtest.xfxn). Each sabotage sets one below what it bounds, so the
+# limit is seen to be enforced. Format: docs/devkit/CX_CXK_PLAN.md,
+# "cxk test sabotage".
+
+[gallery-budget-short]
+# 100 s for a test that takes ~116 s guest: the runner stops at it as a
+# hang (exit 200), and its own test fails at step 3
+expect = x: gallery: the window holds what was drawn
+expect = x tests: the runner ran cleanly @ step 3
+narrow = yes
+edit = os/apps/xtest.xfxn
+<<<
+    test_run("gallery: the window holds what was drawn", gx_gallery,                300000);
+===
+    test_run("gallery: the window holds what was drawn", gx_gallery,                100000);
+>>>
+
+[runner-deadline-short]
+# 300 s for x tests that take ~483 s guest: the runner is cut off and the
+# tests it had not reached are reported not run, and the runner's own
+# test fails at step 2, its deadline
+expect = x: *
+expect = x tests: the runner ran cleanly @ step 2
+# not narrowed: a boot of the x tests alone hit a user-thread fault (FS
+# base not the thread's block) in 2 of 3 runs, 2026-12-09, open bug
+edit = kernel/ktest_loader.c
+<<<
+    uint64_t deadline = timer_now_ns() + 1000000 * TIMER_NS_PER_TICK;
+===
+    uint64_t deadline = timer_now_ns() + 300000 * TIMER_NS_PER_TICK;
+>>>
