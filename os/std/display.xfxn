@@ -250,32 +250,33 @@ fn ds_fill(s: *ds_surface, x: u32, y: u32, w: u32, h: u32, argb: u32) -> void {
     }
 }
 
-// One channel of source-over: s + d * (255 - sa) / 255, rounded.
-fn ds_over_ch(s: u32, d: u32, inv: u32) -> u32 {
-    return s + (d * inv + 127) / 255;
+// Each channel of a premultiplied pixel times k/255, rounded: round(c * k /
+// 255) for c, k <= 255, as (c * k + 127) / 255 gives it, with no division.
+// The channels go to the 16-bit lanes of one u64 (B and R from bits 0 and 16,
+// G and A from 8 and 24 moved up 24) and are multiplied at once; each lane's
+// t = c * k + 128 is divided by 255 as (t + (t >> 8)) >> 8, exact for t
+// below 65536. No lane reaches 65536, so none carries into the next.
+fn ds_scale(p: u32, k: u32) -> u32 {
+    let x: u64 = ((p as u64) | ((p as u64) << 24)) & 0x00FF00FF00FF00FF;
+    x = x * (k as u64) + 0x0080008000800080;
+    x = ((x + ((x >> 8) & 0x00FF00FF00FF00FF)) >> 8) & 0x00FF00FF00FF00FF;
+    return (x | (x >> 24)) as u32;
 }
 
-// src over dst, both premultiplied 0xAARRGGBB.
+// src over dst, both premultiplied 0xAARRGGBB: s + d * (255 - sa) / 255 a
+// channel, rounded. A src channel above src's alpha (not premultiplied)
+// carries into the next channel.
 fn ds_over(src: u32, dst: u32) -> u32 {
     let sa: u32 = src >> 24;
     if (sa == 255) { return src; }
     if (src == 0) { return dst; }
-    let inv: u32 = 255 - sa;
-    let a: u32 = ds_over_ch(sa, dst >> 24, inv);
-    let r: u32 = ds_over_ch((src >> 16) & 255, (dst >> 16) & 255, inv);
-    let g: u32 = ds_over_ch((src >> 8) & 255, (dst >> 8) & 255, inv);
-    let b: u32 = ds_over_ch(src & 255, dst & 255, inv);
-    return (a << 24) | (r << 16) | (g << 8) | b;
+    return src + ds_scale(dst, 255 - sa);
 }
 
 // A premultiplied pixel at an opacity of alpha/255.
 fn ds_fade(p: u32, alpha: u32) -> u32 {
     if (alpha == 255) { return p; }
-    let a: u32 = (((p >> 24) & 255) * alpha + 127) / 255;
-    let r: u32 = (((p >> 16) & 255) * alpha + 127) / 255;
-    let g: u32 = (((p >> 8) & 255) * alpha + 127) / 255;
-    let b: u32 = ((p & 255) * alpha + 127) / 255;
-    return (a << 24) | (r << 16) | (g << 8) | b;
+    return ds_scale(p, alpha);
 }
 
 // ---- text ----

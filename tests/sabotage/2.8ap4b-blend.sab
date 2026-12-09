@@ -1,0 +1,56 @@
+# Step 2.8a′4b, the blend without divisions: ds_over and ds_fade
+# (os/std/display.xfxn) scale the four channels in the 16-bit lanes of one
+# u64. Each sabotage breaks one part of the lane arithmetic and must turn
+# red the blend's x test at the step predicted by a host model of the same
+# code. All land in the same test, so each boots alone. Format:
+# docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[scale-no-correction]
+# t >> 8 in place of (t + (t >> 8)) >> 8: divides by 256, off by one in
+# some rounding cases. The three fixed cases still pass; only the sweep
+# against the division catches it.
+expect = x: display: source-over, premultiplied @ step 73
+narrow = yes
+edit = os/std/display.xfxn
+<<<
+    x = ((x + ((x >> 8) & 0x00FF00FF00FF00FF)) >> 8) & 0x00FF00FF00FF00FF;
+===
+    x = (x >> 8) & 0x00FF00FF00FF00FF;
+>>>
+
+[scale-no-round]
+# the + 128 a lane dropped: truncates in place of rounding
+expect = x: display: source-over, premultiplied @ step 70
+narrow = yes
+edit = os/std/display.xfxn
+<<<
+    x = x * (k as u64) + 0x0080008000800080;
+===
+    x = x * (k as u64);
+>>>
+
+[scale-lanes-unmasked]
+# the channels spread without the lane mask: G and A leak into the lanes
+# of R and B
+expect = x: display: source-over, premultiplied @ step 70
+narrow = yes
+edit = os/std/display.xfxn
+<<<
+    let x: u64 = ((p as u64) | ((p as u64) << 24)) & 0x00FF00FF00FF00FF;
+===
+    let x: u64 = (p as u64) | ((p as u64) << 24);
+>>>
+
+[fade-skips-near-opaque]
+# ds_fade passes 254 through as if opaque; ds_over never fades, so only
+# the fade sweep sees it
+expect = x: display: source-over, premultiplied @ step 74
+narrow = yes
+edit = os/std/display.xfxn
+<<<
+    if (alpha == 255) { return p; }
+    return ds_scale(p, alpha);
+===
+    if (alpha >= 254) { return p; }
+    return ds_scale(p, alpha);
+>>>
