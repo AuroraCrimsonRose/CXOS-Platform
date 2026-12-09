@@ -2471,8 +2471,9 @@ static int t_storage_lock(void) {
     storage_unlock();
     if (!held2 || !held1 || storage_held()) return smp_fail("storage lock: step ", 0, 4);
 #if CXK_LOCK_CHECK
-    /* Only the outer take is in the lock order: under a test lock of its
-       rank, one CXFS call is one failure, the inner takes none. */
+    /* Only the outer take and the last give back are in the lock order
+       (each takes the line's spinlock, rmutex.c): under a test lock of its
+       rank, one CXFS call is two failures, the inner takes none. */
     static spinlock_t lk_rank = SPINLOCK_INIT(LR_STORAGE);
     uint32_t n = 0;
     lockorder_test_arm();
@@ -2482,8 +2483,48 @@ static int t_storage_lock(void) {
     storage_unlock();
     spin_unlock(&lk_rank, f);
     uint32_t code = lockorder_test_disarm(&n);
-    if (code != LO_ORDER || n != 1) return smp_fail("storage lock: step ", 0, 5);
+    if (code != LO_ORDER || n != 2) return smp_fail("storage lock: step ", 0, 5);
 #endif
+    return 1;
+}
+
+/* 2.8a′4b: the storage lock sleeps (sync/rmutex.h). Held by this thread
+   while it sleeps: a thread made on its CPU runs meanwhile, and its take
+   waits, blocked, in line - the holder is a thread, not the CPU, so the
+   take is not "already its own" - until the lock is given back, which
+   hands it over. On one CPU too. */
+static volatile uint32_t sl_state;
+static void sl_thread(void) {
+    sl_state = 1;
+    storage_lock();
+    sl_state = 2;
+    int held = storage_held();
+    storage_unlock();
+    sl_state = held && !storage_held() ? 3 : 4;
+}
+
+static int t_storage_sleeps(void) {
+    uint32_t n0 = sched_thread_count();
+    uint32_t w0 = storage_waits();
+    sl_state = 0;
+    storage_lock();
+    int id = thread_create_on("storage-sleeper", sl_thread, 1u << cpu_this()->index);
+    for (int i = 0; i < 100 && sl_state < 1; i++) thread_sleep_ms(2);
+    thread_sleep_ms(10);                    /* time to reach its take */
+    uint32_t mid = sl_state;
+    int blocked = id >= 0 && thread_is_blocked(id);
+    int held = storage_held();
+    storage_unlock();
+    for (int i = 0; i < 500 && sl_state < 3; i++) thread_sleep_ms(2);
+    int step = 0;
+    if (id < 0)                            step = 1;
+    else if (mid != 1)                     step = 2;   /* never ran, or got through */
+    else if (!blocked)                     step = 3;   /* waiting, but not blocked */
+    else if (!held)                        step = 4;   /* the sleep lost the lock */
+    else if (sl_state != 3)                step = 5;   /* never handed it, or not its own */
+    else if (storage_waits() < w0 + 1)     step = 6;
+    if (!smp_reaped(n0) && !step)          step = 7;
+    if (step) return smp_fail("storage lock sleeps: step ", 0, step);
     return 1;
 }
 
@@ -2829,6 +2870,7 @@ static const struct ktest_arch_case cases[] = {
     { "a thread raised takes a busy AP at once",           t_sched_outrank_ap },
     { "an affinity changed moves a running thread",        t_sched_affinity_moves },
     { "the storage lock keeps another CPU out, recursive", t_storage_lock },
+    { "the storage lock sleeps: its holder, and a taker in line", t_storage_sleeps },
     { "the log lock keeps another CPU out; the ring whole", t_log_lock },
     { "sysfile's files lock keeps another CPU out",      t_files_lock },
     { "the wall clock's CMOS reads take their lock",    t_cmos_lock },

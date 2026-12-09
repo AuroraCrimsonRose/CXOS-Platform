@@ -60,6 +60,10 @@ int ata_dma_mode_selected(uint8_t drive);
 
 /* DMA transfers that failed and were done again by PIO since boot. */
 unsigned ata_dma_failures(void);
+/* DMA transfers since boot by how they were waited for: woken by the
+   channel's interrupt, asleep and ended without it (a lost interrupt: the
+   timer's wake), and polled (no block could switch away). */
+void ata_dma_waits(unsigned *woken, unsigned *late, unsigned *polled);
 
 /* ata_read by programmed I/O whatever the drive's mode, for the self-test
    that holds the DMA path to it. The caller holds the storage lock. */

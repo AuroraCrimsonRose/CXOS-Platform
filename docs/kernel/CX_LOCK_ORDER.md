@@ -43,7 +43,7 @@ cache registry `ocache-slots` under a cache's own lock.
 
 | Rank | Lock | Taken under it (seen at boot) |
 |---|---|---|
-| `LR_STORAGE` | `storage/hardware/disk.c` `storage` (1.9e3): CXFS and every disk transfer; CPU-recursive (`sync/rspin.h`) | htab, pids, sysfile, ocache, log (a syscall's file handles, a file closed, a line) |
+| `LR_STORAGE` | `storage/hardware/disk.c` `storage` (1.9e3): CXFS and every disk transfer; recursive, held by a thread and sleeping (`sync/rmutex.h`, 2.8a′4b) | htab, pids, sysfile, ocache, log (a syscall's file handles, a file closed, a line) |
 | `LR_IPC` | `cpu/ipc.c` `ipc_lock` | htab, kwait, sched, ocache, ocache-slots, heap, pagedb (`ep_create` counts and makes under it) |
 | `LR_FUTEX` | `cpu/futex.c` `futex_lock` | vmregion (its key again, after the read: 2.2), pids (a user copy's demand fault), sched |
 | `LR_HTAB` | `object/htab.c`, per handle table | sysfile (a handle closed: `of_destroy`) |
@@ -83,11 +83,14 @@ it shows up as a panic. The lock-order self-test's own locks are ranked as
 real ones and appear there too (`heap > ocache` is its heap-ranked lock
 held over `heap_allocs_live`, not a nesting in the heap).
 
-The two CPU-recursive locks (1.9e3, `sync/rspin.h`) are spinlocks with an
-owner and a depth, as Serenity's `Mutex::lock` counts `m_times_locked` and
+The two recursive locks have an owner and a depth (the log lock a
+CPU-recursive spinlock, `sync/rspin.h`, 1.9e3; the storage lock since 2.8a′4b
+a thread-held lock that sleeps, `sync/rmutex.h`, so a disk driver can block
+for its interrupt under it, and a taker that finds it held blocks in line), as Serenity's `Mutex::lock` counts `m_times_locked` and
 Haiku's `recursive_lock_lock` its `recursion`: a CXFS call makes CXFS calls,
 and a line is made of console calls. Only the outermost take is in the
-order; the inner ones only count. Each is broken, never waited for, by a
+order, with the storage lock's last give back (it takes the line's
+spinlock to hand the lock on); the inner ones only count. Each is broken, never waited for, by a
 panic (`storage_break`, `log_break` in `panic_begin`): a CPU that held one
 when another panicked would keep the crash record and the screen from
 being written.

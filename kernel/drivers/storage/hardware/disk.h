@@ -185,19 +185,26 @@ const struct disk *disk_find_by_name(const char *name);
  * registers and buffers, CXFS's block buffers and its `vol`, and a file
  * syscall's look-then-change all count on being the only one inside. Every
  * disk_read, disk_write and disk_flush takes it, every public CXFS call
- * takes it, and the file syscalls hold it across the whole call. It is a
- * CPU-recursive spinlock (sync/rspin.h): those calls call each other, and
- * nothing under it blocks (the drivers poll). Outermost in the lock order
- * (LR_STORAGE): a CXFS read copies into user memory, whose fault takes the
- * address space's lock, and a close goes through the handle table.
- * Never held across a block: SYS_FILE_LOCK's wait gives it back first.
+ * takes it, and the file syscalls hold it across the whole call. A
+ * recursive lock held by a thread, that sleeps (sync/rmutex.h, 2.8a′4b):
+ * those calls call each other, and a driver under it may block for its
+ * device's interrupt (ATA DMA), letting other threads run on its CPU;
+ * one that finds it taken blocks in line. Interrupts stay off while it is
+ * held, as when it spun. Outermost in the lock order (LR_STORAGE), and so
+ * never taken with a spinlock held: a CXFS read copies into user memory,
+ * whose fault takes the address space's lock, and a close goes through
+ * the handle table; neither is held across a disk transfer.
+ * Held across a device's wait, never across one for another thread:
+ * SYS_FILE_LOCK's wait gives it back first.
  * One per volume and one per controller wait for the VFS (Phase 3).
  * storage_break is the crash path's: the record goes to disk whatever the
  * lock's state. */
 void storage_lock(void);
 void storage_unlock(void);
-int  storage_held(void);     /* by this CPU */
+int  storage_held(void);     /* by the current thread */
+uint32_t storage_waits(void); /* takes that found it held and blocked in line */
 void storage_break(void);
+int  storage_may_block(void);  /* a driver may block for its device now (rmutex.h) */
 
 /* The storage lock for the rest of the enclosing block, given back on every
    way out of it (clang's cleanup attribute), so no early return can leave it

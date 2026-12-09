@@ -26,6 +26,8 @@
 #include "arch/paging.h"
 #include "string.h"
 #include "memman/dma.h"
+#include "cpu/sched.h"
+#include "arch/irq.h"
 
 /* each channel's eight command-block registers, at the legacy ports. A PCI IDE
    controller in native mode names its own in its BARs; only these windows
@@ -239,8 +241,14 @@ uint32_t ata_sectors(uint8_t drive) {
  * One transfer: the table and direction set, the drive given READ DMA or
  * WRITE DMA, the engine started; done when the channel raises its interrupt
  * bit or goes inactive with the drive no longer busy; then the engine is
- * stopped and both statuses read. It is waited for by polling, as the PIO
- * path is; the channel's interrupt is left to a later step.
+ * stopped and both statuses read.
+ *
+ * It is waited for by the channel's interrupt (IRQ 14 or 15 in compatibility
+ * mode; Haiku's ata_adapter.cpp inthand): the thread blocks, its CPU free
+ * for others, and the handler wakes it. That needs the storage lock to be
+ * one that sleeps (sync/rmutex.h): it is held across the wait. Where no
+ * block can switch away (before the scheduler, the crash path, a caller
+ * without the lock) it polls, as the PIO path does.
  *
  * The data goes through a 64 KB bounce buffer per channel, below 4 GB and
  * physically contiguous, as AHCI's does: a caller's buffer is virtually
@@ -287,6 +295,35 @@ unsigned ata_prd_build(uint32_t phys, uint32_t bytes, struct ata_prd *out, unsig
     return n;
 }
 
+/* The interrupt wait, per channel: the thread blocked on its transfer (-1
+   none), whether the interrupt came during it, and whether the channel's
+   line is routed to ata_irq. Counted: transfers ended by the interrupt's
+   wake, ended asleep without it (a timer's wake: the interrupt lost), and
+   waited by polling. */
+static volatile int32_t  irq_waiter[2] = { -1, -1 };
+static volatile uint32_t irq_seen[2];
+static int               irq_on[2];
+static unsigned          dma_woken, dma_late, dma_polled;
+
+void ata_dma_waits(unsigned *woken, unsigned *late, unsigned *polled) {
+    *woken = dma_woken; *late = dma_late; *polled = dma_polled;
+}
+
+/* The channel raised its interrupt: the drive's, through the bus-master
+   status. Reading the drive's status acknowledges it whoever asked, a PIO
+   command included: an edge-triggered line left asserted gives no next
+   edge. The status bits themselves are ata_dma's to read and clear. */
+static void ata_irq(unsigned c) {
+    uint8_t s = iowin_read8(&bm_win[c], REG_BM_STATUS);
+    (void)iowin_read8(&chan[c], REG_STATUS);
+    if (!(s & BM_ST_IRQ)) return;
+    __atomic_store_n(&irq_seen[c], 1u, __ATOMIC_RELEASE);
+    int32_t t = __atomic_load_n(&irq_waiter[c], __ATOMIC_ACQUIRE);
+    if (t >= 0) thread_unblock(t);
+}
+static void ata_irq14(struct registers *r) { (void)r; ata_irq(0); }
+static void ata_irq15(struct registers *r) { (void)r; ata_irq(1); }
+
 int ata_dma_used(uint8_t drive) {
     if (drive >= ATA_DRIVE_COUNT || !drive_present[drive]) return 0;
     return drive_dma[drive] && !drive_dma_off[drive] && bm_ok[drive < 2 ? 0 : 1];
@@ -309,6 +346,14 @@ static int ata_dma(uint8_t drive, uint32_t lba, uint8_t count, int to_mem) {
 
     int r = ata_wait_busy(ch);
     if (r != DISK_OK) return r;
+    /* Asleep for the interrupt where a block can switch away; named the
+       waiter before the start, so an interrupt at once finds it. */
+    int sleep = irq_on[c] && storage_may_block();
+    int me = thread_current_id();
+    if (sleep) {
+        __atomic_store_n(&irq_seen[c], 0u, __ATOMIC_RELAXED);
+        __atomic_store_n(&irq_waiter[c], me, __ATOMIC_RELEASE);
+    }
     iowin_write32(bm, REG_BM_PRDT, prdt_phys[c]);
     iowin_write8(bm, REG_BM_STATUS, iowin_read8(bm, REG_BM_STATUS) | BM_ST_ERROR | BM_ST_IRQ);
     uint8_t dir = to_mem ? BM_CMD_TO_MEM : 0;
@@ -324,12 +369,30 @@ static int ata_dma(uint8_t drive, uint32_t lba, uint8_t count, int to_mem) {
 
     struct timeout to;
     timer_timeout_start(&to, ATA_TIMEOUT_MS);
+    uint64_t deadline = timer_now_ns() + (uint64_t)ATA_TIMEOUT_MS * TIMER_NS_PER_TICK;
     int timed_out = 0;
     for (;;) {
         uint8_t s = iowin_read8(bm, REG_BM_STATUS);
         if (s & (BM_ST_IRQ | BM_ST_ERROR)) break;
         if (!(s & BM_ST_ACTIVE) && !(iowin_read8(ch, REG_STATUS) & ATA_SR_BSY)) break;
         if (timer_timeout_expired(&to)) { timed_out = 1; break; }
+        if (sleep) {
+            /* Not cut short by a kill: the engine writes this memory until
+               it is stopped. An interrupt between the look above and the
+               block found the thread still running; it wakes itself. */
+            thread_block_prepare_hard(deadline);
+            if (__atomic_load_n(&irq_seen[c], __ATOMIC_ACQUIRE)) thread_unblock(me);
+            thread_block_finish();
+        }
+    }
+    if (sleep) {
+        __atomic_store_n(&irq_waiter[c], -1, __ATOMIC_RELEASE);
+        /* Woken by the interrupt only if before the timer: a handler that
+           noted it and woke nobody leaves the timer to end the wait. */
+        if (__atomic_load_n(&irq_seen[c], __ATOMIC_ACQUIRE) && timer_now_ns() < deadline) dma_woken++;
+        else dma_late++;
+    } else {
+        dma_polled++;
     }
     iowin_write8(bm, REG_BM_CMD, dir);                        /* stop */
     uint8_t bms = iowin_read8(bm, REG_BM_STATUS);
@@ -416,6 +479,10 @@ static int ide_bm_bind(struct dev_node *n) {
         int native = (dev->prog_if >> (2 * c)) & 1;
         if (native || iowin_port(&bm_win[c], bm_base + 8u * c, 8) != 0) continue;
         bm_ok[c] = 1;
+        /* the handler recorded before the line opens (ps2mouse.c) */
+        irq_install_handler(14 + (int)c, c ? ata_irq15 : ata_irq14);
+        irq_unmask(14 + (int)c);
+        irq_on[c] = 1;
     }
     bm_taken = 1;
     klog_u32("ATA", SEV_INFO, "bus-master DMA channels: ", (uint32_t)(bm_ok[0] + bm_ok[1]), LOG_COLOR_VALUE, "");

@@ -5,19 +5,18 @@
 /*
  * A spinlock its holder may take again (1.9e3).
  *
- * For a layer whose public calls call each other: CXFS's resolve reads
- * entries, a truncate writes one, and every caller outside it (the file
- * syscalls, the loader, the crash log, the self-tests) comes in at any of
- * them. Each public call takes the lock; a nested one finds its own CPU
+ * For a layer whose public calls call each other: the console's log lock
+ * (console.c). It was the storage lock's too until 2.8a′4b, when a disk
+ * driver began to block under that one; that is now sync/rmutex.h, which
+ * sleeps. Each public call takes the lock; a nested one finds its own CPU
  * already holding it and only counts. Serenity's Mutex (Kernel/Locking/
  * Mutex.cpp, `lock`: the holder locking again adds to m_times_locked) and
  * Haiku's recursive_lock (src/system/kernel/locks/lock.cpp,
  * `recursive_lock_lock`: the holder adds to `recursion`) work the same
  * way, except that theirs sleep and this one spins.
  *
- * It spins because what it covers never blocks: the disk drivers poll
- * their devices, and a syscall's whole body already runs with interrupts
- * off. The holder is a CPU, not a thread: interrupts are off from the
+ * It spins because what it covers never blocks, and a syscall's whole
+ * body already runs with interrupts off. The holder is a CPU, not a thread: interrupts are off from the
  * first take to the last give back, so the thread cannot switch, and the
  * CPU stands for it. Another CPU spins on the inner spinlock, serving
  * shootdowns while it does (spinlock.h); only the outermost take is

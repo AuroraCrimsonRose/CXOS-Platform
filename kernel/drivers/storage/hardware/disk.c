@@ -22,7 +22,8 @@
 #include "usb_storage.h"
 #endif
 #include "string.h"
-#include "sync/rspin.h"
+#include "sync/rmutex.h"
+#include "cpu/sched.h"
 #include "vcache.h"
 
 static struct disk disks[DISK_MAX];
@@ -292,12 +293,20 @@ static int write_locked(uint8_t id, uint64_t lba, uint32_t count, const void *bu
 }
 
 /* ---- the storage lock (1.9e3) ---- disk.h */
-static struct rspin storage = RSPIN_INIT(LR_STORAGE);
+static struct rmutex storage = RMUTEX_INIT(LR_STORAGE);
 
-void storage_lock(void)   { rspin_lock(&storage); }
-void storage_unlock(void) { rspin_unlock(&storage); }
-int  storage_held(void)   { return rspin_held(&storage); }
-void storage_break(void)  { rspin_break(&storage); }
+void storage_lock(void)   { rmutex_lock(&storage); }
+void storage_unlock(void) { rmutex_unlock(&storage); }
+int  storage_held(void)   { return rmutex_held(&storage); }
+void storage_break(void)  { rmutex_break(&storage); }
+/* A driver under the lock may block for its device: held by this thread,
+   the scheduler up, and not the crash path (which writes with the lock
+   broken and must poll). */
+int  storage_may_block(void) {
+    return !__atomic_load_n(&storage.broken, __ATOMIC_RELAXED) && rmutex_held(&storage) &&
+           thread_can_block();
+}
+uint32_t storage_waits(void) { return storage.waits; }
 
 int disk_read(uint8_t id, uint64_t lba, uint32_t count, void *buf) {
     storage_lock();

@@ -1,0 +1,118 @@
+# Step 2.8a′4b, the storage lock that sleeps (kernel/sync/rmutex.c) and the
+# ATA DMA wait by interrupt (kernel/drivers/storage/hardware/ata.c), run by
+# `cxk test sabotage`. Each breaks one part and must turn red the self-test
+# that holds it. The lock's and the interrupt's land in different tests but
+# a broken lock can stop a boot, so each boots alone, narrowed but the hang.
+# Not here, by hand or not at all (the commit says which): a waiter's own
+# wake for an interrupt that lands between its last look and its block (a
+# window of a few instructions no test orders); a kill cutting a hard wait
+# short (no test kills a thread inside a file call); storage_may_block
+# without its "held by this thread" and "not broken" (only a caller without
+# the lock, or the crash path, would reach it, and no passing boot does);
+# an inner take not counted (the first nested CXFS call gives the lock
+# away and its outer give back panics, before any test runs).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the lock ----
+
+[taker-gets-in]
+# a take of a lock someone else holds goes through, as a CPU-held lock did
+# for the next thread on its CPU (its give back allowed too, so the test
+# reports it rather than the give-back check's panic)
+expect = the storage lock sleeps: its holder, and a taker in line @ storage lock sleeps: step 2
+narrow = yes
+edit = kernel/sync/rmutex.c
+<<<
+    if (rmutex_held(m)) { m->depth++; return; }   /* interrupts were off: f is "off" */
+===
+    if (rmutex_held(m) || m->owner) { m->depth++; return; }   /* interrupts were off: f is "off" */
+>>>
+edit = kernel/sync/rmutex.c
+<<<
+    if (!rmutex_held(m)) kpanic("rmutex: given back by a thread that does not hold it");
+===
+    if (!m->owner) kpanic("rmutex: given back by a thread that does not hold it");
+>>>
+
+[taker-spins]
+# a taker waits by spinning, interrupts off, instead of blocking: the
+# holder asleep on the same CPU never runs again
+expect = hang
+edit = kernel/sync/rmutex.c
+<<<
+            thread_block_prepare_hard(TIMER_NEVER);
+            spin_unlock(&m->l, s);
+            thread_block_finish();
+            s = spin_lock(&m->l);
+===
+            spin_unlock(&m->l, s);
+            arch_cpu_relax();
+            s = spin_lock(&m->l);
+>>>
+
+[waiter-left-in-line]
+# given back with a waiter in line: freed, the waiter never handed it nor
+# woken (handed it unwoken, it would hold the lock asleep for good)
+expect = the storage lock sleeps: its holder, and a taker in line @ storage lock sleeps: step 5
+narrow = yes
+edit = kernel/sync/rmutex.c
+<<<
+    struct rmutex_waiter *w = m->head;
+    if (w) {
+===
+    struct rmutex_waiter *w = m->head;
+    if (w && 0) {
+>>>
+
+# ---- the interrupt wait ----
+
+[irq-line-masked]
+# the channels' interrupt lines closed: every wait ends by the timer.
+# Masked, not just left alone: SeaBIOS leaves IRQ 14 open (dropping the
+# unmask stayed green, 2026-12-08), as it does IRQ 12 (ps2mouse.c)
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+        irq_unmask(14 + (int)c);
+===
+        irq_mask(14 + (int)c);
+>>>
+
+[irq-wakes-nobody]
+# the handler records the interrupt but wakes no one: the timer ends each
+# wait, 3 s on, and the wait counts as late
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+    if (t >= 0) thread_unblock(t);
+===
+    (void)t;
+>>>
+
+[dma-never-sleeps]
+# every transfer polled though the lock is held and a block could switch away
+expect = disk: ATA by DMA, held to PIO
+narrow = yes
+edit = kernel/drivers/storage/hardware/ata.c
+<<<
+    int sleep = irq_on[c] && storage_may_block();
+===
+    int sleep = 0 && irq_on[c] && storage_may_block();
+>>>
+
+
+[inner-take-ordered]
+# an inner take goes through the line's spinlock, so the lock order sees
+# every nested take rather than the outer take and the last give back
+expect = the storage lock keeps another CPU out, recursive @ storage lock: step 5
+narrow = yes
+edit = kernel/sync/rmutex.c
+<<<
+    uint32_t f = arch_irq_save();
+    if (rmutex_held(m)) { m->depth++; return; }   /* interrupts were off: f is "off" */
+===
+    uint32_t f = arch_irq_save();
+    if (rmutex_held(m)) { uint32_t t = spin_lock(&m->l); m->depth++; spin_unlock(&m->l, t); return; }
+>>>

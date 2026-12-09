@@ -293,10 +293,12 @@ boot CPU with interrupts off. Each now has a lock (`CX_LOCK_ORDER.md`):
 
 - **The storage lock** (`disk.h`, `LR_STORAGE`, first in the order): every
   CXFS entry point, every `disk_read`/`write`/`flush`, the crash log's
-  saves, and each file syscall's body. CPU-recursive (`sync/rspin.h`): CXFS
-  calls CXFS. A spinlock, as everything under it busy-polls the disk: a
-  syscall's body already runs with interrupts off (FMASK), so holding one
-  over a transfer costs no more than 1.9c did.
+  saves, and each file syscall's body. Recursive: CXFS calls CXFS. A
+  spinlock until 2.8a′4b, when everything under it busy-polled the disk;
+  now held by a thread and sleeping (`sync/rmutex.h`): the ATA driver
+  blocks for its DMA interrupt under it, its CPU free meanwhile, and a
+  taker blocks in line. Interrupts stay off while it is held (a syscall's
+  body runs with them off, FMASK), so what it covers is unchanged.
 - **`files_lock`** (`sysfile.c`, `LR_SYSFILE`): the graveyard, the lock
   list and its waiters, and unlink's open check with its marking, so a
   last close on another CPU cannot slip between them. A waiter blocks as
@@ -535,7 +537,8 @@ cannot redden the tests after it:
 - the storage lock, the log lock and `files_lock`, each held on the boot
   CPU, keep an AP's thread in the call that takes it for 30 ms, and let it
   through once given back; the storage lock is recursive and only its
-  outer take ordered; the CMOS lock is taken by a wall-clock read;
+  outer take ordered; since 2.8a′4b its holder sleeps, a taker on its CPU
+  blocks in line and is handed it; the CMOS lock is taken by a wall-clock read;
 - the system log's ring with two CPUs recording 200 each at once: every
   record whole and numbered next, each CPU's in its order;
 - the APs reap: a thread ends on AP 1 and is freed while the boot CPU

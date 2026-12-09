@@ -1111,12 +1111,19 @@ static int test_ata_dma(void) {
     uint8_t *a = kmalloc(65536), *b = kmalloc(65536);
     if (!a || !b) { kfree(a); kfree(b); return 0; }
 
+    unsigned w0, l0, p0, w1, l1, p1;
+    ata_dma_waits(&w0, &l0, &p0);
     storage_lock();
     ok = ata_read(u, 0, 128, a) == DISK_OK && ata_read_pio(u, 0, 128, b) == DISK_OK
          && memcmp(a, b, 65536) == 0;
     ok = ok && ata_read(u, 1001, 37, a) == DISK_OK && ata_read_pio(u, 1001, 37, b) == DISK_OK
          && memcmp(a, b, 37 * 512) == 0;
     storage_unlock();
+    /* 2.8a′4b: each waited for asleep, the lock held, and woken by the
+       channel's interrupt: none polled though a block could switch away,
+       none ended by the timer (an interrupt lost costs a 3 s wait). */
+    ata_dma_waits(&w1, &l1, &p1);
+    ok = ok && w1 >= w0 + 2 && l1 == l0 && p1 == p0;
 
 #if CXK_ALLOW_DISK_WRITE
     uint8_t cd;

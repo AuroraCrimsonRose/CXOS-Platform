@@ -377,6 +377,16 @@ void     thread_wait(void);
 void     thread_block_prepare(uint32_t ms);
 /* The same with an absolute deadline on timer_now_ns (TIMER_NEVER: none). */
 void     thread_block_prepare_until(uint64_t deadline);
+/* The same block, cut short by nothing but a thread_unblock or the deadline:
+   not by a kill. For a wait the thread cannot walk away from, whatever its
+   process's fate: a device transfer into memory it owns, a lock it must hold
+   to undo what it began (sync/rmutex.h). A kill's wake (sched_wake_process)
+   still makes it READY once, so the caller looks again and blocks again.
+   Linux's TASK_UNINTERRUPTIBLE. */
+void     thread_block_prepare_hard(uint64_t deadline);
+/* The scheduler is up, so a block switches away rather than returning at
+   once. Before it, a waiter polls. */
+int      thread_can_block(void);
 void     thread_block_finish(void);
 
 /* Block the current thread for `ms` milliseconds, then return. Built on

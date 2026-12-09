@@ -750,6 +750,21 @@ void thread_block_prepare_until(uint64_t deadline) {
     sched_give(f);
 }
 
+/* As thread_block_prepare_until, killed or not (sched.h). */
+void thread_block_prepare_hard(uint64_t deadline) {
+    if (!initialized) return;
+    uint32_t f = sched_take();
+    if (deadline < TIMER_NEVER) {
+        self()->wake_ns  = deadline;
+        self()->sleeping = 1;
+    }
+    self()->state = THREAD_BLOCKED;
+    if (deadline < TIMER_NEVER) timer_deadline_hint(deadline);
+    sched_give(f);
+}
+
+int thread_can_block(void) { return initialized; }
+
 /* As thread_wait: the timer or a thread_unblock makes it READY, and the
    yield that switched it away comes back. With nothing else to run, its
    CPU's idle thread halts until then, the event timer set for the next
