@@ -1,0 +1,62 @@
+# A range freed only once its pages are unmapped (kernel/memman/vmregion.c,
+# 2026-12-09): an unmap marks its region dying and leaves it in the tree
+# until the shootdown is done. Before, the range went back first, so a
+# sibling thread's map could land on it and write through the old entries
+# into the old frame (xtest's "workers joined with codes" read 0 from a new
+# thread's block). Each sabotage puts back one piece of the old shape.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[map-range-freed-early]
+# vm_unmap's old shape: out of the tree under the lock, then unmapped
+expect = vm: a range not reused before its pages go @ vm unmap reuse: placed on a range still mapped
+narrow = yes
+edit = kernel/memman/vmregion.c
+<<<
+    r->dying = 1;
+    p->count--;
+    p->mapped -= (uint32_t)r->node.len;
+    spin_unlock(&p->lock, f);
+    region_release(pid, p, r);
+===
+    vmtree_remove(&p->root, &r->node);
+    p->count--;
+    p->mapped -= (uint32_t)r->node.len;
+    spin_unlock(&p->lock, f);
+    race_point(RP_VM_UNMAP);
+    unmap_region(space_of(pid), r);
+    region_free(r);
+>>>
+
+[stack-range-freed-early]
+# vm_unmap_stack's old shape, the same
+expect = vm: a range not reused before its pages go @ vm unmap reuse (stack): placed on a range still mapped
+narrow = yes
+edit = kernel/memman/vmregion.c
+<<<
+    r->dying = 1;   /* as vm_unmap */
+    p->count--;
+    p->mapped -= (uint32_t)(r->node.len - r->guard);
+    spin_unlock(&p->lock, f);
+    region_release(pid, p, r);
+===
+    vmtree_remove(&p->root, &r->node);
+    p->count--;
+    p->mapped -= (uint32_t)(r->node.len - r->guard);
+    spin_unlock(&p->lock, f);
+    race_point(RP_VM_UNMAP);
+    unmap_region(space_of(pid), r);
+    region_free(r);
+>>>
+
+[dying-found]
+# lookups find a dying region: a fault maps its page back in behind the
+# unmap (a second unmap would free it under the first, which the test
+# does not try once the fault was let through)
+expect = vm: a range not reused before its pages go @ vm unmap reuse: a page faulted back in
+narrow = yes
+edit = kernel/memman/vmregion.c
+<<<
+    return r && !r->dying ? r : 0;
+===
+    return r;
+>>>

@@ -74,6 +74,12 @@ int ktest_vm_room_map(void);
 int ktest_vm_room_regions(void);
 int ktest_vm_room_stack(void);
 int ktest_vm_room_charge(void);
+
+/* A region unmapped while a sibling thread acts, at RP_VM_UNMAP, after it
+   went from the count and before its pages went: the sibling's map is not
+   placed on its range, its fault there is refused, and a second unmap finds
+   nothing (vm_unmap and vm_unmap_stack). */
+int ktest_vm_unmap_reuse(void);
 int ktest_ep_quota(void);
 
 #endif

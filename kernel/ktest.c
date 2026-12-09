@@ -4167,6 +4167,7 @@ void ktest_run(void) {
     KT("vm: a map past a region cap a sibling filled", ktest_vm_room_regions());
     KT("vm: a stack over a quota a sibling filled", ktest_vm_room_stack());
     KT("vm: a charge over a quota a sibling filled", ktest_vm_room_charge());
+    KT("vm: a range not reused before its pages go", ktest_vm_unmap_reuse());
     KT("ipc: an endpoint over a quota a sibling filled", ktest_ep_quota());
     KT("devtree: the most specific driver wins", ktest_devtree_specific());
     KT("devtree: a declined start falls to the next", ktest_devtree_fallback());

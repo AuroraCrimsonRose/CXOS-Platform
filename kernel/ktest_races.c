@@ -1203,6 +1203,87 @@ int ktest_vm_room_charge(void) {
     return rc_report(why);
 }
 
+/* ---- a range reused while its old pages are still mapped ----
+ * An unmap shoots its pages down with no lock held, so a sibling thread can
+ * act between the region's going and its pages' going. Before 2026-12-09
+ * the range was back in the tree by then: a sibling's map could be placed
+ * on it, and its writes, through the old entries, landed in the old frame
+ * (xtest's "workers joined with codes" read 0 from a new thread's block).
+ * At RP_VM_UNMAP the sibling's map must go elsewhere, its fault there must
+ * be refused, and a second unmap of the region must find nothing. */
+
+static int vu_pid, vu_stack, vu_map_rc, vu_fault, vu_again;
+static uint64_t vu_old, vu_new;
+static struct vm_map_args vu_inner;
+
+static void vu_sibling(void *ctx) {
+    (void)ctx;
+    uint64_t top = 0;
+    if (vu_stack) vu_map_rc = vm_map_stack(vu_pid, 4096, &vu_new, &top);
+    else {
+        vu_map_rc = rc_map(vu_pid, &vu_inner, 0, 0);
+        vu_new = vu_inner.addr;
+    }
+    /* A stack's first page is its guard: fault the page above. */
+    vu_fault = vm_fault(vu_pid, vu_old + (vu_stack ? 4096u : 0u), 1, 0);
+    /* Only once the fault was refused: a region a second unmap found would
+       be freed under the first, which goes on to use it. */
+    if (!vu_fault)
+        vu_again = vu_stack ? vm_unmap_stack(vu_pid, vu_old) : vm_unmap(vu_pid, vu_old, 0);
+}
+
+/* The reason, saying which unmap: a region's or a stack's. */
+#define VU(s) (stack ? "vm unmap reuse (stack): " s : "vm unmap reuse: " s)
+
+static const char *unmap_reuse_steps(int pid, int stack) {
+    struct live_counts before, after;
+    struct vm_map_args a;
+    uint64_t top = 0;
+    /* Warm: the page tables a first map makes are not a leak below. */
+    if (rc_map(pid, &a, 0, 0) != E_OK) return VU("setup map");
+    vm_fault(pid, a.addr, 1, 0);
+    vm_unmap(pid, a.addr, a.granted);
+    live_take(&before, pid, 0);
+
+    /* The lowest range, its page in, so the unmap has an entry to clear and
+       a first fit lands on the range once it is free. */
+    vu_pid = pid; vu_stack = stack; vu_map_rc = 1; vu_fault = 0; vu_again = 1; vu_new = 0;
+    int rc = stack ? vm_map_stack(pid, 4096, &vu_old, &top) : rc_map(pid, &a, 0, 0);
+    if (rc != E_OK) return VU("setup region");
+    if (!stack) vu_old = a.addr;
+    if (!vm_fault(pid, vu_old + (stack ? 4096u : 0u), 1, 0)) return VU("setup fault");
+    if (race_arm(RP_VM_UNMAP, thread_current_id(), 1, RACE_CALL, vu_sibling, 0) != 0)
+        return VU("setup arm");
+    rc = stack ? vm_unmap_stack(pid, vu_old) : vm_unmap(pid, vu_old, 0);
+    uint32_t arrived = race_arrivals(RP_VM_UNMAP);
+    race_release(RP_VM_UNMAP);
+    if (vu_map_rc == E_OK) {
+        if (stack) vm_unmap_stack(pid, vu_new);
+        else       vm_unmap(pid, vu_inner.addr, vu_inner.granted);
+    }
+    if (!arrived)              return VU("point not reached");
+    if (rc != E_OK)            return VU("the unmap failed");
+    if (vu_map_rc != E_OK)     return VU("the sibling's map failed");
+    if (vu_new == vu_old)      return VU("placed on a range still mapped");
+    if (vu_fault)              return VU("a page faulted back in");
+    if (vu_again != E_NOT_FOUND) return VU("unmapped twice");
+    live_take(&after, pid, 0);
+    if (live_diff(&before, &after, 1)) return VU("left something behind");
+    return 0;
+}
+
+#undef VU
+
+int ktest_vm_unmap_reuse(void) {
+    int pid = thread_current_pid();
+    vm_proc_init(pid, 0, -1);
+    const char *why = unmap_reuse_steps(pid, 0);
+    if (!why) why = unmap_reuse_steps(pid, 1);
+    race_release(RP_VM_UNMAP);
+    vm_proc_reset(pid);
+    return rc_report(why);
+}
+
 /* ---- an endpoint made by a sibling after the count ---- */
 
 static int32_t ec_inner;

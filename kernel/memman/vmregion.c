@@ -100,6 +100,24 @@ static void region_free(struct vm_region *r) {
     ocache_free(&region_cache, r);
 }
 
+/* The region at `addr` that is not being unmapped: under the space's lock. */
+static struct vm_region *region_at(struct vm_proc *p, uint64_t addr) {
+    struct vm_region *r = (struct vm_region *)vmtree_find(p->root, addr);
+    return r && !r->dying ? r : 0;
+}
+
+/* The rest of an unmap, `r` marked dying and uncounted under the lock and
+   the lock given back: its pages unmapped (a shootdown, which no spinlock
+   may be held across), and only then its range given back to the tree. */
+static void region_release(int pid, struct vm_proc *p, struct vm_region *r) {
+    race_point(RP_VM_UNMAP);   /* a sibling thread may map, fault or unmap here */
+    unmap_region(space_of(pid), r);
+    uint32_t f = spin_lock(&p->lock);
+    vmtree_remove(&p->root, &r->node);
+    spin_unlock(&p->lock, f);
+    region_free(r);
+}
+
 void vm_proc_init(int pid, uint32_t quota, int parent) {
     if (!vp(pid)) return;
     struct vm_proc *p = vp(pid);
@@ -289,7 +307,7 @@ int vm_unmap(int pid, uint64_t addr, uint64_t length) {
        is the wrong way round. A caller wanting halves can ask for two
        mappings. */
     uint32_t f = spin_lock(&p->lock);
-    struct vm_region *r = (struct vm_region *)vmtree_find(p->root, addr);
+    struct vm_region *r = region_at(p, addr);
     if (!r || r->node.base != addr) { spin_unlock(&p->lock, f); return E_NOT_FOUND; }
     if (r->stack)                   { spin_unlock(&p->lock, f); return E_ACCESS_DENIED; }
     /* compared whole: a length past 32 bits matches no mapping */
@@ -298,14 +316,13 @@ int vm_unmap(int pid, uint64_t addr, uint64_t length) {
         spin_unlock(&p->lock, f);
         return E_INVALID_ARGS;
     }
-    vmtree_remove(&p->root, &r->node);
+    /* Dying first, so no fault maps a page back in behind us; left in the
+       tree until its pages are gone, so no map is placed on them. */
+    r->dying = 1;
     p->count--;
     p->mapped -= (uint32_t)r->node.len;
     spin_unlock(&p->lock, f);
-
-    /* Out of the tree first, so no fault maps a page back in behind us. */
-    unmap_region(space_of(pid), r);
-    region_free(r);
+    region_release(pid, p, r);
     return E_OK;
 }
 
@@ -352,14 +369,13 @@ int vm_unmap_stack(int pid, uint64_t base) {
     if (!vp(pid) || !vp(pid)->live) return E_NOT_FOUND;
     struct vm_proc *p = vp(pid);
     uint32_t f = spin_lock(&p->lock);
-    struct vm_region *r = (struct vm_region *)vmtree_find(p->root, base);
+    struct vm_region *r = region_at(p, base);
     if (!r || r->node.base != base || !r->stack) { spin_unlock(&p->lock, f); return E_NOT_FOUND; }
-    vmtree_remove(&p->root, &r->node);
+    r->dying = 1;   /* as vm_unmap */
     p->count--;
     p->mapped -= (uint32_t)(r->node.len - r->guard);
     spin_unlock(&p->lock, f);
-    unmap_region(space_of(pid), r);
-    region_free(r);
+    region_release(pid, p, r);
     return E_OK;
 }
 
@@ -367,7 +383,7 @@ int vm_futex_key(int pid, uint64_t addr, struct kmem **mem, uint64_t *off) {
     if (!vp(pid) || !vp(pid)->live) return 0;
     struct vm_proc *p = vp(pid);
     uint32_t f = spin_lock(&p->lock);
-    struct vm_region *r = (struct vm_region *)vmtree_find(p->root, addr);
+    struct vm_region *r = region_at(p, addr);
     /* A stack's guard is no byte of its object (vm_fault). */
     if (r && addr < r->node.base + r->guard) r = 0;
     if (r) {
@@ -394,7 +410,7 @@ int vm_fault(int pid, uint64_t addr, int write, int exec) {
     /* Under the lock to the end, so the region cannot be unmapped between
        finding it and mapping its page. */
     uint32_t f = spin_lock(&p->lock);
-    struct vm_region *r = (struct vm_region *)vmtree_find(p->root, addr);
+    struct vm_region *r = region_at(p, addr);
     /* A stack's guard is in its region and is no page of it: a touch there
        is the thread's fault. */
     if (r && addr < r->node.base + r->guard) r = 0;

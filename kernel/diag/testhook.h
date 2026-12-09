@@ -150,6 +150,7 @@ enum race_point {
     RP_SEED_WRITTEN,           /* crashlog_seed_write: the seed written and flushed, not yet read back */
     RP_VM_ROOM,                /* vm_map_object, vm_map_stack, vm_charge: room seen, the space's lock not yet taken */
     RP_EP_CREATE,              /* ep_create: called, ipc_lock not yet taken for the quota */
+    RP_VM_UNMAP,               /* vm_unmap, vm_unmap_stack: the region dying, its pages not yet unmapped */
     RP_COUNT
 };
 #define RP_ALL ((1u << RP_COUNT) - 1u)

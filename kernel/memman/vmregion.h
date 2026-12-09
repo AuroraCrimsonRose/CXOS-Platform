@@ -68,6 +68,12 @@ struct vm_region {
        kernel unmaps it. 0 and 0 for every other region. */
     uint32_t       guard;
     uint32_t       stack;
+    /* Being unmapped: left in the tree, so its range is not handed out again
+       while its pages are still mapped (a sibling's write there would land
+       in the old frame), but no fault, lookup or second unmap finds it. Set
+       under the space's lock; the region leaves the tree once its pages are
+       gone. XNU's vm_map_delete marks entries in_transition the same way. */
+    uint32_t       dying;
 };
 
 /* One process's mappings and quota. It lives in the process (cpu/proc.h);
