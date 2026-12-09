@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
-// apps/icon_tests.xfxn - x tests: the toolkit's symbolic icons (2.8a′5b).
+// apps/icon_tests.xfxn - x tests: the toolkit's symbolic icons (2.8a′5b, 2.8a′5c).
 // Aurora Tejeda / CATX Systems
 // Threads: one, the x test's.
 //
@@ -8,6 +8,12 @@
 //           glyph, tk_set_icon's refusals, a TK_ICON drawn pixel for pixel
 //           as rs_draw draws its glyph (small at 16 px, scalable at 32),
 //           tinted as text, mirrored, kept through a new locale
+// 8500-8599 the toolkit's own symbols as icons (2.8a′5c): a check's tick
+//           and mixed bar, a tree's chevrons (pan-start in a mirrored ui),
+//           a TK_ICON's directional name swapped right to left, a
+//           button's icon before its text and a menu's icon column; the
+//           tick still drawn with no icons; the audit's room for text
+//           less the icon
 //
 // What is drawn is held to rs_draw (std/raster.xfxn, itself held to the C#
 // oracle by RasterDiff), never to the glyph cache the toolkit draws from:
@@ -22,10 +28,10 @@ global ih_text: of_face;
 global ih_icons: tk_icons;
 global ih_ui: tk_ui;
 
-const IH_W: u32 = 80;
-const IH_H: u32 = 56;
-global ih_bg: [4480]u32;            // IH_W x IH_H: the canvas without the icon
-global ih_want: [4480]u32;          // and what it must be with it
+const IH_W: u32 = 176;
+const IH_H: u32 = 96;
+global ih_bg: [16896]u32;           // IH_W x IH_H: the canvas without the icon
+global ih_want: [16896]u32;         // and what it must be with it
 
 fn ih_down(rc: i32) -> i32 {
     tk_set_icons(&ih_ui, 0 as *tk_icons);
@@ -227,5 +233,193 @@ fn ih_icons_t(arg: u64) -> i32 {
     tk_set_icons(&ih_ui, 0 as *tk_icons);
     ih_paint();
     if (ih_blank() != 0) { return ih_down(8491); }
+    return ih_down(0);
+}
+
+// ---- 2.8a′5c: the toolkit's own symbols, and icons before text ----
+
+// A fresh ui at 100 % with the icons, its root's spacing 1: its root.
+fn ih_fresh() -> u32 {
+    tk_free(&ih_ui);
+    tk_init(&ih_ui, 4, 0 as *ds_font);
+    tk_set_icons(&ih_ui, &ih_icons);
+    let root: u32 = tk_root(&ih_ui);
+    tk_set_spacing(&ih_ui, root, 1, 1);
+    return root;
+}
+
+// Icon `name` drawn in the theme's colour *slot, its square's top left at
+// device (x, y) as the ui lays out left to right (mirrored: from the other
+// side): the canvas with that colour see-through (the same layout, nothing
+// inked in it) is ih_bg, and the canvas drawn must be it with name's glyph
+// laid over. 0, or a step: 1 no such icon, 2 would not draw, 3 a pixel
+// differs, 4 nothing drawn.
+fn ih_symbol(slot: *u32, name: *u8, x: i32, y: i32) -> i32 {
+    let argb: u32 = *slot;
+    *slot = 0;
+    ih_paint();
+    ih_keep();
+    *slot = argb;
+    ih_paint();
+    let g: u32 = tk_icon_find(&ih_icons, name);
+    if (g == 0) { return 1; }
+    let s: i32 = ih_icons.ppem as i32;
+    let gx: i32 = x;
+    if (ih_ui.mirror == 1) { gx = (IH_W as i32) - x - s; }
+    if (ih_expect(g, ih_icons.ppem, gx, y, argb) != 0) { return 2; }
+    let rc: i32 = ih_same();
+    if (rc != 0) { return 2 + rc; }
+    return 0;
+}
+
+// Id's box as laid out: the ui painted first, as layout waits for it.
+fn ih_box(id: u32, r: *ds_rect) -> i32 {
+    ih_paint();
+    return tk_box_of(&ih_ui, id, r);
+}
+
+fn ih_symbols_t(arg: u64) -> i32 {
+    if (of_load(&ih_face, "cxicons") != 0) { return 8500; }
+    if (tk_icons_init(&ih_icons, &ih_face, 4) != 0) { of_free(&ih_face); return 8501; }
+    tk_init(&ih_ui, 4, 0 as *ds_font);
+    let p: i32 = ih_icons.ppem as i32;
+    let m: i32 = tk_len(&ih_ui, TK_RING);
+    let r: ds_rect;
+    let rc: i32 = 0;
+
+    // a check box's tick: object-select centred in the box, on_accent
+    let root: u32 = ih_fresh();
+    let c: u32 = tk_add(&ih_ui, root, TK_CHECK, "x");
+    if (c == 0 || tk_set_flags(&ih_ui, c, TK_F_CHECKED, 0) != 0 || tk_size(&ih_ui, IH_W, IH_H) != 0) { return ih_down(8502); }
+    if (ih_box(c, &r) != 0) { return ih_down(8503); }
+    let s: i32 = tk_len(&ih_ui, TK_BOX);
+    let bx: i32 = (r.x as i32) + m + (s - p) / 2;
+    let by: i32 = (r.y as i32) + ((r.h as i32) - s) / 2 + (s - p) / 2;
+    rc = ih_symbol(&ih_ui.theme.on_accent, "object-select", bx, by);
+    if (rc != 0) { return ih_down(8505 + rc); }
+    // mixed: list-remove
+    tk_set_flags(&ih_ui, c, TK_F_MIXED, TK_F_CHECKED);
+    rc = ih_symbol(&ih_ui.theme.on_accent, "list-remove", bx, by);
+    if (rc != 0) { return ih_down(8510 + rc); }
+    // disabled, in off_text; mirrored, at the box's other side
+    tk_set_flags(&ih_ui, c, TK_F_CHECKED | TK_F_DISABLED, TK_F_MIXED);
+    rc = ih_symbol(&ih_ui.theme.off_text, "object-select", bx, by);
+    if (rc != 0) { return ih_down(8515 + rc); }
+    tk_set_flags(&ih_ui, c, 0, TK_F_DISABLED);
+    tk_set_mirror(&ih_ui, 1);
+    rc = ih_symbol(&ih_ui.theme.on_accent, "object-select", bx, by);
+    tk_set_mirror(&ih_ui, 0);
+    if (rc != 0) { return ih_down(8520 + rc); }
+    // no icons: the tick drawn as strokes, not nothing
+    tk_set_icons(&ih_ui, 0 as *tk_icons);
+    let mark: u32 = ih_ui.theme.on_accent;
+    ih_ui.theme.on_accent = 0;
+    ih_paint();
+    ih_keep();
+    ih_ui.theme.on_accent = mark;
+    ih_paint();
+    if (ih_blank() == 0) { return ih_down(8526); }
+    tk_set_icons(&ih_ui, &ih_icons);
+
+    // a tree's disclosure: pan-end closed, pan-down open, pan-start
+    // closed in a mirrored ui, centred in the item's indent, the text's colour
+    root = ih_fresh();
+    let t: u32 = tk_add(&ih_ui, root, TK_TREE, "t");
+    let a: u32 = tk_add(&ih_ui, t, TK_ITEM, "a");
+    if (a == 0 || tk_add(&ih_ui, a, TK_ITEM, "b") == 0 || tk_size(&ih_ui, IH_W, IH_H) != 0) { return ih_down(8530); }
+    if (ih_box(a, &r) != 0) { return ih_down(8531); }
+    let tx: i32 = ih_ui.node[tk_index(&ih_ui, t)].x;
+    let cx: i32 = ((tk_dev(&ih_ui, tx) as i32) + (tk_dev(&ih_ui, tx + TK_INDENT) as i32)) / 2;
+    let cy: i32 = (r.y as i32) + (r.h as i32) / 2;
+    rc = ih_symbol(&ih_ui.theme.text, "pan-end", cx - p / 2, cy - p / 2);
+    if (rc != 0) { return ih_down(8532 + rc); }
+    tk_set_mirror(&ih_ui, 1);
+    rc = ih_symbol(&ih_ui.theme.text, "pan-start", cx - p / 2, cy - p / 2);
+    tk_set_mirror(&ih_ui, 0);
+    if (rc != 0) { return ih_down(8537 + rc); }
+    tk_set_flags(&ih_ui, a, TK_F_OPEN, 0);
+    if (tk_size(&ih_ui, IH_W, IH_H) != 0 || ih_box(a, &r) != 0) { return ih_down(8542); }
+    cy = (r.y as i32) + (r.h as i32) / 2;
+    rc = ih_symbol(&ih_ui.theme.text, "pan-down", cx - p / 2, cy - p / 2);
+    if (rc != 0) { return ih_down(8543 + rc); }
+
+    // a TK_ICON's directional name is its partner's in a mirrored ui
+    root = ih_fresh();
+    let ic: u32 = tk_add(&ih_ui, root, TK_ICON, "Next");
+    if (ic == 0 || tk_set_icon(&ih_ui, ic, "go-next") != 0 || tk_size(&ih_ui, IH_W, IH_H) != 0) { return ih_down(8550); }
+    if (ih_box(ic, &r) != 0) { return ih_down(8551); }
+    tk_set_mirror(&ih_ui, 1);
+    rc = ih_symbol(&ih_ui.theme.text, "go-previous", r.x as i32, r.y as i32);
+    tk_set_mirror(&ih_ui, 0);
+    if (rc != 0) { return ih_down(8552 + rc); }
+    rc = ih_symbol(&ih_ui.theme.text, "go-next", r.x as i32, r.y as i32);
+    if (rc != 0) { return ih_down(8557 + rc); }
+
+    // a button's icon: room for it and its gap, drawn first, the two
+    // centred together, in the button's text colour
+    root = ih_fresh();
+    let b: u32 = tk_add(&ih_ui, root, TK_BUTTON, "S");
+    if (b == 0 || tk_set_icon(&ih_ui, b, "document-save") != 0 || tk_size(&ih_ui, IH_W, IH_H) != 0) { return ih_down(8562); }
+    if (ih_box(b, &r) != 0) { return ih_down(8563); }
+    let bi: u32 = tk_index(&ih_ui, b);
+    let lw: i32 = tk_text_lw(&ih_ui, bi) + (TK_ICON_SIZE as i32) + TK_TEXT_GAP + 2 * TK_BTN_PADX + 2 * TK_RING;
+    if ((r.w as i32) != (tk_dev(&ih_ui, lw) as i32)) { return ih_down(8564); }
+    let bw: i32 = (r.w as i32) - 2 * m;
+    let bh: i32 = (r.h as i32) - 2 * m;
+    let tw: i32 = tk_str_dw(&ih_ui, "S", 1, TK_ST_TEXT) as i32;
+    let iw: i32 = tk_len(&ih_ui, (TK_ICON_SIZE as i32) + TK_TEXT_GAP);
+    bx = (r.x as i32) + m + (bw - iw - tw) / 2;
+    by = (r.y as i32) + m + (bh - p) / 2;
+    rc = ih_symbol(&ih_ui.theme.text, "document-save", bx, by);
+    if (rc != 0) { return ih_down(8565 + rc); }
+    tk_set_mirror(&ih_ui, 1);
+    rc = ih_symbol(&ih_ui.theme.text, "document-save", bx, by);
+    tk_set_mirror(&ih_ui, 0);
+    if (rc != 0) { return ih_down(8570 + rc); }
+    tk_set_flags(&ih_ui, b, TK_F_DISABLED, 0);
+    rc = ih_symbol(&ih_ui.theme.off_text, "document-save", bx, by);
+    if (rc != 0) { return ih_down(8575 + rc); }
+    // the audit's room for its text leaves the icon out (tk_au_clipped)
+    ih_ui.node[bi].w = lw;
+    if (tk_au_clipped(&ih_ui, bi) != 0) { return ih_down(8590); }
+    ih_ui.node[bi].w = lw - 1;
+    if (tk_au_clipped(&ih_ui, bi) != 1) { return ih_down(8591); }
+    // with no text, no gap
+    root = ih_fresh();
+    b = tk_add(&ih_ui, root, TK_BUTTON, "");
+    if (b == 0 || tk_set_icon(&ih_ui, b, "document-save") != 0 || tk_size(&ih_ui, IH_W, IH_H) != 0) { return ih_down(8594); }
+    if (ih_box(b, &r) != 0) { return ih_down(8595); }
+    if ((r.w as i32) != (tk_dev(&ih_ui, (TK_ICON_SIZE as i32) + 2 * TK_BTN_PADX + 2 * TK_RING) as i32)) { return ih_down(8596); }
+
+    // a menu's icons: a column before every item's text when one has
+    // one, the icon at the item's start, in its text's colour
+    root = ih_fresh();
+    let plain: u32 = tk_add(&ih_ui, root, TK_MENU, 0 as *u8);
+    let menu: u32 = tk_add(&ih_ui, root, TK_MENU, 0 as *u8);
+    if (plain == 0 || menu == 0) { return ih_down(8580); }
+    tk_add(&ih_ui, plain, TK_MENUITEM, "a");
+    tk_add(&ih_ui, plain, TK_MENUITEM, "b");
+    tk_add(&ih_ui, menu, TK_MENUITEM, "a");
+    let it: u32 = tk_add(&ih_ui, menu, TK_MENUITEM, "b");
+    if (it == 0 || tk_set_icon(&ih_ui, it, "document-open") != 0 || tk_size(&ih_ui, IH_W, IH_H) != 0) { return ih_down(8581); }
+    let pw: u32 = 0;
+    if (tk_popup(&ih_ui, plain, 2, 2) != 0 || ih_box(plain, &r) != 0) { return ih_down(8582); }
+    pw = r.w;
+    tk_menus_close(&ih_ui);
+    if (tk_popup(&ih_ui, menu, 2, 2) != 0 || ih_box(menu, &r) != 0) { return ih_down(8583); }
+    if ((r.w as i32) - (pw as i32) != tk_len(&ih_ui, (TK_ICON_SIZE as i32) + TK_TEXT_GAP)) { return ih_down(8584); }
+    if (ih_box(it, &r) != 0) { return ih_down(8585); }
+    bx = (r.x as i32) + tk_len(&ih_ui, TK_ROW_PADX);
+    by = (r.y as i32) + ((r.h as i32) - p) / 2;
+    rc = ih_symbol(&ih_ui.theme.text, "document-open", bx, by);
+    if (rc != 0) { return ih_down(8585 + rc); }
+    // the audit's room for an item's text leaves the column out
+    let ii: u32 = tk_index(&ih_ui, it);
+    let iw2: i32 = tk_text_lw(&ih_ui, ii) + 2 * TK_ROW_PADX + (TK_ICON_SIZE as i32) + TK_TEXT_GAP;
+    ih_ui.node[ii].w = iw2;
+    if (tk_au_clipped(&ih_ui, ii) != 0) { return ih_down(8592); }
+    ih_ui.node[ii].w = iw2 - 1;
+    if (tk_au_clipped(&ih_ui, ii) != 1) { return ih_down(8593); }
+    tk_menus_close(&ih_ui);
     return ih_down(0);
 }

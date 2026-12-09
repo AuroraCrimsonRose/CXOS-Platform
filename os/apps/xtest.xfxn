@@ -3635,6 +3635,7 @@ fn all() -> void {
     test_run("fonts: layout and the text field",         fh_field,                   60000);
     test_run("fonts: a shared face, the UI setting",     fh_share,                   60000);
     test_run("toolkit: icons drawn by name",            ih_icons_t,                 60000);
+    test_run("toolkit: its symbols drawn as icons",     ih_symbols_t,               60000);
     test_run("gallery: audited at every scale and locale", ai_gallery,             300000);
     test_run("gallery: the window holds what was drawn", gx_gallery,                300000);
     test_run("gallery: in the pseudo-locale",          gx_gallery_qps,             300000);

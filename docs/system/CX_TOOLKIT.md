@@ -120,10 +120,31 @@ as text). The ui draws icons once `tk_set_icons` gives it a `tk_icons`
 `tk_set_scale` resizes). At exactly 16 device pixels a name's hand-tuned
 16 px glyph is drawn where Carbon has one; every other size scales the
 32 px drawing. A mirrored ui moves the square, never flips the glyph, as
-with text (§10); directional icons (`go-next`) are not yet swapped in
-right-to-left. A window gets the icons with `tk_win_icons`, which maps
+with text (§10); a directional icon is drawn as its partner instead (2.8a′5c). A window gets the icons with `tk_win_icons`, which maps
 the face displayd puts in spawn slot 9 (`WIN_ICONS_SLOT`, always
 `cxicons`). A name the face lacks, or a ui with no icons, draws nothing.
+
+**2.8a′5c, as built (2026-12-09): the toolkit's symbols as icons, icons
+before text.** Every icon goes through `tk_icon_at`, which returns
+whether it drew, so a symbol keeps its own drawing as the fallback when
+the ui has no icons or the name is missing (xtest's uis, and the gallery
+witness, have none). A check box's tick is `object-select` and its mixed
+bar `list-remove`, centred in the box in the mark's colour; a tree's
+disclosure is `pan-end` closed and `pan-down` open, centred in the
+item's indent. In a mirrored ui `tk_icon_rtl` swaps a directional name
+for its partner, whose glyph is its mirror image (GTK's `-rtl` variants
+as pairs): `go-next`/`go-previous`, `go-first`/`go-last`,
+`go-top`/`go-bottom`, `pan-start`/`pan-end`; media controls, rotations
+and alignments keep their direction. A button or menu item given an
+icon with `tk_set_icon` draws it before its text: a button measures
+`TK_ICON_SIZE` more, and `TK_TEXT_GAP` when there is text, and centres
+icon and text together; a menu with an icon on any shown item gives all
+its items an icon column, so their text starts in line. The room is kept
+with or without the ui's icons, so a layout does not move when they
+come or go, and the audit's clipped-text check (§11) leaves it out.
+Not built: checkable menu items and a dialog close button (neither
+exists yet; Aurora, 2026-12-09), and a button whose text is only its
+accessible name (an icon-only button still draws its text).
 
 ## 5. Layout
 

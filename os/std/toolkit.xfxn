@@ -310,7 +310,7 @@ struct tk_node {
     argn: u32,          // the name of the number its message is formatted with, or TK_NONE
     argv: i32,
     // 2.8a′5b
-    icon: u32           // its icon's name in the arena (TK_ICON draws it), or TK_NONE
+    icon: u32           // its icon's name in the arena (a TK_ICON, button or menu item draws it), or TK_NONE
 }
 
 struct tk_event {
@@ -1029,6 +1029,7 @@ fn tk_set_icons(ui: *tk_ui, icons: *tk_icons) -> void {
 }
 
 // The icon a widget shows, by name (os/icons/icons.tsv: `document-save`,
+// drawn by a TK_ICON, and before a button's or menu item's text, 2.8a′5c;
 // never a file): 0, E_INVALID_ARGS (no such widget, or a name of none or
 // more than OF_GLYPH_NAME bytes) or E_NO_RESOURCES. A name the ui's icons
 // do not hold draws nothing.
@@ -1456,6 +1457,30 @@ fn tk_table_cols(ui: *tk_ui, t: u32, colw: *i32) -> u32 {
 
 // ---- layout: measure, children first ----
 
+// The room a button's or a menu item's icon takes before its text,
+// logical (2.8a′5c): none without one, else the icon's square and, when
+// there is text to follow, TK_TEXT_GAP. Kept with or without the ui's
+// icons, so a layout does not change when they come or go.
+fn tk_icon_room(ui: *tk_ui, i: u32) -> i32 {
+    if (ui.node[i].icon == TK_NONE) { return 0; }
+    if (tk_text_lw(ui, i) > 0) { return (TK_ICON_SIZE as i32) + TK_TEXT_GAP; }
+    return TK_ICON_SIZE as i32;
+}
+
+// The column a menu's icons take before its items' text, logical: the
+// icon and its gap when a shown item has one, else none, so the text of
+// every item starts in line.
+fn tk_menu_icon_col(ui: *tk_ui, m: u32) -> i32 {
+    let it: u32 = ui.node[m].first;
+    while (it != TK_NONE) {
+        if (tk_shown(ui, it) == 1 && ui.node[it].text != TK_NONE && ui.node[it].icon != TK_NONE) {
+            return (TK_ICON_SIZE as i32) + TK_TEXT_GAP;
+        }
+        it = ui.node[it].next;
+    }
+    return 0;
+}
+
 fn tk_measure_leaf(ui: *tk_ui, i: u32) -> void {
     let n: *tk_node = &ui.node[i];
     let tw: i32 = tk_text_lw(ui, i);
@@ -1464,7 +1489,7 @@ fn tk_measure_leaf(ui: *tk_ui, i: u32) -> void {
     let h: i32 = 0;
     let k: u32 = n.kind;
     if (k == TK_LABEL || k == TK_HEADING) { w = tw; h = th; }
-    else if (k == TK_BUTTON) { w = tw + 2 * TK_BTN_PADX + 2 * TK_RING; h = TK_CTRL_H + 2 * TK_RING; }
+    else if (k == TK_BUTTON) { w = tw + tk_icon_room(ui, i) + 2 * TK_BTN_PADX + 2 * TK_RING; h = TK_CTRL_H + 2 * TK_RING; }
     else if (k == TK_CHECK || k == TK_RADIO || k == TK_SWITCH) {
         let cw: i32 = TK_BOX;
         let ch: i32 = TK_BOX;
@@ -1527,7 +1552,7 @@ fn tk_measure_leaf(ui: *tk_ui, i: u32) -> void {
             it = ui.node[it].next;
         }
         if (kw > 0) { tw2 = tw2 + TK_KEY_GAP + kw; }
-        w = tw2 + 2 * TK_ROW_PADX + 2 * TK_POP_PAD;
+        w = tw2 + tk_menu_icon_col(ui, i) + 2 * TK_ROW_PADX + 2 * TK_POP_PAD;
         h = h + 2 * TK_POP_PAD;
     }
     n.pw = w;
@@ -2344,16 +2369,24 @@ fn tk_draw_button(ui: *tk_ui, n: *tk_node, i: u32, c: *ds_rect) -> void {
     if (tk_on(n, TK_F_DISABLED) == 1) { bg = ui.theme.off_bg; fg = ui.theme.off_text; edge = ui.theme.off_bg; }
     tk_shape(ui, c, x, y, w, h, r, 0, edge);
     tk_shape(ui, c, x + 1, y + 1, w - 2, h - 2, tk_imax(r - 1, 0), 0, bg);
-    // the text, centred, clipped to the inside of the button
+    // its icon then its text (2.8a′5c), centred together, clipped to the
+    // inside of the button
     let s: *u8 = tk_text_of(ui, i);
-    if (s != (0 as *u8)) {
-        let tw: i32 = tk_str_dw(ui, s, strlen(s), TK_ST_TEXT) as i32;
-        let th: i32 = tk_line_h(ui, TK_ST_TEXT) as i32;
-        let inside: ds_rect;
-        let mine: ds_rect;
-        ds_rect_set(&mine, (x + 1) as u32, (y + 1) as u32, (tk_imax(w - 2, 0)) as u32, (tk_imax(h - 2, 0)) as u32);
-        if (ds_rect_and(&inside, &mine, c) == 1) {
-            tk_text(ui, &inside, x + (w - tw) / 2, y + (h - th) / 2, s, fg, 0);
+    let tw: i32 = 0;
+    if (s != (0 as *u8)) { tw = tk_str_dw(ui, s, strlen(s), TK_ST_TEXT) as i32; }
+    let iw: i32 = tk_len(ui, tk_icon_room(ui, i));
+    let inside: ds_rect;
+    let mine: ds_rect;
+    ds_rect_set(&mine, (x + 1) as u32, (y + 1) as u32, (tk_imax(w - 2, 0)) as u32, (tk_imax(h - 2, 0)) as u32);
+    if (ds_rect_and(&inside, &mine, c) == 1) {
+        let at: i32 = x + (w - iw - tw) / 2;
+        if (n.icon != TK_NONE) {
+            let p: i32 = tk_icon_dev(ui);
+            tk_icon_at(ui, &inside, at, y + (h - p) / 2, &ui.arena[n.icon], fg);
+        }
+        if (s != (0 as *u8)) {
+            let th: i32 = tk_line_h(ui, TK_ST_TEXT) as i32;
+            tk_text(ui, &inside, at + iw, y + (h - th) / 2, s, fg, 0);
         }
     }
     tk_draw_ring(ui, n, c);
@@ -2393,10 +2426,16 @@ fn tk_draw_check(ui: *tk_ui, n: *tk_node, i: u32, c: *ds_rect) -> void {
         let d: i32 = tk_imax((s * 3) / 8, 2);
         tk_shape(ui, c, x + (s - d) / 2, y + (s - d) / 2, d, d, d / 2, 0, mark);
     }
+    // the mark: an icon centred in the box (2.8a′5c), else drawn here
+    let p: i32 = tk_icon_dev(ui);
+    let px: i32 = x + (s - p) / 2;
+    let py: i32 = y + (s - p) / 2;
     if (n.kind == TK_CHECK && tk_on(n, TK_F_MIXED) == 1) {
-        let bh: i32 = tk_imax(s / 8, 1);
-        tk_box(ui, c, x + s / 4, y + (s - bh) / 2, s - s / 2, bh, mark);
-    } else if (n.kind == TK_CHECK && tk_on(n, TK_F_CHECKED) == 1) {
+        if (tk_icon_at(ui, c, px, py, "list-remove", mark) != 0) {
+            let bh: i32 = tk_imax(s / 8, 1);
+            tk_box(ui, c, x + s / 4, y + (s - bh) / 2, s - s / 2, bh, mark);
+        }
+    } else if (n.kind == TK_CHECK && tk_on(n, TK_F_CHECKED) == 1 && tk_icon_at(ui, c, px, py, "object-select", mark) != 0) {
         // a tick: two strokes, in eighths of a pixel
         let x8: i32 = x * 8;
         let y8: i32 = y * 8;
@@ -4457,8 +4496,14 @@ fn tk_rows_press(ui: *tk_ui, w: u32, x: i32, y: i32) -> void {
     }
 }
 
-// A tree item's disclosure: a chevron, > closed or v open, round (cx, cy).
+// A tree item's disclosure: a chevron, > closed or v open, round (cx, cy):
+// the icons pan-end and pan-down (2.8a′5c; pan-end points back in a
+// mirrored ui, tk_icon_rtl), else drawn here.
 fn tk_draw_chevron(ui: *tk_ui, c: *ds_rect, cx: i32, cy: i32, open: u32, argb: u32) -> void {
+    let p: i32 = tk_icon_dev(ui);
+    let name: *u8 = "pan-end";
+    if (open == 1) { name = "pan-down"; }
+    if (tk_icon_at(ui, c, cx - p / 2, cy - p / 2, name, argb) == 0) { return; }
     let s: i32 = tk_len(ui, 3) * 8;
     let t: i32 = ((ui.scale as i32) * 12) / 4;
     let x: i32 = cx * 8;
@@ -4915,6 +4960,8 @@ fn tk_draw_menu(ui: *tk_ui, i: u32, c: *ds_rect) -> void {
     tk_shape(ui, c, (n.dx as i32) + 1, (n.dy as i32) + 1, (n.dw as i32) - 2, (n.dh as i32) - 2, tk_imax(r - 1, 0), 0, ui.theme.raised);
     let chh: i32 = tk_line_h(ui, TK_ST_TEXT) as i32;
     let padx: i32 = tk_len(ui, TK_ROW_PADX);
+    let col: i32 = tk_len(ui, tk_menu_icon_col(ui, i));
+    let p: i32 = tk_icon_dev(ui);
     let key: [32]u8;
     let it: u32 = n.first;
     while (it != TK_NONE) {
@@ -4935,7 +4982,9 @@ fn tk_draw_menu(ui: *tk_ui, i: u32, c: *ds_rect) -> void {
                     kc = ui.theme.on_accent;
                 }
                 let ty: i32 = iy + (ih - chh) / 2;
-                tk_text(ui, c, ix + padx, ty, tk_text_of(ui, it), fg, 0);
+                // its icon in the menu's icon column (2.8a′5c), then its text
+                if (m.icon != TK_NONE) { tk_icon_at(ui, c, ix + padx, iy + (ih - p) / 2, &ui.arena[m.icon], fg); }
+                tk_text(ui, c, ix + padx + col, ty, tk_text_of(ui, it), fg, 0);
                 let kn: u32 = tk_item_key(ui, it, &key[0]);
                 if (kn > 0) {
                     let kw: i32 = tk_str_dw(ui, &key[0], kn, TK_ST_TEXT) as i32;
@@ -5393,30 +5442,49 @@ fn tk_grid_cell(ui: *tk_ui, id: u32, col: u32, row: u32) -> u32 {
     return ui.cell[ui.node[i].cells + row * ui.node[i].cols + col];
 }
 
-// An icon (2.8a′5b): its named glyph in its text's colour (muted and
-// disabled as text is), a square of the icons' size at its box's top left.
-// In a mirrored ui the square goes to the box's other side and the glyph
-// is not flipped, as text's are not (CX_TOOLKIT.md §10). Nothing without
-// the ui's icons, or for a name they do not hold.
-fn tk_draw_icon(ui: *tk_ui, n: *tk_node, c: *ds_rect) -> void {
+// The ui's icons' side in device pixels; 0 with none.
+fn tk_icon_dev(ui: *tk_ui) -> i32 {
+    if (ui.icons == (0 as *tk_icons)) { return 0; }
+    return ui.icons.ppem as i32;
+}
+
+// A symbolic icon by name in argb, its square's top left at device
+// (x, y) as the ui lays out left to right: 0, or E_NOT_FOUND (no icons,
+// or a name they do not hold: the caller draws its own shape, or
+// nothing). In a mirrored ui the square goes to the other side and the
+// glyph is not flipped, as text's are not (CX_TOOLKIT.md §10); a
+// directional icon is drawn as its partner instead (tk_icon_rtl, 2.8a′5c).
+fn tk_icon_at(ui: *tk_ui, c: *ds_rect, x: i32, y: i32, name: *u8, argb: u32) -> i32 {
     let t: *tk_icons = ui.icons;
-    if (t == (0 as *tk_icons) || n.icon == TK_NONE) { return; }
+    if (t == (0 as *tk_icons)) { return E_NOT_FOUND; }
+    let was: u32 = ui.mirror;
+    let nm: *u8 = name;
+    if (was == 1) { nm = tk_icon_rtl(name); }
     let b: *rs_bitmap = 0 as *rs_bitmap;
-    if (tk_icon_glyph(t, &ui.arena[n.icon], &b) != 0) { return; }
+    if (tk_icon_glyph(t, nm, &b) != 0) { return E_NOT_FOUND; }
     let s: i32 = t.ppem as i32;
-    let x: i32 = n.dx as i32;
+    let gx: i32 = x;
     let cl: ds_rect;
     ds_rect_set(&cl, c.x, c.y, c.w, c.h);
-    let was: u32 = ui.mirror;
     if (was == 1) {
         let w: i32 = ui.canvas.width as i32;
-        x = w - x - s;
+        gx = w - x - s;
         let cx: i32 = tk_imax(w - (c.x as i32) - (c.w as i32), 0);
         ds_rect_set(&cl, cx as u32, c.y, c.w, c.h);
         ui.mirror = 0;
     }
-    tk_glyph_cov(ui, &cl, x, (n.dy as i32) + s, b, tk_text_colour(ui, n));
+    tk_glyph_cov(ui, &cl, gx, y + s, b, argb);
     ui.mirror = was;
+    return 0;
+}
+
+// An icon (2.8a′5b): its named glyph in its text's colour (muted and
+// disabled as text is), a square of the icons' size at its box's top left
+// (tk_icon_at). Nothing without the ui's icons, or for a name they do not
+// hold.
+fn tk_draw_icon(ui: *tk_ui, n: *tk_node, c: *ds_rect) -> void {
+    if (n.icon == TK_NONE) { return; }
+    tk_icon_at(ui, c, n.dx as i32, n.dy as i32, &ui.arena[n.icon], tk_text_colour(ui, n));
 }
 
 fn tk_draw_textgrid(ui: *tk_ui, i: u32, c: *ds_rect) -> void {

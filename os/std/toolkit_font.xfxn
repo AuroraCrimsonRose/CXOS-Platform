@@ -220,3 +220,20 @@ fn tk_icon_glyph(t: *tk_icons, name: *u8, out: **rs_bitmap) -> i32 {
     if (g == 0) { return E_NOT_FOUND; }
     return rs_cache_get(&t.cache, g, out);
 }
+
+// The icon drawn for name in a right-to-left ui (2.8a′5c): a directional
+// icon's partner, whose glyph is its mirror image (GTK's -rtl variants,
+// as pairs, since every name's glyph is its own); any other name as it is.
+// Only icons whose glyph points along the line: never media controls,
+// rotations or alignments, which keep their direction.
+fn tk_icon_rtl(name: *u8) -> *u8 {
+    if (streq(name, "go-next") != 0) { return "go-previous"; }
+    if (streq(name, "go-previous") != 0) { return "go-next"; }
+    if (streq(name, "go-first") != 0) { return "go-last"; }
+    if (streq(name, "go-last") != 0) { return "go-first"; }
+    if (streq(name, "go-top") != 0) { return "go-bottom"; }
+    if (streq(name, "go-bottom") != 0) { return "go-top"; }
+    if (streq(name, "pan-start") != 0) { return "pan-end"; }
+    if (streq(name, "pan-end") != 0) { return "pan-start"; }
+    return name;
+}

@@ -1620,9 +1620,9 @@ language work in `language/CX_X_PLAN.md`.
      `cxicons` in spawn slot 9 (`tk_win_icons`), the toolkit's `TK_ICON`
      draws an icon by name (`tk_set_icon`), tinted as its text, Carbon's
      16 px glyph at 16 device pixels, and the gallery shows eight
-     (`system/CX_TOOLKIT.md` §4; 367 self-tests). **a′5c** next: the
-     toolkit's own symbols (check, chevrons, close) as icons, and icons in
-     buttons and menu items.
+     (`system/CX_TOOLKIT.md` §4; 367 self-tests). **a′5c done** (2026-12-09): the
+     check's tick and mixed bar and the tree's chevrons drawn as icons, their old drawing the fallback, directional icons swapped right to left, and icons before a button's and a menu item's text (`system/CX_TOOLKIT.md` §4); checkable menu items and a dialog close button do not exist yet (Aurora, 2026-12-09: not built here); 368 self-tests. Icon-only buttons
+     (text as the accessible name only) not yet.
    - **2.8b, the terminal** (`os/apps`): a window with the text grid; the
      shell runs under it with its standard input and output as pipes. The
      shell today takes the keyboard (`GRANT_INPUT`) when it has no stdin

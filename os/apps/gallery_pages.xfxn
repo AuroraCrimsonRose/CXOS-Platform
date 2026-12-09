@@ -188,6 +188,7 @@ fn gp_menus(ui: *tk_ui, page: u32) -> u32 {
     let row: u32 = tk_add(ui, page, TK_ROW, 0 as *u8);
     tk_set_spacing(ui, row, 2, 0);
     gp_open = tk_add_key(ui, row, TK_BUTTON, "gallery-open-a-dialog");
+    tk_set_icon(ui, gp_open, "window-new");         // 2.8a′5c: an icon before its text
     let t: u32 = tk_add_key(ui, row, TK_BUTTON, "gallery-with-a-tooltip");
     tk_set_tip_key(ui, t, "gallery-tip-on");
     t = gp_add(ui, row, TK_BUTTON, "gallery-off-with-one", TK_F_DISABLED);
@@ -215,9 +216,11 @@ fn gp_menubar(ui: *tk_ui, root: u32, dark: u32, hc: u32, insp: u32, s1: u32, s2:
     let bar: u32 = tk_add(ui, root, TK_MENUBAR, 0 as *u8);
     tk_set_flags(ui, bar, TK_F_FILL, 0);
     let m: u32 = tk_add_key(ui, bar, TK_MENU, "gallery-file");
-    gp_item(ui, m, "gallery-new", 0); gp_item(ui, m, "gallery-open", 0);
+    // 2.8a′5c: icons before the File menu's items, as a column
+    tk_set_icon(ui, gp_item(ui, m, "gallery-new", 0), "document-new");
+    tk_set_icon(ui, gp_item(ui, m, "gallery-open", 0), "document-open");
     gp_item(ui, m, 0 as *u8, 0);
-    gp_add(ui, m, TK_MENUITEM, "gallery-print-off", TK_F_DISABLED);
+    tk_set_icon(ui, gp_add(ui, m, TK_MENUITEM, "gallery-print-off", TK_F_DISABLED), "document-print");
     m = tk_add_key(ui, bar, TK_MENU, "gallery-edit");
     gp_item(ui, m, "gallery-undo", TK_CMD_UNDO); gp_item(ui, m, "gallery-redo", TK_CMD_REDO);
     gp_item(ui, m, 0 as *u8, 0);

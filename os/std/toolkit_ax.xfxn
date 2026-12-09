@@ -408,9 +408,9 @@ fn tk_au_rows_walk(ui: *tk_ui, w: u32) -> void {
 
 // Text in node i's own box wider than the room it gives text, logical.
 // The kinds whose text is set in their own box: labels and headings (all
-// of it), buttons (less their padding), check boxes, radios and switches
-// (less the control and its gap), a menu's items (less their padding and
-// their key's name). 1 if so.
+// of it), buttons (less their padding and icon), check boxes, radios and switches
+// (less the control and its gap), a menu's items (less their padding, the
+// menu's icon column and their key's name). 1 if so.
 fn tk_au_clipped(ui: *tk_ui, i: u32) -> u32 {
     let n: *tk_node = &ui.node[i];
     let k: u32 = n.kind;
@@ -418,12 +418,12 @@ fn tk_au_clipped(ui: *tk_ui, i: u32) -> u32 {
     let tw: i32 = tk_text_lw(ui, i);
     let room: i32 = 0;
     if (k == TK_LABEL || k == TK_HEADING) { room = n.w; }
-    else if (k == TK_BUTTON) { room = n.w - 2 * TK_BTN_PADX - 2 * TK_RING; }
+    else if (k == TK_BUTTON) { room = n.w - 2 * TK_BTN_PADX - 2 * TK_RING - tk_icon_room(ui, i); }
     else if (k == TK_CHECK || k == TK_RADIO) { room = n.w - 2 * TK_RING - TK_BOX - TK_TEXT_GAP; }
     else if (k == TK_SWITCH) { room = n.w - 2 * TK_RING - TK_SW_W - TK_TEXT_GAP; }
     else if (k == TK_MENUITEM) {
         let key: [32]u8;
-        room = n.w - 2 * TK_ROW_PADX;
+        room = n.w - 2 * TK_ROW_PADX - tk_menu_icon_col(ui, n.parent);
         if (tk_item_key(ui, i, &key[0]) > 0) { room = room - TK_KEY_GAP - tk_str_lw(ui, &key[0]); }
     }
     else { return 0; }

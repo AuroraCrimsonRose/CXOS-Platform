@@ -123,9 +123,13 @@ Apache-2.0's NOTICE travels with it.
    draws an icon by name (`tk_set_icon`), a 16-unit square tinted with
    its text's colour; at 16 device pixels it draws Carbon's 16 px glyph
    where the name has one (`CX_TOOLKIT.md` §4). The gallery's first page
-   shows eight. Still to come: the toolkit's own symbols (a menu's check,
-   a tree's chevrons, a dialog's close) drawn as icons; icons in buttons
-   and menu items; directional icons swapped in right-to-left.
+   shows eight. **2.8a′5c (2026-12-09):** a check's tick and mixed bar
+   and a tree's chevrons are icons (`object-select`, `list-remove`,
+   `pan-end`, `pan-down`), their old drawing the fallback; buttons and
+   menu items draw an icon before their text; a mirrored ui draws a
+   directional icon as its partner (`CX_TOOLKIT.md` §4). The gallery's
+   File menu and its "Open a dialog" button carry icons. A menu's check
+   and a dialog's close wait for those features.
 2. Colour icons and CXOS's own drawing with the first system apps: the
    layer format, the document and folder template, the program trust badge.
 3. File-type lookup and previews with Phase 3's registry and Phase B's

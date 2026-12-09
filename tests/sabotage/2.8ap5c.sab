@@ -1,0 +1,189 @@
+# Step 2.8a′5c, the toolkit's own symbols drawn as icons and icons before
+# text: tk_icon_at and tk_icon_rtl (std/toolkit.xfxn, toolkit_font.xfxn),
+# the check's tick and mixed bar, the tree's chevrons, a button's icon and
+# a menu's icon column, and the audit's room for text (toolkit_ax.xfxn).
+# Each sabotage removes one rule or one step, and the x test that covers
+# it must fail at the step named.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[tick-never-icon]
+# the tick always drawn as strokes
+expect = x: toolkit: its symbols drawn as icons @ step 8508
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    } else if (n.kind == TK_CHECK && tk_on(n, TK_F_CHECKED) == 1 && tk_icon_at(ui, c, px, py, "object-select", mark) != 0) {
+===
+    } else if (n.kind == TK_CHECK && tk_on(n, TK_F_CHECKED) == 1) {
+>>>
+
+[mixed-never-icon]
+# the mixed bar always drawn as a box
+expect = x: toolkit: its symbols drawn as icons @ step 8513
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        if (tk_icon_at(ui, c, px, py, "list-remove", mark) != 0) {
+===
+        if (1 == 1) {
+>>>
+
+[tick-no-fallback]
+# with no icons, no tick at all
+expect = x: toolkit: its symbols drawn as icons @ step 8526
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    } else if (n.kind == TK_CHECK && tk_on(n, TK_F_CHECKED) == 1 && tk_icon_at(ui, c, px, py, "object-select", mark) != 0) {
+===
+    } else if (n.kind == TK_CHECK && tk_on(n, TK_F_CHECKED) == 1 && tk_icon_at(ui, c, px, py, "object-select", mark) != 0 && ui.icons != (0 as *tk_icons)) {
+>>>
+
+[chevron-never-icon]
+# the tree's chevron always drawn as strokes
+expect = x: toolkit: its symbols drawn as icons @ step 8535
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (tk_icon_at(ui, c, cx - p / 2, cy - p / 2, name, argb) == 0) { return; }
+===
+>>>
+
+[chevron-open-closed]
+# an open item's chevron points as a closed one's
+expect = x: toolkit: its symbols drawn as icons @ step 8546
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (open == 1) { name = "pan-down"; }
+===
+>>>
+
+[rtl-never-swapped]
+# a mirrored ui draws directional icons as they are
+expect = x: toolkit: its symbols drawn as icons @ step 8540
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (was == 1) { nm = tk_icon_rtl(name); }
+===
+>>>
+
+[rtl-pair-missing]
+# go-next has no partner
+expect = x: toolkit: its symbols drawn as icons @ step 8555
+narrow = yes
+edit = os/std/toolkit_font.xfxn
+<<<
+    if (streq(name, "go-next") != 0) { return "go-previous"; }
+===
+>>>
+
+[button-no-room]
+# a button measured without its icon
+expect = x: toolkit: its symbols drawn as icons @ step 8564
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    else if (k == TK_BUTTON) { w = tw + tk_icon_room(ui, i) + 2 * TK_BTN_PADX + 2 * TK_RING; h = TK_CTRL_H + 2 * TK_RING; }
+===
+    else if (k == TK_BUTTON) { w = tw + 2 * TK_BTN_PADX + 2 * TK_RING; h = TK_CTRL_H + 2 * TK_RING; }
+>>>
+
+[gap-without-text]
+# the icon's gap kept with no text to follow
+expect = x: toolkit: its symbols drawn as icons @ step 8596
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (tk_text_lw(ui, i) > 0) { return (TK_ICON_SIZE as i32) + TK_TEXT_GAP; }
+    return TK_ICON_SIZE as i32;
+===
+    return (TK_ICON_SIZE as i32) + TK_TEXT_GAP;
+>>>
+
+[button-icon-not-drawn]
+# a button's icon left out
+expect = x: toolkit: its symbols drawn as icons @ step 8568
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+            tk_icon_at(ui, &inside, at, y + (h - p) / 2, &ui.arena[n.icon], fg);
+===
+>>>
+
+[button-icon-off-centre]
+# the text centred alone, the icon before it
+expect = x: toolkit: its symbols drawn as icons @ step 8568
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        let at: i32 = x + (w - iw - tw) / 2;
+===
+        let at: i32 = x + (w - tw) / 2 - iw;
+>>>
+
+[button-icon-colour]
+# a button's icon in the text colour whatever its state
+expect = x: toolkit: its symbols drawn as icons @ step 8578
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+            tk_icon_at(ui, &inside, at, y + (h - p) / 2, &ui.arena[n.icon], fg);
+===
+            tk_icon_at(ui, &inside, at, y + (h - p) / 2, &ui.arena[n.icon], ui.theme.text);
+>>>
+
+[menu-no-column]
+# a menu measured without its icon column
+expect = x: toolkit: its symbols drawn as icons @ step 8584
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        w = tw2 + tk_menu_icon_col(ui, i) + 2 * TK_ROW_PADX + 2 * TK_POP_PAD;
+===
+        w = tw2 + 2 * TK_ROW_PADX + 2 * TK_POP_PAD;
+>>>
+
+[menu-icon-not-drawn]
+# a menu item's icon left out
+expect = x: toolkit: its symbols drawn as icons @ step 8588
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+                if (m.icon != TK_NONE) { tk_icon_at(ui, c, ix + padx, iy + (ih - p) / 2, &ui.arena[m.icon], fg); }
+===
+>>>
+
+[menu-icon-after-column]
+# a menu item's icon drawn where its text starts
+expect = x: toolkit: its symbols drawn as icons @ step 8588
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+                if (m.icon != TK_NONE) { tk_icon_at(ui, c, ix + padx, iy + (ih - p) / 2, &ui.arena[m.icon], fg); }
+===
+                if (m.icon != TK_NONE) { tk_icon_at(ui, c, ix + padx + col, iy + (ih - p) / 2, &ui.arena[m.icon], fg); }
+>>>
+
+[audit-button-ignores-icon]
+# the audit gives a button's text the icon's room
+expect = x: toolkit: its symbols drawn as icons @ step 8591
+narrow = yes
+edit = os/std/toolkit_ax.xfxn
+<<<
+    else if (k == TK_BUTTON) { room = n.w - 2 * TK_BTN_PADX - 2 * TK_RING - tk_icon_room(ui, i); }
+===
+    else if (k == TK_BUTTON) { room = n.w - 2 * TK_BTN_PADX - 2 * TK_RING; }
+>>>
+
+[audit-menu-ignores-column]
+# the audit gives an item's text the menu's icon column
+expect = x: toolkit: its symbols drawn as icons @ step 8593
+narrow = yes
+edit = os/std/toolkit_ax.xfxn
+<<<
+        room = n.w - 2 * TK_ROW_PADX - tk_menu_icon_col(ui, n.parent);
+===
+        room = n.w - 2 * TK_ROW_PADX;
+>>>
