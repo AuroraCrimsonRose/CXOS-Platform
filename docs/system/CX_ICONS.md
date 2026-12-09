@@ -1,7 +1,7 @@
 # Icons
 ### CX Design Spec: Aurora Tejeda / CATX Systems
 
-> **Status: DECIDED 2026-11-11; the set chosen 2026-11-25: IBM's Carbon. Nothing built.** An open set for the UI's
+> **Status: DECIDED 2026-11-11; the set chosen 2026-11-25: IBM's Carbon. Symbolic icons built 2026-12-09 (2.8a′5a, §4 item 1); drawing them in the toolkit is 2.8a′5b.** An open set for the UI's
 > symbols, CXOS's own drawing for what makes it recognisable, and one icon
 > format of our own that the OS reads. Built with the toolkit (roadmap 2.8a
 > and 2.8a′).
@@ -92,7 +92,30 @@ Apache-2.0's NOTICE travels with it.
 1. Symbolic icons with 2.8a′5 (the toolkit needs them; they cost the font
    rasteriser plus a name table): Carbon vendored and converted (SVG paths,
    cubics to quadratics, on the host), the name table, the checker,
-   sabotages that feed it bad files.
+   sabotages that feed it bad files. **Built (2.8a′5a, 2026-12-09):**
+   - Carbon 11.93.0's `svg/` folders in `vendor/carbon/`, unmodified.
+   - The table is `os/icons/icons.tsv`: a name by meaning, the Carbon icon
+     and a description, a tab apart; 155 names to start. Only what it names
+     is converted. The descriptions wait for the accessibility tree; the
+     file does not carry them.
+   - `cxk icons build` (`devkit/CXEX.Build/Fonts/IconConvert.cs`) writes
+     `cxicons.xfnt`, face "CX Icons", staged to `/System/Fonts` beside
+     Apache's licence in `/System/Licenses`. Each icon is a glyph on the
+     4096 em (Carbon's 32 grid scaled by 128, y flipped), advance one em,
+     glyph 0 empty. Carbon's 16 px version rides as the name's small glyph.
+     The 20 and 24 px versions (17 icons) are not carried.
+   - The SVG subset: `svg` with a square viewBox at the origin, `g`,
+     `path` (every command, arcs included), `circle`, `rect` (rounded),
+     and `matrix`, `translate`, `rotate`, `scale`. Arcs become cubics of at
+     most a quarter turn; a cubic is split until one quadratic is within
+     one em unit of it. What Carbon hides (`fill="none"`, `opacity="0"`,
+     `data-icon-path="inner-path"`) is skipped. Anything else is refused by
+     name: strokes, even-odd fill, clipping, text, references, entities.
+     Of Carbon's 2731 icons, 14 use even-odd fill and 10 embed a
+     `<switch>`; none is in the table.
+   - The names section is XFNT v2's (`CX_FONTS.md` §4), checked by
+     `of_check` and the host's checker rule for rule; `of_named` looks a
+     name up.
 2. Colour icons and CXOS's own drawing with the first system apps: the
    layer format, the document and folder template, the program trust badge.
 3. File-type lookup and previews with Phase 3's registry and Phase B's

@@ -113,7 +113,7 @@ fn of_map(f: *of_face, h: i32) -> i32 {
     if (rc != E_OK) { return rc; }
     let p: *u8 = a.addr as *u8;
     // the file is as long as its counts say; the object is whole pages
-    let n: u64 = of_length(of_u32(p, 28), of_u32(p, 32), of_u32(p, 36), of_u32(p, 40));
+    let n: u64 = of_length(of_u32(p, 28), of_u32(p, 32), of_u32(p, 36), of_u32(p, 40), of_u32(p, 44));
     if (n > mi.size) { n = mi.size; }
     if ((mi.seals & MEM_SEAL_WRITE) != 0) {
         memzero(f as *u8, sizeof *f);

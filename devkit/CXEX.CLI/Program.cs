@@ -144,6 +144,15 @@ app.Configure(config =>
             .WithDescription("Compares two reports fact by fact: expected differences (firmware-chosen addresses, hypervisor leaves, rates within 1%) apart from findings. Exit 1 on a finding.");
     });
 
+    // ---- icons: symbolic icons as named XFNT v2 glyphs ----
+    config.AddBranch("icons", icons =>
+    {
+        icons.SetDescription("Builds the system's symbolic icons (docs/system/CX_ICONS.md).");
+
+        icons.AddCommand<IconsBuildCommand>("build")
+            .WithDescription("The icon table (os/icons/icons.tsv) and the vendored SVGs become cxicons.xfnt: each icon an XFNT v2 glyph named by meaning, its hand-tuned 16 px version beside it where the set has one. Only a safe subset of SVG is read; anything else is refused by name.");
+    });
+
     // ---- fonts: bitmap (v1) and outline (v2) ----
     config.AddBranch("font", font =>
     {

@@ -617,6 +617,27 @@ foreach(face ${OUTLINE_FACES})
     list(APPEND OUTLINE_STAGE --stage System/Fonts/${out_name}.xfnt=${out})
 endforeach()
 
+# ---- symbolic icons: Carbon (Apache-2.0) SVG -> cxicons.xfnt, staged to /System/Fonts (2.8a′5) ----
+#
+# os/icons/icons.tsv names each icon by meaning and the Carbon icon it
+# draws; `cxk icons build` converts those (and Carbon's 16 px versions)
+# into one XFNT v2 face of named glyphs, never checked in built. The OS
+# never reads SVG. The converted file is a Derivative Work under
+# Apache-2.0 §4, so the licence travels in the image beside it.
+set(CARBON_SVG_DIR ${SRC_DIR}/vendor/carbon/svg)
+set(ICONS_TABLE ${SRC_DIR}/os/icons/icons.tsv)
+set(ICONS_XFNT ${BUILD_DIR}/cxicons.xfnt)
+file(GLOB CARBON_SVGS CONFIGURE_DEPENDS ${CARBON_SVG_DIR}/16/*.svg ${CARBON_SVG_DIR}/32/*.svg)
+add_custom_command(
+    OUTPUT ${ICONS_XFNT}
+    COMMAND ${CXK} icons build ${ICONS_TABLE} --svg ${CARBON_SVG_DIR} -o ${ICONS_XFNT}
+    DEPENDS ${ICONS_TABLE} ${CARBON_SVGS} ${CXK}
+    COMMENT "ICONS icons.tsv + Carbon -> cxicons.xfnt"
+)
+set(ICONS_STAGE
+    --stage System/Fonts/cxicons.xfnt=${ICONS_XFNT}
+    --stage System/Licenses/Apache-2.0.txt=${SRC_DIR}/vendor/carbon/LICENSE)
+
 # ---- string tables: Fluent sources -> .xstr, staged to /System/Locale (2.8a4) ----
 #
 # An app's table is built from the toolkit's source and its own at once, so a
@@ -828,6 +849,7 @@ set(CXK_STAGED_PROGRAMS
 set(CXK_STAGED_SHARED
     --stage System/Fonts/console_16.xfnt=${CONSOLE16_XFNT}
     ${OUTLINE_STAGE}
+    ${ICONS_STAGE}
     --stage System/Locale/gallery-en.xstr=${GALLERY_EN}
     --stage System/Locale/gallery-qps.xstr=${GALLERY_QPS}
     --stage System/Locale/plurals.xplt=${PLURALS_XPLT}
@@ -869,7 +891,7 @@ add_custom_command(
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
             ${SETCHECK_XUEX} ${SHELL_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
-            ${SERVICE_XOSV} ${KERNEL_XKCO} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
+            ${SERVICE_XOSV} ${KERNEL_XKCO} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )
 add_custom_target(cxk_disk ALL DEPENDS ${CXK_DISK})

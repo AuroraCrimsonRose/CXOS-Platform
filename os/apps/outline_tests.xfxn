@@ -45,12 +45,12 @@ global ot_m_at: [42]u32 = [
     144, 140, 156, 156, 162, 202, 204, 206, 211, 0
 ];
 global ot_m_size: [42]u32 = [
-    1, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 1, 4, 4, 4, 4, 4,
+    1, 2, 1, 1, 2, 2, 2, 2, 2, 2, 2, 1, 4, 4, 4, 4, 4, 4,
     1, 1, 1, 4, 4, 4, 4, 2, 4, 2, 2, 2, 2, 2,
     4, 4, 4, 4, 2, 1, 1, 1, 1, 0
 ];
 global ot_m_val: [42]u32 = [
-    89, 1, 1, 128, 2048, 0, 0, 5, 32768, 36864, 61440, 1, 1, 0, 1114113, 4194305, 16777217, 9,
+    89, 1, 1, 128, 2048, 0, 0, 5, 32768, 36864, 61440, 1, 65536, 0, 1114113, 4194305, 16777217, 9,
     0, 7, 120, 65, 56320, 1114112, 3, 16385, 0, 3, 1, 3000, 28672, 10,
     0, 1, 4, 2, 65535, 2, 0, 0, 1, 0
 ];
@@ -77,7 +77,7 @@ global ot_m_len: [42]u32 = [
 global ot_m_why: [42]u32 = [
     OF_W_MAGIC, OF_W_VERSION, OF_W_KIND, OF_W_FLAGS, OF_W_EM, OF_W_WEIGHT,
     OF_W_ASCENDER, OF_W_DESCENDER, OF_W_GAP, OF_W_HEIGHTS, OF_W_UNDERLINE,
-    OF_W_RESERVED, OF_W_RESERVED, OF_W_GLYPHS, OF_W_MAP_COUNT, OF_W_CONTOUR_COUNT,
+    OF_W_RESERVED, OF_W_NAME_COUNT, OF_W_GLYPHS, OF_W_MAP_COUNT, OF_W_CONTOUR_COUNT,
     OF_W_POINT_COUNT, OF_W_LENGTH, OF_W_NAME_EMPTY, OF_W_NAME, OF_W_NAME,
     OF_W_MAP_ORDER, OF_W_MAP_CHAR, OF_W_MAP_CHAR, OF_W_MAP_GLYPH, OF_W_ADVANCE,
     OF_W_FIRST_CONTOUR, OF_W_CONTOURS_PAST, OF_W_CONTOUR_TOTAL, OF_W_BOX, OF_W_BOX,
@@ -310,6 +310,120 @@ fn of_t_cache(arg: u64) -> i32 {
     if (rs_cache_get(&c, o, &p) != 0 || ot_r_same(p, 0) != 0 || c.count != 1 || c.flushes != 1) { rs_cache_free(&c); of_free(&f); return 2211; }
     if (rs_cache_get(&c, gg, &p) != 0 || c.count != 1 || c.flushes != 2) { rs_cache_free(&c); of_free(&f); return 2212; }
     rs_cache_free(&c);
+    of_free(&f);
+    return 0;
+}
+
+// ---- named glyphs: an icon face (2.8a′5) ----
+//
+// ot_icons is the face devkit's IconConvertTests calls SmallIcons(), as the
+// host's writer writes it, and the ot_n_* table its list of name
+// mutations, in its order; IconConvertTests holds both to its writer and
+// its own breaks. Glyph 0 empty, 1 a square, 2 a triangle; "a-b" draws 1
+// with 2 at 16 px, "go-up" draws 2. Names at 64, glyphs 144, 244 bytes.
+global ot_icons: [244]u8 = [
+    88, 70, 78, 84, 2, 0, 2, 0, 0, 16, 144, 1, 0, 16, 0, 0, 0, 0, 0, 16, 0, 16, 0, 0, 0, 0, 0, 0,
+    3, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 7, 0, 0, 0, 2, 0, 0, 0, 73, 99, 111, 110, 115, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 97, 45, 98, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 103, 111, 45, 117, 112, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 16, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 0, 0, 16, 0, 16, 1, 0, 0, 0, 0, 0, 0, 16,
+    0, 0, 0, 0, 0, 16, 0, 16, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 3, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 16, 0, 16, 0, 16, 0, 16, 0, 0, 0, 0, 0, 0, 0, 8, 0, 16, 0, 16, 0, 0, 1, 1, 1,
+    1, 1, 1, 1, 0
+];
+global ot_ibuf: [248]u8;
+
+const OT_NAME_MUTATIONS: u32 = 11;
+global ot_n_at: [11]u32 = [44, 44, 64, 64, 65, 65, 99, 104, 100, 100, 102];
+global ot_n_size: [11]u32 = [4, 4, 1, 1, 1, 1, 1, 4, 2, 2, 2];
+global ot_n_val: [11]u32 = [65536, 1, 0, 49, 66, 95, 120, 6434145, 0, 3, 3];
+global ot_n_at2: [11]u32 = [0, 0, 0, 0, 0, 0, 0, 108, 0, 0, 0];
+global ot_n_size2: [11]u32 = [0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+global ot_n_val2: [11]u32 = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+global ot_n_why: [11]u32 = [
+    OF_W_NAME_COUNT, OF_W_LENGTH, OF_W_GNAME_EMPTY, OF_W_GNAME, OF_W_GNAME, OF_W_GNAME,
+    OF_W_GNAME, OF_W_GNAME_ORDER, OF_W_GNAME_GLYPH, OF_W_GNAME_GLYPH, OF_W_GNAME_SMALL
+];
+
+fn ot_ifresh() -> void {
+    let i: u32 = 0;
+    while (i < 248) { if (i < 244) { ot_ibuf[i] = ot_icons[i]; } else { ot_ibuf[i] = 0; } i = i + 1; }
+}
+
+fn ot_iwrite(at: u32, size: u32, v: u32) -> void {
+    let i: u32 = 0;
+    while (i < size) { ot_ibuf[at + i] = ((v >> (8 * i)) & 255) as u8; i = i + 1; }
+}
+
+// 1-19: the icon face passes and finds its names; 100-110: name mutation i
+// is refused by its own rule; 200-210: a fresh copy passes after each;
+// 300-543: every truncation is refused
+fn of_t_icons(arg: u64) -> i32 {
+    let f: of_face;
+    let small: u32 = 0;
+    ot_ifresh();
+    if (of_check(&f, &ot_ibuf[0], 244) != 0) { return 1; }
+    if (f.names != 2 || f.map != 0 || f.glyphs != 3) { return 2; }
+    if (of_named(&f, "a-b", &small) != 1 || small != 2) { return 3; }
+    if (of_named(&f, "go-up", &small) != 2 || small != 0) { return 4; }
+    // near misses: a prefix, a longer name, an empty one, one sorting between
+    small = 7;
+    if (of_named(&f, "go", &small) != 0 || small != 0) { return 5; }
+    if (of_named(&f, "go-upx", &small) != 0) { return 6; }
+    if (of_named(&f, "", &small) != 0) { return 7; }
+    if (of_named(&f, "b", &small) != 0 || of_named(&f, "a", &small) != 0 || of_named(&f, "zz", &small) != 0) { return 8; }
+    // a name longer than the field matches nothing, even one padded to it
+    if (of_named(&f, "a-b-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", &small) != 0) { return 9; }
+    // no codepoint draws an icon
+    if (of_lookup(&f, 65) != 0) { return 10; }
+    // a name filling all 36 bytes: found whole, and a longer one with it as
+    // its prefix is not
+    let k: u32 = 0;
+    while (k < 36) { ot_ibuf[104 + k] = 103; k = k + 1; }      // 'g' x 36 for "go-up"
+    if (of_check(&f, &ot_ibuf[0], 244) != 0) { return 11; }
+    if (of_named(&f, "gggggggggggggggggggggggggggggggggggg", &small) != 2) { return 12; }
+    if (of_named(&f, "ggggggggggggggggggggggggggggggggggggg", &small) != 0) { return 13; }
+    if (of_named(&f, "ggggggggggggggggggggggggggggggggggg", &small) != 0) { return 14; }
+    let i: u32 = 0;
+    while (i < OT_NAME_MUTATIONS) {
+        ot_ifresh();
+        ot_iwrite(ot_n_at[i], ot_n_size[i], ot_n_val[i]);
+        if (ot_n_size2[i] != 0) { ot_iwrite(ot_n_at2[i], ot_n_size2[i], ot_n_val2[i]); }
+        let rc: i32 = of_check(&f, &ot_ibuf[0], 244);
+        if (rc != E_CORRUPT || f.why != ot_n_why[i]) { return (100 + i) as i32; }
+        ot_ifresh();
+        if (of_check(&f, &ot_ibuf[0], 244) != 0) { return (200 + i) as i32; }
+        i = i + 1;
+    }
+    let n: u32 = 0;
+    while (n < 244) {
+        if (of_check(&f, &ot_ibuf[0], n) != E_CORRUPT) { return (300 + n) as i32; }
+        n = n + 1;
+    }
+    return 0;
+}
+
+// 1-19: the image's icon face, cxicons, loads and passes; its names find
+// glyphs with outlines, Carbon's 16 px version rides beside the scalable
+// one, two names for one icon share its glyph, and an unknown name draws
+// nothing
+fn of_t_system_icons(arg: u64) -> i32 {
+    let f: of_face;
+    let g: of_glyph;
+    let small: u32 = 0;
+    if (of_load(&f, "cxicons") != 0) { return 1; }
+    if (f.names < 100 || f.map != 0) { of_free(&f); return 2; }
+    let name: [17]u8;
+    of_name(&f, &name[0]);
+    if (streq(&name[0], "CX Icons") == 0) { of_free(&f); return 3; }
+    let c: u32 = of_named(&f, "window-close", &small);
+    if (c == 0 || of_glyph_get(&f, c, &g) != 0 || g.contours == 0 || g.advance != 4096) { of_free(&f); return 4; }
+    let s: u32 = of_named(&f, "system-search", &small);
+    if (s == 0 || small == 0 || small == s) { of_free(&f); return 5; }
+    if (of_glyph_get(&f, small, &g) != 0 || g.contours == 0) { of_free(&f); return 6; }
+    if (of_named(&f, "edit-delete", &small) != of_named(&f, "user-trash", &small)) { of_free(&f); return 7; }
+    if (of_named(&f, "no-such-icon", &small) != 0) { of_free(&f); return 8; }
     of_free(&f);
     return 0;
 }

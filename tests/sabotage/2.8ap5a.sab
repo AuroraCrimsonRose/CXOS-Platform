@@ -1,0 +1,151 @@
+# Step 2.8a′5a, symbolic icons as named XFNT v2 glyphs: the names section's
+# checker in std/outline.xfxn, the name lookup, and the image's icon face.
+# Each sabotage removes one rule or one step of the lookup, and the x test
+# that covers it must fail at the step named. The host's checker and
+# converter have their own (IconConvertTests; run by hand, see the commit).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[name-count-unchecked]
+# 65536 names: without the cap the length check refuses it instead
+expect = x: icons: named glyphs, each rule its break @ step 100
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+    if (names > OF_MAX_NAMES) { return of_refuse(f, OF_W_NAME_COUNT); }
+===
+>>>
+
+[length-without-names]
+# the names' records left out of the length: every face with names is refused
+expect = x: icons: named glyphs, each rule its break @ step 1
+expect = x: icons: the system icon face @ step 1
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+    return (OF_HEADER as u64) + (map as u64) * 8 + (names as u64) * (OF_NAME_RECORD as u64) + (glyphs as u64) * 16
+===
+    return (OF_HEADER as u64) + (map as u64) * 8 + (glyphs as u64) * 16
+>>>
+
+[names-unchecked]
+# the section never checked: the first break inside it passes
+expect = x: icons: named glyphs, each rule its break @ step 102
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+    if (rc == 0) { rc = of_check_names(f, p); }
+===
+>>>
+
+[name-empty-allowed]
+# an empty name falls to the padding rule instead
+expect = x: icons: named glyphs, each rule its break @ step 102
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+        if (len == 0) { return of_refuse(f, OF_W_GNAME_EMPTY); }
+===
+>>>
+
+[name-digit-first]
+expect = x: icons: named glyphs, each rule its break @ step 103
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+    if (k == 0) { return 0; }
+===
+>>>
+
+[name-padding-unchecked]
+expect = x: icons: named glyphs, each rule its break @ step 106
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+    if (k >= len) { if (b == 0) { return 1; } return 0; }
+===
+    if (k >= len) { return 1; }
+>>>
+
+[name-order-unchecked]
+expect = x: icons: named glyphs, each rule its break @ step 107
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+            if (c >= 0) { return of_refuse(f, OF_W_GNAME_ORDER); }
+===
+>>>
+
+[name-glyph-zero]
+expect = x: icons: named glyphs, each rule its break @ step 108
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+        if (g == 0 || g >= f.glyphs) { return of_refuse(f, OF_W_GNAME_GLYPH); }
+===
+        if (g >= f.glyphs) { return of_refuse(f, OF_W_GNAME_GLYPH); }
+>>>
+
+[name-small-unchecked]
+expect = x: icons: named glyphs, each rule its break @ step 110
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+        if (s >= f.glyphs) { return of_refuse(f, OF_W_GNAME_SMALL); }
+===
+>>>
+
+[named-small-stale]
+# an unknown name leaves the last lookup's 16 px glyph behind
+expect = x: icons: named glyphs, each rule its break @ step 5
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+    *small = 0;
+    let lo: u32 = 0;
+    let hi: u32 = f.names;
+===
+    let lo: u32 = 0;
+    let hi: u32 = f.names;
+>>>
+
+[named-prefix-matches]
+# a name longer than the 36-byte field matches the one that fills it
+expect = x: icons: named glyphs, each rule its break @ step 13
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+        if (c == 0 && end == 0 && name[OF_GLYPH_NAME] != 0) { c = 0 - 1; }
+===
+>>>
+
+[named-search-backwards]
+# the halves swapped: only the first middle (index 1 of 2, "go-up") is found
+expect = x: icons: named glyphs, each rule its break @ step 3
+expect = x: icons: the system icon face @ step 4
+narrow = yes
+edit = os/std/outline.xfxn
+<<<
+        if (c < 0) { lo = mid + 1; } else { hi = mid; }
+    }
+    return 0;
+}
+
+// Glyph g's record into out
+===
+        if (c > 0) { lo = mid + 1; } else { hi = mid; }
+    }
+    return 0;
+}
+
+// Glyph g's record into out
+>>>
+
+[icons-not-staged]
+# the image without its icon face
+expect = x: icons: the system icon face @ step 1
+narrow = yes
+edit = tools/cmake/CMakeLists.txt
+<<<
+    --stage System/Fonts/cxicons.xfnt=${ICONS_XFNT}
+===
+>>>

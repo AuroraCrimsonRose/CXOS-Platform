@@ -147,7 +147,7 @@ bold, italic and bold italic (`cxsans`, `cxsans-b`, `-i`, `-bi`;
 42 ways; `XfntOutlineTests` reads those bytes and mutations out of the X
 file and holds them to the C# writer and checker.
 
-**No offsets.** Every section's place follows from the header's four
+**No offsets.** Every section's place follows from the header's five
 counts, every index is checked against a running sum, and the file is
 exactly as long as the counts say. All fields are little-endian.
 
@@ -156,7 +156,7 @@ exactly as long as the counts say. All fields are little-endian.
 | 0 | `u32` magic `XFNT` · `u16` version 2 · `u8` kind 2 (outline) · `u8` flags (1 italic, 2 monospace) |
 | 8 | `u16` em, always 4096 · `u16` weight 1-1000 |
 | 12 | `i16` ascender > 0, descender ≤ 0, line gap ≥ 0, cap height, x height, underline position, underline thickness · `u16` 0 |
-| 28 | `u32` glyphs (1-65535), map entries, contours, points · `u32` 0 |
+| 28 | `u32` glyphs (1-65535), map entries, contours, points, names (0-65535; 2.8a′5) |
 | 48 | face name: 16 bytes of printable ASCII, NUL padded |
 
 Then, in this order:
@@ -164,6 +164,12 @@ Then, in this order:
 1. **Map**, 8 bytes each: `u32` codepoint, `u32` glyph. Strictly ascending;
    no surrogates, nothing past U+10FFFF; every glyph in the font. A
    codepoint not in the map draws glyph 0.
+1a. **Names** (an icon face's; none in a text face, whose bytes are as
+   before), 40 bytes each: a name of 36 bytes, 1-36 of a-z, 0-9 and `-`
+   starting with a letter, NUL padded; `u16` glyph, never 0, in the font;
+   `u16` hand-tuned 16 px glyph, 0 for none, in the font. Strictly
+   ascending as padded bytes, so a lookup is a binary search
+   (`of_named`). The field at 44 was a reserved zero until 2.8a′5.
 2. **Glyphs**, 16 bytes: `u16` advance; `i16` box xmin, ymin, xmax, ymax;
    `u16` contour count; `u32` first contour (the running sum). The box is
    the points' own (the control box), all zero for a glyph with no contours.
@@ -176,8 +182,8 @@ Then, in this order:
    together, so every segment is a line or one quadratic. (The converter
    writes TrueType's implied midpoints out.)
 
-Caps: 2^22 contours, 2^24 points. Not carried yet: kerning (a pair table, a
-later step), ligatures (§3 item 5), icon names (2.8a′5).
+Caps: 2^22 contours, 2^24 points, 65535 names. Not carried yet: kerning (a pair table, a
+later step), ligatures (§3 item 5).
 
 **The converter** (host only): reads `glyf` TrueType (CFF is refused for
 now: no default face needs it), picks `cmap` 3/10 or 0/4-6 format 12 over

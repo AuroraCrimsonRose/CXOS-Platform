@@ -1,0 +1,172 @@
+# The system's symbolic icons: name, Carbon icon, description.
+#
+# `cxk icons build` converts each Carbon icon named here (vendor/carbon/svg/32,
+# and svg/16's hand-tuned version where Carbon has one) into cxicons.xfnt,
+# a glyph named by meaning (system/CX_ICONS.md §2). Names follow the
+# freedesktop icon naming spec where it has one; the rest are the toolkit's.
+# A row is a name; nothing else in the system knows Carbon's names, so an
+# icon is changed here alone. The description is the accessibility tree's
+# text for an icon with no label of its own.
+#
+# Columns are separated by one tab. Lines starting with # are comments.
+
+# ---- actions ----
+application-exit	exit	Exit
+document-new	document--add	New document
+document-open	folder--open	Open
+document-open-recent	recently-viewed	Open recent
+document-print	printer	Print
+document-properties	information	Properties
+document-revert	reset	Revert
+document-save	save	Save
+document-send	send	Send
+edit-clear	close	Clear
+edit-copy	copy	Copy
+edit-cut	cut	Cut
+edit-delete	trash-can	Delete
+edit-find	search	Find
+edit-paste	paste	Paste
+edit-redo	redo	Redo
+edit-undo	undo	Undo
+edit-rename	edit	Rename
+folder-new	folder--add	New folder
+format-indent-less	text--indent--less	Decrease indent
+format-indent-more	text--indent--more	Increase indent
+format-justify-center	text--align--center	Centre
+format-justify-fill	text--align--justify	Justify
+format-justify-left	text--align--left	Align left
+format-justify-right	text--align--right	Align right
+format-text-bold	text--bold	Bold
+format-text-italic	text--italic	Italic
+format-text-strikethrough	text--strikethrough	Strikethrough
+format-text-underline	text--underline	Underline
+go-bottom	page--last	Go to the end
+go-down	arrow--down	Down
+go-first	page--first	First
+go-home	home	Home
+go-last	page--last	Last
+go-next	arrow--right	Next
+go-previous	arrow--left	Previous
+go-top	page--first	Go to the start
+go-up	arrow--up	Up
+help-about	information	About
+help-contents	help	Help
+insert-image	image	Insert image
+insert-link	link	Insert link
+list-add	add	Add
+list-remove	subtract	Remove
+mail-attachment	attachment	Attachment
+mail-forward	share	Forward
+mail-message-new	email	New message
+mail-reply-all	reply--all	Reply to all
+mail-reply-sender	reply	Reply
+mail-send	send--alt	Send
+media-playback-pause	pause	Pause
+media-playback-start	play	Play
+media-playback-stop	stop	Stop
+media-record	recording	Record
+media-seek-backward	rewind--10	Seek backward
+media-seek-forward	forward--10	Seek forward
+media-skip-backward	skip--back	Previous track
+media-skip-forward	skip--forward	Next track
+object-flip-horizontal	reflect--horizontal	Flip horizontally
+object-flip-vertical	reflect--vertical	Flip vertically
+object-rotate-left	rotate--counterclockwise	Rotate left
+object-rotate-right	rotate--clockwise	Rotate right
+object-select	checkmark	Selected
+open-menu	menu	Menu
+pan-down	chevron--down	Expand
+pan-end	chevron--right	Forward
+pan-start	chevron--left	Back
+pan-up	chevron--up	Collapse
+process-stop	close--outline	Stop
+system-lock-screen	locked	Lock
+system-log-out	logout	Log out
+system-reboot	restart	Restart
+system-run	launch	Run
+system-search	search	Search
+system-shutdown	power	Shut down
+tools-check-spelling	spell-check	Check spelling
+view-filter	filter	Filter
+view-fullscreen	maximize	Full screen
+view-grid	grid	Grid view
+view-list	list	List view
+view-more	overflow-menu--vertical	More
+view-more-horizontal	overflow-menu--horizontal	More
+view-pin	pin	Pin
+view-pinned	pin--filled	Pinned
+view-refresh	renew	Refresh
+view-restore	minimize	Restore
+view-reveal	view	Show
+view-conceal	view--off	Hide
+view-sort-ascending	sort--ascending	Sort ascending
+view-sort-descending	sort--descending	Sort descending
+window-close	close	Close
+window-maximize	maximize	Maximise
+window-minimize	subtract	Minimise
+window-new	new-tab	New window
+window-restore	popup	Restore
+zoom-fit-best	zoom--fit	Fit
+zoom-in	zoom--in	Zoom in
+zoom-original	zoom--reset	Actual size
+zoom-out	zoom--out	Zoom out
+
+# ---- status ----
+audio-volume-high	volume--up	Volume high
+audio-volume-low	volume--down	Volume low
+audio-volume-muted	volume--mute	Muted
+battery-caution	battery--low	Battery low
+battery-empty	battery--empty	Battery empty
+battery-full	battery--full	Battery full
+battery-full-charging	battery--charging	Charging
+battery-good	battery--half	Battery
+bluetooth-active	bluetooth	Bluetooth
+dialog-error	error--filled	Error
+dialog-information	information--filled	Information
+dialog-password	password	Password
+dialog-question	help--filled	Question
+dialog-warning	warning--filled	Warning
+network-offline	wifi--off	Offline
+network-wireless	wifi	Wireless
+notification	notification	Notification
+notification-new	notification--filled	New notification
+notification-off	notification--off	Notifications off
+security-locked	locked	Locked
+security-unlocked	unlocked	Unlocked
+starred	star--filled	Starred
+non-starred	star	Not starred
+task-complete	checkmark--filled	Done
+
+# ---- places and things ----
+application-default	application	Application
+applications-all	apps	All applications
+audio-headphones	headphones	Headphones
+audio-input-microphone	microphone	Microphone
+bookmark	bookmark	Bookmark
+bookmark-new	bookmark--add	Add bookmark
+calendar	calendar	Calendar
+camera-photo	camera	Camera
+computer	laptop	Computer
+display	screen	Display
+folder	folder	Folder
+folder-open	folder--open	Open folder
+input-keyboard	keyboard	Keyboard
+network-workgroup	globe	Network
+preferences-system	settings	Settings
+preferences-adjust	settings--adjust	Adjust
+text-x-generic	document	Document
+image-x-generic	image	Image
+audio-x-generic	music	Audio
+video-x-generic	video	Video
+utilities-terminal	terminal	Terminal
+user-home	home	Home
+user-info	user	User
+user-trash	trash-can	Trash
+weather-clear	sun	Light
+weather-clear-night	moon	Dark
+x-office-calendar	calendar	Calendar
+time	time	Time
+tag	tag	Tag
+chat	chat	Chat
+download	download	Download
+upload	upload	Upload

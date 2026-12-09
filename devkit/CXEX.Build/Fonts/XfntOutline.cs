@@ -30,6 +30,25 @@ public sealed class OutlineFace
     public List<OGlyph> Glyphs = new();
     /// <summary>Codepoint to glyph, strictly ascending by codepoint.</summary>
     public List<(uint Codepoint, int Glyph)> Map = new();
+    /// <summary>
+    /// Named glyphs (an icon set's), strictly ascending by name: the glyph
+    /// drawn at any size, and a hand-tuned one for 16 px or 0 for none.
+    /// </summary>
+    public List<(string Name, int Glyph, int Small)> Names = new();
+
+    /// <summary>The name's entry, or -1.</summary>
+    public int FindName(string name)
+    {
+        int lo = 0, hi = Names.Count - 1;
+        while (lo <= hi)
+        {
+            int mid = (lo + hi) >> 1;
+            int c = string.CompareOrdinal(Names[mid].Name, name);
+            if (c == 0) return mid;
+            if (c < 0) lo = mid + 1; else hi = mid - 1;
+        }
+        return -1;
+    }
 
     public int Lookup(uint cp)
     {
@@ -50,7 +69,7 @@ public sealed class OutlineFace
 /// OS never parses TrueType; the OS reads these records and checks each one.
 ///
 /// Nothing in the file is an offset. Every section's place and size follows
-/// from the header's four counts, every index is checked against a running
+/// from the header's five counts, every index is checked against a running
 /// sum, and the file must be exactly as long as the counts say. So the
 /// checker is a sequence of comparisons, as v1's and the CXFS superblock's
 /// are, and a font that passes it can be drawn without another check.
@@ -62,7 +81,7 @@ public static class XfntOutline
 {
     public const ushort Version = 2;
     public const int HeaderSize = 64;
-    public const int MapRecord = 8, GlyphRecord = 16, ContourRecord = 8, PointRecord = 4;
+    public const int MapRecord = 8, NameRecord = 40, GlyphRecord = 16, ContourRecord = 8, PointRecord = 4;
 
     /// <summary>
     /// The em, fixed. A power of two makes the rasteriser's scale a shift
@@ -81,8 +100,21 @@ public static class XfntOutline
     public const int MaxPoints = 1 << 24;
     public const int MaxContoursPerGlyph = 65535;
 
-    public static long Length(int glyphs, int map, int contours, int points)
-        => HeaderSize + (long)map * MapRecord + (long)glyphs * GlyphRecord
+    /// <summary>A glyph name: 1-36 of a-z, 0-9 and '-', starting with a letter, NUL padded.</summary>
+    public const int NameBytes = 36;
+    public const int MaxNames = 65535;
+
+    /// <summary>Whether a string is a valid glyph name.</summary>
+    public static bool ValidName(string n)
+    {
+        if (n.Length is < 1 or > NameBytes || n[0] is < 'a' or > 'z') return false;
+        foreach (char ch in n)
+            if (ch is not ((>= 'a' and <= 'z') or (>= '0' and <= '9') or '-')) return false;
+        return true;
+    }
+
+    public static long Length(int glyphs, int map, int contours, int points, int names = 0)
+        => HeaderSize + (long)map * MapRecord + (long)names * NameRecord + (long)glyphs * GlyphRecord
          + (long)contours * ContourRecord + (long)points * PointRecord + Pad4(points);
 
     private static int Pad4(int n) => (n + 3) & ~3;
@@ -96,6 +128,7 @@ public static class XfntOutline
         if (f.Face.Length is < 1 or > FaceBytes) throw new ArgumentException($"face name must be 1-{FaceBytes} characters");
         foreach (char ch in f.Face)
             if (ch is < ' ' or > '~') throw new ArgumentException("face name must be printable ASCII");
+        if (f.Names.Count > MaxNames) throw new ArgumentException("too many names");
 
         int contours = 0, points = 0;
         foreach (var g in f.Glyphs)
@@ -125,12 +158,19 @@ public static class XfntOutline
         w.Write((uint)f.Map.Count);                   // 32
         w.Write((uint)contours);                      // 36
         w.Write((uint)points);                        // 40
-        w.Write(0u);                                  // 44 reserved
+        w.Write((uint)f.Names.Count);                 // 44
         var name = new byte[FaceBytes];
         Encoding.ASCII.GetBytes(f.Face, 0, f.Face.Length, name, 0);
         w.Write(name);                                // 48..63
 
         foreach (var (cp, g) in f.Map) { w.Write(cp); w.Write((uint)g); }
+        foreach (var (n, g, small) in f.Names)
+        {
+            if (!ValidName(n)) throw new ArgumentException($"bad glyph name '{n}'");
+            var nb = new byte[NameBytes];
+            Encoding.ASCII.GetBytes(n, 0, n.Length, nb, 0);
+            w.Write(nb); w.Write((ushort)g); w.Write((ushort)small);
+        }
 
         int ci = 0;
         foreach (var g in f.Glyphs)
@@ -179,6 +219,12 @@ public static class XfntOutline
     private static int S16(byte[] f, long o) => BitConverter.ToInt16(f, (int)o);
     private static long U32(byte[] f, long o) => BitConverter.ToUInt32(f, (int)o);
 
+    private static int Cmp(byte[] a, byte[] b)
+    {
+        for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return a[i] - b[i];
+        return 0;
+    }
+
     private static void Bad(string why) => throw new InvalidDataException(why);
 
     private static bool InLimit(int v) => v >= -Limit && v <= Limit;
@@ -206,13 +252,15 @@ public static class XfntOutline
         if (gap is < 0 or > Limit) Bad($"line gap {gap} out of range");
         if (capH is < 0 or > Limit || xH is < 0 or > Limit) Bad("cap or x height out of range");
         if (!InLimit(ulPos) || ulThick is < 0 or > Limit) Bad("underline out of range");
-        if (U16(file, 26) != 0 || U32(file, 44) != 0) Bad("a reserved field is not zero");
+        if (U16(file, 26) != 0) Bad("a reserved field is not zero");
         long glyphs = U32(file, 28), map = U32(file, 32), contours = U32(file, 36), points = U32(file, 40);
+        long names = U32(file, 44);
         if (glyphs is < 1 or > MaxGlyphs) Bad($"glyph count {glyphs} out of range");
         if (map > MaxMap) Bad($"map count {map} out of range");
         if (contours > MaxContours) Bad($"contour count {contours} out of range");
         if (points > MaxPoints) Bad($"point count {points} out of range");
-        long need = Length((int)glyphs, (int)map, (int)contours, (int)points);
+        if (names > MaxNames) Bad($"name count {names} out of range");
+        long need = Length((int)glyphs, (int)map, (int)contours, (int)points, (int)names);
         if (file.Length != need) Bad($"file is {file.Length} bytes, the counts describe {need}");
         int nameLen = 0;
         while (nameLen < FaceBytes && file[48 + nameLen] != 0) nameLen++;
@@ -232,7 +280,8 @@ public static class XfntOutline
         };
 
         long mapAt = HeaderSize;
-        long glyphAt = mapAt + map * MapRecord;
+        long nameAt = mapAt + map * MapRecord;
+        long glyphAt = nameAt + names * NameRecord;
         long contourAt = glyphAt + glyphs * GlyphRecord;
         long pointAt = contourAt + contours * ContourRecord;
         long onAt = pointAt + points * PointRecord;
@@ -247,6 +296,33 @@ public static class XfntOutline
             if (g >= glyphs) Bad($"map entry {i}: glyph {g} is past the font");
             f.Map.Add(((uint)cp, (int)g));
             prev = cp;
+        }
+
+        // ---- names: each valid, NUL padded, strictly ascending; each glyph in the font and
+        //      never glyph 0 (the missing glyph); the small one 0 (none) or in the font ----
+        byte[]? prevName = null;
+        for (long i = 0; i < names; i++)
+        {
+            long r = nameAt + i * NameRecord;
+            int len = 0;
+            while (len < NameBytes && file[r + len] != 0) len++;
+            if (len == 0) Bad($"name {i}: empty");
+            for (int k = 0; k < NameBytes; k++)
+            {
+                byte b = file[r + k];
+                bool ok = k >= len ? b == 0
+                        : k == 0 ? b is >= (byte)'a' and <= (byte)'z'
+                        : b is (>= (byte)'a' and <= (byte)'z') or (>= (byte)'0' and <= (byte)'9') or (byte)'-';
+                if (!ok) Bad($"name {i}: not a-z, 0-9 and '-' from a letter, NUL padded");
+            }
+            var nb = new byte[NameBytes];
+            Array.Copy(file, r, nb, 0, NameBytes);
+            if (prevName != null && Cmp(prevName, nb) >= 0) Bad($"name {i}: names not strictly ascending");
+            int g = U16(file, r + NameBytes), small = U16(file, r + NameBytes + 2);
+            if (g == 0 || g >= glyphs) Bad($"name {i}: glyph {g} is not a drawn glyph of the font");
+            if (small >= glyphs) Bad($"name {i}: small glyph {small} is past the font");
+            f.Names.Add((Encoding.ASCII.GetString(file, (int)r, len), g, small));
+            prevName = nb;
         }
 
         // ---- glyphs: each one's contours follow the last one's; its box within the limit ----

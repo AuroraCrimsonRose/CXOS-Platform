@@ -85,7 +85,7 @@ public class XfntOutlineTests
         ("cap height",       f => W16(f, 18, 0x9000),                 "cap or x height"),
         ("underline",        f => W16(f, 24, 0xF000),                 "underline"),
         ("reserved 26",      f => f[26] = 1,                          "reserved"),
-        ("reserved 44",      f => f[44] = 1,                          "reserved"),
+        ("name count",       f => W32(f, 44, 0x10000),                "name count"),
         ("no glyphs",        f => W32(f, 28, 0),                      "glyph count"),
         ("map count",        f => W32(f, 32, 0x110001),               "map count"),
         ("contour count",    f => W32(f, 36, (1 << 22) + 1),          "contour count"),

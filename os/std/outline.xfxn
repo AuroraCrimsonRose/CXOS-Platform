@@ -6,7 +6,7 @@
 //
 // The format is docs/system/CX_FONTS.md §4. The host converts TrueType into
 // it (`cxk font build`), so nothing here parses TrueType: a file is fixed
-// records whose places all follow from the header's four counts, and
+// records whose places all follow from the header's five counts, and
 // of_check compares every field, count, running sum and coordinate against
 // the file and the em box before anything reads a glyph, the CXFS
 // superblock check's standard. A face that passed is drawn with no further
@@ -31,6 +31,9 @@ const OF_MAX_MAP: u32 = 1114112;             // 0x110000
 const OF_MAX_CONTOURS: u32 = 4194304;        // 2^22
 const OF_MAX_POINTS: u32 = 16777216;         // 2^24
 const OF_FILE_MAX: u32 = 8388608;            // 8 MiB: a larger file is refused unread
+const OF_MAX_NAMES: u32 = 65535;
+const OF_NAME_RECORD: u32 = 40;              // a glyph name, its glyph and its 16 px glyph
+const OF_GLYPH_NAME: u32 = 36;               // 1-36 of a-z, 0-9, '-', NUL padded
 const OF_NAME_MAX: u32 = 14;                 // XSTG caps a staged name at 32 bytes, path included
 
 const OF_ITALIC: u32 = 1;
@@ -74,6 +77,12 @@ const OF_W_FLAG: u32 = 34;           // an on-curve flag not 0 or 1
 const OF_W_STARTS_OFF: u32 = 35;     // a contour starts off the curve
 const OF_W_TWO_OFF: u32 = 36;        // two off-curve points together
 const OF_W_PADDING: u32 = 37;        // the padding after the flags is not zero
+const OF_W_NAME_COUNT: u32 = 38;     // more than 65535 named glyphs
+const OF_W_GNAME_EMPTY: u32 = 39;    // a glyph name of no characters
+const OF_W_GNAME: u32 = 40;          // not a-z, 0-9 and '-' from a letter, NUL padded
+const OF_W_GNAME_ORDER: u32 = 41;    // names not strictly ascending
+const OF_W_GNAME_GLYPH: u32 = 42;    // glyph 0, or past the font
+const OF_W_GNAME_SMALL: u32 = 43;    // the 16 px glyph past the font
 
 // A checked face. p and n are the file; the *_at fields are where each
 // section starts in it. mem and addr are the memory object of_load read it
@@ -97,7 +106,9 @@ struct of_face {
     map: u32,
     contours: u32,
     points: u32,
+    names: u32,        // named glyphs (an icon face's)
     map_at: u32,
+    name_at: u32,
     glyph_at: u32,
     contour_at: u32,
     point_at: u32,
@@ -130,8 +141,8 @@ fn of_refuse(f: *of_face, why: u32) -> i32 {
 }
 
 // The file's length the counts describe; the counts are within their caps.
-fn of_length(glyphs: u32, map: u32, contours: u32, points: u32) -> u64 {
-    return (OF_HEADER as u64) + (map as u64) * 8 + (glyphs as u64) * 16 + (contours as u64) * 8
+fn of_length(glyphs: u32, map: u32, contours: u32, points: u32, names: u32) -> u64 {
+    return (OF_HEADER as u64) + (map as u64) * 8 + (names as u64) * (OF_NAME_RECORD as u64) + (glyphs as u64) * 16 + (contours as u64) * 8
          + (points as u64) * 4 + (((points as u64) + 3) & 0xFFFFFFFC);
 }
 
@@ -158,7 +169,7 @@ fn of_check_header(f: *of_face, p: *u8, n: u32) -> i32 {
     if (gap < 0 || gap > OF_LIMIT) { return of_refuse(f, OF_W_GAP); }
     if (cap < 0 || cap > OF_LIMIT || xh < 0 || xh > OF_LIMIT) { return of_refuse(f, OF_W_HEIGHTS); }
     if (of_in_limit(ulpos) == 0 || ulthick < 0 || ulthick > OF_LIMIT) { return of_refuse(f, OF_W_UNDERLINE); }
-    if (of_u16(p, 26) != 0 || of_u32(p, 44) != 0) { return of_refuse(f, OF_W_RESERVED); }
+    if (of_u16(p, 26) != 0) { return of_refuse(f, OF_W_RESERVED); }
     let glyphs: u32 = of_u32(p, 28);
     let map: u32 = of_u32(p, 32);
     let contours: u32 = of_u32(p, 36);
@@ -167,7 +178,9 @@ fn of_check_header(f: *of_face, p: *u8, n: u32) -> i32 {
     if (map > OF_MAX_MAP) { return of_refuse(f, OF_W_MAP_COUNT); }
     if (contours > OF_MAX_CONTOURS) { return of_refuse(f, OF_W_CONTOUR_COUNT); }
     if (points > OF_MAX_POINTS) { return of_refuse(f, OF_W_POINT_COUNT); }
-    if (of_length(glyphs, map, contours, points) != (n as u64)) { return of_refuse(f, OF_W_LENGTH); }
+    let names: u32 = of_u32(p, 44);
+    if (names > OF_MAX_NAMES) { return of_refuse(f, OF_W_NAME_COUNT); }
+    if (of_length(glyphs, map, contours, points, names) != (n as u64)) { return of_refuse(f, OF_W_LENGTH); }
     let len: u32 = 0;
     while (len < 16 && p[48 + len] != 0) { len = len + 1; }
     if (len == 0) { return of_refuse(f, OF_W_NAME_EMPTY); }
@@ -181,9 +194,10 @@ fn of_check_header(f: *of_face, p: *u8, n: u32) -> i32 {
     f.flags = flags; f.weight = weight;
     f.ascender = asc; f.descender = desc; f.line_gap = gap;
     f.cap_height = cap; f.x_height = xh; f.ul_pos = ulpos; f.ul_thick = ulthick;
-    f.glyphs = glyphs; f.map = map; f.contours = contours; f.points = points;
+    f.glyphs = glyphs; f.map = map; f.contours = contours; f.points = points; f.names = names;
     f.map_at = OF_HEADER;
-    f.glyph_at = f.map_at + map * 8;
+    f.name_at = f.map_at + map * 8;
+    f.glyph_at = f.name_at + names * OF_NAME_RECORD;
     f.contour_at = f.glyph_at + glyphs * 16;
     f.point_at = f.contour_at + contours * 8;
     f.on_at = f.point_at + points * 4;
@@ -201,6 +215,51 @@ fn of_check_map(f: *of_face, p: *u8) -> i32 {
         if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) { return of_refuse(f, OF_W_MAP_CHAR); }
         if (g >= f.glyphs) { return of_refuse(f, OF_W_MAP_GLYPH); }
         prev = cp;
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A glyph name's byte k (len bytes before the padding) is allowed: a-z
+// first, then a-z, 0-9 and '-', then NULs.
+fn of_name_byte_ok(b: u32, k: u32, len: u32) -> u32 {
+    if (k >= len) { if (b == 0) { return 1; } return 0; }
+    if (b >= 97 && b <= 122) { return 1; }
+    if (k == 0) { return 0; }
+    if ((b >= 48 && b <= 57) || b == 45) { return 1; }
+    return 0;
+}
+
+// Names: each valid, NUL padded, strictly ascending; each glyph in the
+// font and never glyph 0 (the missing glyph); the small one 0 (none) or in
+// the font.
+fn of_check_names(f: *of_face, p: *u8) -> i32 {
+    let i: u32 = 0;
+    while (i < f.names) {
+        let r: u32 = f.name_at + i * OF_NAME_RECORD;
+        let len: u32 = 0;
+        while (len < OF_GLYPH_NAME && p[r + len] != 0) { len = len + 1; }
+        if (len == 0) { return of_refuse(f, OF_W_GNAME_EMPTY); }
+        let k: u32 = 0;
+        while (k < OF_GLYPH_NAME) {
+            if (of_name_byte_ok(p[r + k] as u32, k, len) == 0) { return of_refuse(f, OF_W_GNAME); }
+            k = k + 1;
+        }
+        if (i > 0) {
+            // the whole padded field compares as the names do
+            let q: u32 = r - OF_NAME_RECORD;
+            let c: i32 = 0;
+            k = 0;
+            while (k < OF_GLYPH_NAME && c == 0) {
+                c = (p[q + k] as i32) - (p[r + k] as i32);
+                k = k + 1;
+            }
+            if (c >= 0) { return of_refuse(f, OF_W_GNAME_ORDER); }
+        }
+        let g: u32 = of_u16(p, r + OF_GLYPH_NAME);
+        let s: u32 = of_u16(p, r + OF_GLYPH_NAME + 2);
+        if (g == 0 || g >= f.glyphs) { return of_refuse(f, OF_W_GNAME_GLYPH); }
+        if (s >= f.glyphs) { return of_refuse(f, OF_W_GNAME_SMALL); }
         i = i + 1;
     }
     return 0;
@@ -306,6 +365,7 @@ fn of_check(f: *of_face, p: *u8, n: u32) -> i32 {
     f.p = p;
     f.n = n;
     rc = of_check_map(f, p);
+    if (rc == 0) { rc = of_check_names(f, p); }
     if (rc == 0) { rc = of_check_glyphs(f, p); }
     if (rc == 0) { rc = of_check_contours(f, p); }
     if (rc == 0) { rc = of_check_points(f, p); }
@@ -346,6 +406,37 @@ fn of_lookup(f: *of_face, cp: u32) -> u32 {
         let c: u32 = of_u32(f.p, f.map_at + mid * 8);
         if (c == cp) { return of_u32(f.p, f.map_at + mid * 8 + 4); }
         if (c < cp) { lo = mid + 1; } else { hi = mid; }
+    }
+    return 0;
+}
+
+// The glyph named name (NUL terminated), and its hand-tuned 16 px glyph
+// into *small (0 for none): 0 for a name the face does not hold. A binary
+// search over the names, which compare as their padded bytes.
+fn of_named(f: *of_face, name: *u8, small: *u32) -> u32 {
+    *small = 0;
+    let lo: u32 = 0;
+    let hi: u32 = f.names;
+    while (lo < hi) {
+        let mid: u32 = lo + (hi - lo) / 2;
+        let r: u32 = f.name_at + mid * OF_NAME_RECORD;
+        let c: i32 = 0;
+        let k: u32 = 0;
+        let end: u32 = 0;
+        while (k < OF_GLYPH_NAME && c == 0) {
+            let a: u32 = f.p[r + k] as u32;
+            let b: u32 = 0;
+            if (end == 0) { b = name[k] as u32; if (b == 0) { end = 1; } }
+            c = (a as i32) - (b as i32);
+            k = k + 1;
+        }
+        // a name longer than the field matches nothing
+        if (c == 0 && end == 0 && name[OF_GLYPH_NAME] != 0) { c = 0 - 1; }
+        if (c == 0) {
+            *small = of_u16(f.p, r + OF_GLYPH_NAME + 2);
+            return of_u16(f.p, r + OF_GLYPH_NAME);
+        }
+        if (c < 0) { lo = mid + 1; } else { hi = mid; }
     }
     return 0;
 }

@@ -1612,7 +1612,13 @@ language work in `language/CX_X_PLAN.md`.
      SVG converted on the host (cubics to quadratics) with a name table.
      Decided in 2.8a's design (2026-11-11, `system/CX_TOOLKIT.md` §2): the
      rasteriser runs in the client toolkit, since windows are client-drawn;
-     displayd links the same library. `CX_FONTS.md` updated.
+     displayd links the same library. `CX_FONTS.md` updated. **a′5a done**
+     (2026-12-09): Carbon vendored, the names section in XFNT v2 checked on
+     both sides, `cxk icons build` and `os/icons/icons.tsv` (155 names),
+     `cxicons.xfnt` in the image (`system/CX_ICONS.md` §4 item 1; 366
+     self-tests). **a′5b** next: displayd hands clients the icon face, the
+     toolkit draws an icon by name, tinted, at 16 px from the small glyph,
+     and the gallery shows them.
    - **2.8b, the terminal** (`os/apps`): a window with the text grid; the
      shell runs under it with its standard input and output as pipes. The
      shell today takes the keyboard (`GRANT_INPUT`) when it has no stdin

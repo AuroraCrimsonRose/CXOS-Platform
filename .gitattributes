@@ -29,3 +29,4 @@ kernel/test/host/regress/** binary
 
 # Vendored as distributed, byte for byte (CRLF licence text included).
 vendor/plex/** -text
+vendor/carbon/** -text
