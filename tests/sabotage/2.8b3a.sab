@@ -1,0 +1,131 @@
+# 2.8b3a: Ctrl+C over the terminal's control pipe. The terminal sends
+# TERM_CTL_INTERRUPT instead of a byte (terminal.xfxn, term.xfxn
+# tm_interrupt_ev: the toolkit's copy); std/io.xfxn counts it (io_term_ctl_read) and hears it
+# while waiting (io_term_wait, the object first); the shell drops the line
+# at its prompt (read_line) and kills the job of a line it waits for
+# (shell.xfxn run_wait, cmd_run), which only it hears (run_slot).
+# Tests: term_tests.xfxn tr_keys 7665-7667, tr_resize 7736-7739;
+# xtest.xfxn tr_echo 7719, tr_int 7710-7718, tr_window 7824.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[term-no-interrupt]
+# the terminal does nothing with copy, as before
+expect = x: terminal: the shell in a window @ step 7824
+narrow = yes
+group = a
+edit = os/apps/terminal.xfxn
+<<<
+        if (tm_interrupt_ev(&ev) == 1) {
+===
+        if (tm_interrupt_ev(&ev) == 2) {
+>>>
+
+[interrupt-is-a-key]
+# Ctrl+C taken as a key press, not as copy
+expect = x: terminal: keys as bytes, Tab kept @ step 7665
+narrow = yes
+group = a
+edit = os/std/term.xfxn
+<<<
+    if (ev.kind == TK_EV_COMMAND && ev.value == (TK_CMD_COPY as i32)) { return 1; }
+===
+    if (ev.kind == TK_EV_KEY && (ev.mods & KEYMOD_CTRL) != 0 && ev.ch == 99) { return 1; }
+>>>
+
+[gone-unsaid]
+# a control pipe whose terminal has gone is not said to have
+expect = x: terminal: resized, and the size told @ step 7738
+narrow = yes
+group = a
+edit = os/std/io.xfxn
+<<<
+            if (k <= 0) { st.gone = 1; return n; }      // the terminal has gone
+===
+            if (k <= 0) { return n; }      // the terminal has gone
+>>>
+
+[ints-uncounted]
+# an interrupt record is read and dropped
+expect = x: terminal: resized, and the size told @ step 7739
+expect = x: terminal: Ctrl+C ends the line's job @ step 7712
+expect = x: terminal: the shell in a window @ step 7824
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+        if (r.kind == TERM_CTL_INTERRUPT) { st.ints = st.ints + 1; }
+===
+        if (r.kind == 0) { st.ints = st.ints + 1; }
+>>>
+
+[interrupt-first]
+# an interrupt is taken before keys typed ahead of it
+expect = x: terminal: Ctrl+C ends the line's job @ step 7712
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+        if (object_wait(h, signals, 0, &seen) == 0) { return 0; }
+        io_term_ctl_read(ctl, &io_ts);
+        if (io_ts.ints > 0) { io_ts.ints = 0; return 1; }
+===
+        io_term_ctl_read(ctl, &io_ts);
+        if (io_ts.ints > 0) { io_ts.ints = 0; return 1; }
+        if (object_wait(h, signals, 0, &seen) == 0) { return 0; }
+>>>
+
+[line-kept]
+# read_line ignores the interrupt: the line stays
+expect = x: terminal: Ctrl+C ends the line's job @ step 7712
+expect = x: terminal: the shell in a window @ step 7824
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+        if (io_terminal() == 1 && io_term_wait(io_stdin(), SIGNAL_PIPE_READABLE) == 1) {
+===
+        if (io_terminal() == 1 && io_term_wait(io_stdin(), SIGNAL_PIPE_READABLE) == 2) {
+>>>
+
+[wait-ignores]
+# the shell takes the interrupt while waiting, and does nothing
+expect = x: terminal: Ctrl+C ends the line's job @ step 7716
+narrow = yes
+edit = os/apps/shell.xfxn
+<<<
+    while (io_term_wait(ph, SIGNAL_PROCESS_ENDED) == 1) {
+===
+    while (io_term_wait(ph, SIGNAL_PROCESS_ENDED) == 2) {
+>>>
+
+[no-job]
+# no job: Ctrl+C ends only the program waited for, not what it started
+expect = x: terminal: Ctrl+C ends the line's job
+narrow = yes
+edit = os/apps/shell.xfxn
+<<<
+        run_job = job_create(0, 0 as *job_limits);
+===
+        run_job = 0;
+>>>
+
+[child-hears]
+# the program the shell starts holds the control pipe whole, and can take
+# an interrupt meant for the shell. tr_int alone did not catch it (green,
+# 2026-12-10): the shell won the race for the record. 7719 asks the child.
+expect = x: terminal: the shell shows what is typed @ step 7719
+narrow = yes
+edit = os/apps/shell.xfxn
+<<<
+    if (slot == ARGS_TERMINAL) { run_sh[hn].rights = HRIGHT_DUPLICATE; }
+===
+    if (slot == 0xFFFF) { run_sh[hn].rights = HRIGHT_DUPLICATE; }
+>>>
+
+[report-killed]
+# an interrupted line is reported as killed by the shell
+expect = x: terminal: Ctrl+C ends the line's job @ step 7716
+narrow = yes
+edit = os/apps/shell.xfxn
+<<<
+    } else if (pi.ended == PROC_KILLED && run_int == 1 && pi.killer == (getpid() as u32)) {
+===
+    } else if (pi.ended == PROC_KILLED && run_int == 2 && pi.killer == (getpid() as u32)) {
+>>>

@@ -1662,7 +1662,13 @@ language work in `language/CX_X_PLAN.md`.
      scrollback); the size goes to the shell as a 16-byte record on the
      control pipe (`io_term_ctl_read`, the shell's `size`). No reflow yet.
      **b3** the interrupt over the
-     control pipe, then history.
+     control pipe, then history, in two: **b3a done** (2026-12-10) Ctrl+C:
+     the terminal sends `TERM_CTL_INTERRUPT` on the control pipe instead
+     of a byte; the shell drops the line at its prompt, and kills the job
+     of a line it waits for (each such line runs in a job of its own); a
+     program the shell starts holds the pipe with `HRIGHT_DUPLICATE`
+     alone, so only the shell hears it (no relay to a full-screen program
+     yet). **b3b** history.
    - **2.8c, the default session:** the executive starts displayd and a
      terminal instead of the console shell, and falls back to the console
      shell when displayd cannot start or ends. Esc / Ctrl+Alt+Del behaviour

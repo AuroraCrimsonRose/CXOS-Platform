@@ -141,8 +141,18 @@ fn io_terminal() -> u32 {
 // What a terminal says on its control pipe (2.8b2b): records of
 // TERM_CTL_BYTES, each written whole (under PIPE_ATOMIC), so a reader
 // never sees half of one. TERM_CTL_SIZE: a, b are its columns and rows,
-// sent when it starts and each time it is resized.
+// sent when it starts and each time it is resized. TERM_CTL_INTERRUPT
+// (2.8b3): Ctrl+C was pressed; a and b are 0.
+//
+// Only the shell hears them. A program the shell starts on its input holds
+// the slot with HRIGHT_DUPLICATE alone (so it can pass it on): it knows
+// its input is a terminal's, and reads nothing from the pipe, so a size or
+// an interrupt meant for the shell is never taken from it. The shell ends
+// the program on an interrupt, as a terminal's line discipline signals
+// the foreground process group on Unix (Serenity's Kernel/TTY/TTY.cpp,
+// emit(): SIGINT to the foreground pgid).
 const TERM_CTL_SIZE: u32 = 1;
+const TERM_CTL_INTERRUPT: u32 = 2;
 const TERM_CTL_BYTES: u32 = 16;
 
 struct term_ctl {
@@ -152,38 +162,97 @@ struct term_ctl {
     reserved: u32
 }
 
-global io_term_cols: u32;           // as the terminal last said; 0 not yet
-global io_term_rows: u32;
+// What has been heard on a control pipe.
+struct io_term_st {
+    cols: u32,          // as the terminal last said; 0 not yet
+    rows: u32,
+    ints: u32,          // interrupts not yet taken
+    gone: u32           // 1 once the terminal has gone
+}
 
-// Every record waiting on control pipe h, without blocking for more; a
-// size updates *cols and *rows. How many records were read.
-fn io_term_ctl_read(h: i32, cols: *u32, rows: *u32) -> u32 {
+global io_ts: io_term_st;           // this program's terminal's
+global io_tq: i32;                  // 0: not made; > 0 a queue on the pipe; < 0 none
+
+// Every record waiting on control pipe h, without blocking for more, into
+// *st: a size sets cols and rows, an interrupt counts. How many records
+// were read. A pipe this program may not wait on gives none.
+fn io_term_ctl_read(h: i32, st: *io_term_st) -> u32 {
     let n: u32 = 0;
     let seen: u32 = 0;
+    if (st.gone != 0) { return 0; }
     while (object_wait(h, SIGNAL_PIPE_READABLE, 0, &seen) == 0) {
         let r: term_ctl;
         let got: u32 = 0;
         while (got < TERM_CTL_BYTES) {
             let p: *u8 = (&r) as *u8;
             let k: i32 = file_read(h, &p[got], (TERM_CTL_BYTES - got) as u64);
-            if (k <= 0) { return n; }      // the terminal has gone
+            if (k <= 0) { st.gone = 1; return n; }      // the terminal has gone
             got = got + (k as u32);
         }
-        if (r.kind == TERM_CTL_SIZE && r.a > 0 && r.b > 0) { *cols = r.a; *rows = r.b; }
+        if (r.kind == TERM_CTL_SIZE && r.a > 0 && r.b > 0) { st.cols = r.a; st.rows = r.b; }
+        if (r.kind == TERM_CTL_INTERRUPT) { st.ints = st.ints + 1; }
         n = n + 1;
     }
     return n;
+}
+
+// 1 if this program hears its terminal: its input is a terminal's and it
+// holds the control pipe to read (the shell the terminal started does; a
+// program that shell started does not, see TERM_CTL_INTERRUPT).
+fn io_term_heard() -> u32 {
+    if (io_terminal() == 0) { return 0; }
+    let b: object_basic;
+    let q: object_info_args;
+    b.rights = 0;
+    q.cap = sizeof b;
+    q.buf = (&b) as u64;
+    q.handle = args_handle(ARGS_TERMINAL);
+    q.topic = OBJINFO_BASIC;
+    if (object_info(&q) < 0) { return 0; }
+    if ((b.rights & (HRIGHT_READ | HRIGHT_WAIT)) != (HRIGHT_READ | HRIGHT_WAIT)) { return 0; }
+    return 1;
 }
 
 // This program's terminal's size, as it last said, into *cols and *rows:
 // 1, or 0 if its input is no terminal or the terminal has not said.
 fn io_term_size(cols: *u32, rows: *u32) -> u32 {
     if (io_terminal() == 0) { return 0; }
-    io_term_ctl_read(args_handle(ARGS_TERMINAL), &io_term_cols, &io_term_rows);
-    if (io_term_cols == 0) { return 0; }
-    *cols = io_term_cols;
-    *rows = io_term_rows;
+    io_term_ctl_read(args_handle(ARGS_TERMINAL), &io_ts);
+    if (io_ts.cols == 0) { return 0; }
+    *cols = io_ts.cols;
+    *rows = io_ts.rows;
     return 1;
+}
+
+// Wait until object h has one of signals (0), or this program's terminal
+// asks for an interrupt (1, and every interrupt waiting is taken). h first:
+// what is ready on it is never passed over for an interrupt, so keys typed
+// before Ctrl+C are read before it. With no terminal, or one this program
+// may not hear (see TERM_CTL_INTERRUPT), a plain wait on h.
+fn io_term_wait(h: i32, signals: u32) -> u32 {
+    let seen: u32 = 0;
+    let ctl: i32 = args_handle(ARGS_TERMINAL);
+    if (io_terminal() == 1 && io_tq == 0) {
+        io_tq = 0 - 1;
+        let q: i32 = queue_create();
+        if (q > 0) {
+            if (queue_register(q, ctl, SIGNAL_PIPE_READABLE, 1) == 0) { io_tq = q; }
+            else { handle_close(q); }
+        }
+    }
+    while (io_tq > 0) {
+        if (object_wait(h, signals, 0, &seen) == 0) { return 0; }
+        io_term_ctl_read(ctl, &io_ts);
+        if (io_ts.ints > 0) { io_ts.ints = 0; return 1; }
+        if (io_ts.gone != 0) { break; }
+        if (queue_register(io_tq, h, signals, 2) != 0) { break; }
+        queue_arm(io_tq, 1);
+        let ev: [2]queue_event;
+        queue_wait(io_tq, &ev[0], 2, DEADLINE_NEVER);
+        queue_unregister(io_tq, 2);
+    }
+    object_wait(h, signals, DEADLINE_NEVER, &seen);
+    return 0;
 }
 
 // return a key if one is waiting, else 0 - never blocks
@@ -204,6 +273,13 @@ fn read_line(buf: *u8, cap: u32) -> u32 {
 
     while (1 == 1) {
         if (n + 1 >= cap) { break; }
+
+        // Ctrl+C at a terminal (2.8b3): the line is dropped, as typed so far
+        if (io_terminal() == 1 && io_term_wait(io_stdin(), SIGNAL_PIPE_READABLE) == 1) {
+            puts("^C");
+            n = 0;
+            break;
+        }
 
         let c: i32 = getkey();
         if (c < 0 || c == KEY_ENTER) { break; }

@@ -14,7 +14,9 @@
 // yet), which goes on the text grid (std/term.xfxn); and the terminal's
 // control pipe in slot ARGS_TERMINAL, which says to the shell and to the
 // program reading its input that someone is typing (io_terminal: they show
-// what is typed; line editing is theirs, std/io.xfxn).
+// what is typed; line editing is theirs, std/io.xfxn), and tells the shell
+// the window's size (2.8b2b) and Ctrl+C (2.8b3: the shell ends what it is
+// waiting for, or drops the line being typed).
 //
 // The last TE_HIST lines that scroll off the top are kept (2.8b2a):
 // Shift with Page Up, Page Down, Up, Down, Home and End moves the view
@@ -63,19 +65,33 @@ global te_ox: u32;          // the window's pixels that are not the grid's cells
 global te_oy: u32;
 
 global te_owed: u32;        // a size not yet sent: the pipe had no room
+global te_owed_int: u32;    // an interrupt not yet sent, likewise
 
-// The size to the shell, over the control pipe: one record, written whole.
-// Never blocks: the shell reads the pipe only at its prompt, so with no
-// room the size is owed, and the newest goes when there is.
-fn te_tell_size() -> void {
-    if (te_ctl < 0) { return; }
+// One record to the shell, over the control pipe, written whole: 0, or 1
+// with no room for it.
+fn te_send(kind: u32, a: u32, b: u32) -> u32 {
     let seen: u32 = 0;
-    if (object_wait(te_ctl, SIGNAL_PIPE_WRITABLE, 0, &seen) != 0) { te_owed = 1; return; }
-    te_owed = 0;
+    if (object_wait(te_ctl, SIGNAL_PIPE_WRITABLE, 0, &seen) != 0) { return 1; }
     let r: term_ctl;
     memzero((&r) as *u8, sizeof r);
-    r.kind = TERM_CTL_SIZE; r.a = te_tm.cols; r.b = te_tm.rows;
+    r.kind = kind; r.a = a; r.b = b;
     file_write(te_ctl, (&r) as *u8, TERM_CTL_BYTES as u64);
+    return 0;
+}
+
+// The size to the shell. Never blocks: a shell that is reading neither its
+// input nor waiting for a program does not read the pipe, so with no room
+// the size is owed, and the newest goes when there is.
+fn te_tell_size() -> void {
+    if (te_ctl < 0) { return; }
+    te_owed = te_send(TERM_CTL_SIZE, te_tm.cols, te_tm.rows);
+}
+
+// Ctrl+C to the shell; owed, as a size is, with no room. Presses while one
+// is owed are one.
+fn te_interrupt() -> void {
+    if (te_ctl < 0) { return; }
+    te_owed_int = te_send(TERM_CTL_INTERRUPT, 0, 0);
 }
 
 // The window is now w x h device pixels: as many cells as fit, at least one.
@@ -220,10 +236,15 @@ fn _start() -> void {
         if (ev.kind == TK_EV_GONE) { te_end(5); }
         if (ev.kind == TK_EV_RESIZE) { te_resize(ev.code, ev.value as u32); }
         if (te_owed == 1) { te_tell_size(); }
+        if (te_owed_int == 1) { te_interrupt(); }
         // the output ended: the shell, and all it left running, are gone
         if (ev.kind == TK_EV_WAKE && te_take() == 1) { te_shell = 0; te_end(0); }
         // Shift and Page Up and the rest move the view over the scrollback;
         // a key that types brings it back to the screen
+        if (tm_interrupt_ev(&ev) == 1) {
+            tm_view(&te_tm, 0);
+            te_interrupt();
+        }
         if (ev.kind == TK_EV_KEY) {
             let took: u32 = tm_view_key(&te_tm, ev.code, ev.mods);
             let b: [4]u8;

@@ -242,7 +242,8 @@ fn tr_resize(arg: u64) -> i32 {
     if (tr_row(0, "ab") == 0 || tr_row(1, "d") == 0) { tk_free(&tr_ui); return 7734; }
     tk_free(&tr_ui);
 
-    // the control pipe: every record waiting is read, the last size kept
+    // the control pipe: every record waiting is read, the last size kept,
+    // each interrupt counted
     let ends: [2]i32;
     if (pipe_create(0, &ends[0]) != 0) { return 7735; }
     let r: term_ctl;
@@ -253,14 +254,18 @@ fn tr_resize(arg: u64) -> i32 {
     file_write(ends[1], (&r) as *u8, TERM_CTL_BYTES as u64);
     r.kind = 99; r.a = 1; r.b = 1;          // a kind this does not know: read, not taken
     file_write(ends[1], (&r) as *u8, TERM_CTL_BYTES as u64);
-    let c: u32 = 0;
-    let w: u32 = 0;
-    if (io_term_ctl_read(ends[0], &c, &w) != 3 || c != 12 || w != 6) { return 7736; }
+    r.kind = TERM_CTL_INTERRUPT; r.a = 0; r.b = 0;
+    file_write(ends[1], (&r) as *u8, TERM_CTL_BYTES as u64);
+    file_write(ends[1], (&r) as *u8, TERM_CTL_BYTES as u64);
+    let st: io_term_st;
+    memzero((&st) as *u8, sizeof st);
+    if (io_term_ctl_read(ends[0], &st) != 5 || st.cols != 12 || st.rows != 6) { return 7736; }
+    if (st.ints != 2 || st.gone != 0) { return 7739; }
     // nothing waiting: it does not block, and nothing changes
-    if (io_term_ctl_read(ends[0], &c, &w) != 0 || c != 12) { return 7737; }
-    // the terminal gone: still no block
+    if (io_term_ctl_read(ends[0], &st) != 0 || st.cols != 12 || st.ints != 2) { return 7737; }
+    // the terminal gone: still no block, and said
     handle_close(ends[1]);
-    if (io_term_ctl_read(ends[0], &c, &w) != 0 || c != 12) { return 7738; }
+    if (io_term_ctl_read(ends[0], &st) != 0 || st.cols != 12 || st.gone != 1) { return 7738; }
     handle_close(ends[0]);
     return 0;
 }
@@ -296,6 +301,14 @@ fn tr_keys(arg: u64) -> i32 {
     tk_focus(&tr_ui, g2);
     tk_key(&tr_ui, KC_TAB, 9, 0);
     if (tk_focused(&tr_ui) != g1) { tk_free(&tr_ui); return 7664; }
+    // Ctrl+C at the flagged grid, through the toolkit: the interrupt
+    // (2.8b3); a plain c, and Ctrl+D, are keys
+    tk_key(&tr_ui, KC_A + 2, 99, KEYMOD_CTRL);
+    if (tk_next(&tr_ui, &ev) != 1 || tm_interrupt_ev(&ev) != 1) { tk_free(&tr_ui); return 7665; }
+    tk_key(&tr_ui, KC_A + 2, 99, 0);
+    if (tk_next(&tr_ui, &ev) != 1 || tm_interrupt_ev(&ev) != 0 || ev.kind != TK_EV_KEY) { tk_free(&tr_ui); return 7666; }
+    tk_key(&tr_ui, KC_A + 3, 100, KEYMOD_CTRL);
+    if (tk_next(&tr_ui, &ev) != 1 || tm_interrupt_ev(&ev) != 0) { tk_free(&tr_ui); return 7667; }
     tk_free(&tr_ui);
     return 0;
 }

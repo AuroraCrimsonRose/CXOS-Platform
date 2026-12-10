@@ -323,6 +323,17 @@ fn tm_feed(t: *tm_term, p: *u8, n: u32) -> void {
     tm_cursor(t);
 }
 
+// 1 if a toolkit event is the interrupt (2.8b3). Ctrl+C is the toolkit's
+// copy (TK_CMD_COPY, tk_reset), and a text grid has no selection to copy,
+// so copy is the interrupt, as Windows Terminal sends Ctrl+C on when
+// nothing is selected. A terminal sends it on its control pipe
+// (TERM_CTL_INTERRUPT), not as a byte, as a Unix terminal with ISIG takes
+// its VINTR character out of the input.
+fn tm_interrupt_ev(ev: *tk_event) -> u32 {
+    if (ev.kind == TK_EV_COMMAND && ev.value == (TK_CMD_COPY as i32)) { return 1; }
+    return 0;
+}
+
 // A key press (TK_EV_KEY's code, ch, mods) as the bytes a program reads,
 // into out (room for 4): how many, 0 for a key that types nothing.
 fn tm_key(code: u32, ch: u32, mods: u32, out: *u8) -> u32 {

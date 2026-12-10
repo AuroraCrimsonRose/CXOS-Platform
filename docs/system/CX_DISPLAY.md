@@ -183,6 +183,25 @@ sent later. The shell drains the pipe at each prompt
 cells are on the heap, packed again when one grows, at most
 `TK_CELLS_MAX` (131072) across a ui.
 
+Ctrl+C (2.8b3) is not a byte of the input. It is the toolkit's copy, and
+a text grid has nothing selected, so the terminal takes copy as the
+interrupt (as Windows Terminal does with no selection; `tm_interrupt_ev`)
+and sends a `TERM_CTL_INTERRUPT` record on the control pipe, owed as a
+size is when the pipe is full (`te_interrupt`). With selection in a grid,
+copy will need another key or the selection's state. The shell hears
+it wherever it waits (`io_term_wait`: a queue on the pipe and the object
+waited for, the object first, so keys typed before Ctrl+C are read before
+it). At the prompt the line typed so far is dropped (`^C`). While the
+shell waits for a line, it kills the line's job: each line the shell
+waits for runs in a job of its own (`job_create`), so the programs it
+started go too, as a Unix terminal signals the foreground process group
+(Serenity's `Kernel/TTY/TTY.cpp`, `emit`). The shell reports
+`interrupted`. Only the shell hears the pipe: a program the shell starts
+on its input gets the slot with `HRIGHT_DUPLICATE` alone, enough to know
+its input is a terminal's and to pass that on, not to read what the
+terminal says. A program that wants Ctrl+C or the size for itself (an
+editor) waits for a relay through the shell, not built.
+
 Clients are started with `GRANT_CONSOLE` alone, except the terminal,
 `/System/Programs/terminal.xsex` by that path only, which is also given
 `GRANT_SPAWN` and `GRANT_DISK` (as far as the server holds them) to start
