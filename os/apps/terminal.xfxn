@@ -10,7 +10,8 @@
 // A display server's client (displayd starts it; dsv_terminal gives it
 // GRANT_SPAWN and GRANT_DISK beside the console) that starts the shell,
 // /System/Programs/shell.xsex, with three pipes: its input, which the
-// window's keys are written into (tm_key); its output (no standard error
+// window's keys are written into (tm_key: the arrows, Home, End and Delete
+// as an xterm's ESC [ sequences, 2.8b3b); its output (no standard error
 // yet), which goes on the text grid (std/term.xfxn); and the terminal's
 // control pipe in slot ARGS_TERMINAL, which says to the shell and to the
 // program reading its input that someone is typing (io_terminal: they show

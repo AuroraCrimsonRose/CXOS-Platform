@@ -3271,8 +3271,9 @@ fn tk_mn_acts(ui: *tk_ui, i: u32) -> u32 {
 fn tk_key(ui: *tk_ui, code: u32, ch: u32, mods: u32) -> u32 {
     if ((mods & KEYEV_RELEASE) != 0) { return 0; }
     // a mirrored ui is mirrored for the arrows too, but in a text field,
-    // whose caret goes through the text in its own order (2.8a4)
-    if (ui.mirror == 1 && (ui.focus == TK_NONE || ui.node[ui.focus].kind != TK_TEXTFIELD)) {
+    // whose caret goes through the text in its own order (2.8a4), and in a
+    // text grid, whose program edits its line in that order (2.8b3b)
+    if (ui.mirror == 1 && (ui.focus == TK_NONE || (ui.node[ui.focus].kind != TK_TEXTFIELD && ui.node[ui.focus].kind != TK_TEXTGRID))) {
         if (code == KC_LEFT) { code = KC_RIGHT; } else if (code == KC_RIGHT) { code = KC_LEFT; }
     }
     if (ui.pop_n > 0 && ui.node[ui.pop[ui.pop_n - 1]].kind == TK_MENU) {

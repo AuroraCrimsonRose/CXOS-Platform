@@ -1668,7 +1668,16 @@ language work in `language/CX_X_PLAN.md`.
      of a line it waits for (each such line runs in a job of its own); a
      program the shell starts holds the pipe with `HRIGHT_DUPLICATE`
      alone, so only the shell hears it (no relay to a full-screen program
-     yet). **b3b** history.
+     yet). **b3b done** (2026-12-10) history and the cursor: the terminal
+     sends the arrows, Home, End and Delete as an xterm does (`ESC [ A`,
+     `tm_key`); `read_line` edits anywhere in the line and keeps the last
+     32 lines typed, Up and Down bring them back, and the shell's
+     `history` lists them (`system/CX_DISPLAY.md` §6). **2.8b done.** Left
+     for later: the resize grip drawn, the left and top edges, reflow,
+     standard error, escape sequences in output (a long line edited in the
+     middle is not redrawn rightly without them), Ctrl and Alt with the
+     arrows, a relay of the size and Ctrl+C to a full-screen program, a
+     background program that keeps the terminal open.
    - **2.8c, the default session:** the executive starts displayd and a
      terminal instead of the console shell, and falls back to the console
      shell when displayd cannot start or ends. Esc / Ctrl+Alt+Del behaviour

@@ -259,50 +259,299 @@ fn io_term_wait(h: i32, signals: u32) -> u32 {
 fn poll_key() -> i32 { return input_poll(); }
 
 // ---- line editing ----
+//
+// read_line edits the line as it is typed: Backspace and Delete, Left and
+// Right, Home and End move in it, and Up and Down bring back the lines
+// typed before (2.8b3b). The keys come as the console's codes (KEY_UP and
+// the rest, from the kernel's keymap) or, at a terminal, as the VT
+// sequences an xterm sends (ESC [ A and the rest; term.xfxn tm_key). The
+// screen is kept in step with backspaces and spaces alone, as a terminal
+// with no escape sequences can show it; a line wider than its row is not
+// redrawn rightly when edited in the middle.
+//
+// History is this program's own, the lines read at keys or a terminal, as
+// a readline's is (bash keeps its own; Serenity's LibLine Editor keeps one
+// per editor): IO_HIST_N of them, the oldest dropped first, a blank line
+// or one the same as the last not kept.
 
-// Read a line into caller storage, echoing as it goes. Handles Backspace.
+const KEY_UP_CODE:    i32 = 0x80;   // the console's codes (kernel keyboard.h)
+const KEY_DOWN_CODE:  i32 = 0x81;
+const KEY_LEFT_CODE:  i32 = 0x82;
+const KEY_RIGHT_CODE: i32 = 0x83;
+const KEY_HOME_CODE:  i32 = 0x88;
+const KEY_END_CODE:   i32 = 0x89;
+
+const RL_NONE:  i32 = 0x100;        // a key that does nothing here
+const RL_UP:    i32 = 0x101;
+const RL_DOWN:  i32 = 0x102;
+const RL_LEFT:  i32 = 0x103;
+const RL_RIGHT: i32 = 0x104;
+const RL_HOME:  i32 = 0x105;
+const RL_END:   i32 = 0x106;
+const RL_DEL:   i32 = 0x107;
+
+const IO_HIST_N:   u32 = 32;
+const IO_HIST_LEN: u32 = 256;       // a longer line is not kept
+global io_hist:     [8192]u8;       // IO_HIST_N lines of IO_HIST_LEN, a ring
+global io_hist_n:   u32;            // lines held
+global io_hist_top: u32;            // the slot the next one goes in
+global io_draft:    [256]u8;        // the line being typed, while one before is shown
+
+global io_back: i32;                // a byte read ahead, plus 1; 0 none
+
+// The k-th line kept, 1 the newest
+fn io_hist_line(k: u32) -> *u8 {
+    let s: u32 = (io_hist_top + IO_HIST_N - k) % IO_HIST_N;
+    return &io_hist[s * IO_HIST_LEN];
+}
+
+// How many lines are kept, and the i-th of them, 0 the oldest
+fn hist_count() -> u32 { return io_hist_n; }
+fn hist_at(i: u32) -> *u8 { return io_hist_line(io_hist_n - i); }
+
+fn io_hist_add(s: *u8, n: u32) -> void {
+    if (n == 0 || n >= IO_HIST_LEN) { return; }
+    if (io_hist_n > 0) {
+        let l: *u8 = io_hist_line(1);
+        let k: u32 = 0;
+        while (k < n && l[k] == s[k]) { k = k + 1; }
+        if (k == n && l[n] == 0) { return; }
+    }
+    let d: *u8 = &io_hist[io_hist_top * IO_HIST_LEN];
+    let i: u32 = 0;
+    while (i < n) { d[i] = s[i]; i = i + 1; }
+    d[n] = 0;
+    io_hist_top = (io_hist_top + 1) % IO_HIST_N;
+    if (io_hist_n < IO_HIST_N) { io_hist_n = io_hist_n + 1; }
+}
+
+// the next input byte, the one read ahead first
+fn io_byte() -> i32 {
+    if (io_back != 0) { let b: i32 = io_back - 1; io_back = 0; return b; }
+    return getkey();
+}
+
+// 1 if a byte of the input handle can be read now
+fn io_byte_ready() -> u32 {
+    if (io_back != 0) { return 1; }
+    let seen: u32 = 0;
+    if (object_wait(io_stdin(), SIGNAL_PIPE_READABLE, 0, &seen) == 0) { return 1; }
+    return 0;
+}
+
+// The next key: a byte, an RL_ code, or -1 once the input has ended.
+// term: the input is a terminal's.
+fn rl_key(term: u32) -> i32 {
+    let c: i32 = io_byte();
+    if (c < 0) { return c; }
+    if (io_stdin() < 0) {
+        if (c == KEY_UP_CODE) { return RL_UP; }
+        if (c == KEY_DOWN_CODE) { return RL_DOWN; }
+        if (c == KEY_LEFT_CODE) { return RL_LEFT; }
+        if (c == KEY_RIGHT_CODE) { return RL_RIGHT; }
+        if (c == KEY_HOME_CODE) { return RL_HOME; }
+        if (c == KEY_END_CODE) { return RL_END; }
+        if (c >= 0x80) { return RL_NONE; }        // Page Up and the like
+        return c;
+    }
+    if (term == 0 || c != KEY_ESC) { return c; }
+    // A sequence comes whole in one write: Esc with nothing after it now
+    // is the Esc key, which does nothing here.
+    if (io_byte_ready() == 0) { return RL_NONE; }
+    let d: i32 = io_byte();
+    if (d < 0) { return d; }
+    if (d != 91) { io_back = d + 1; return RL_NONE; }      // not ESC [
+    let p: u32 = 0;
+    let f: i32 = io_byte();
+    while (f >= 48 && f <= 63) {                            // parameters
+        if (f >= 48 && f <= 57 && p < 1000) { p = p * 10 + ((f - 48) as u32); }
+        f = io_byte();
+    }
+    if (f < 0) { return f; }
+    if (f == 65) { return RL_UP; }                          // A
+    if (f == 66) { return RL_DOWN; }                        // B
+    if (f == 67) { return RL_RIGHT; }                       // C
+    if (f == 68) { return RL_LEFT; }                        // D
+    if (f == 72) { return RL_HOME; }                        // H
+    if (f == 70) { return RL_END; }                         // F
+    if (f == 126) {                                         // ~
+        if (p == 3) { return RL_DEL; }
+        if (p == 1 || p == 7) { return RL_HOME; }
+        if (p == 4 || p == 8) { return RL_END; }
+    }
+    return RL_NONE;
+}
+
+// characters in s[a..b): UTF-8 lead bytes (every byte, utf 0)
+fn rl_chars(s: *u8, a: u32, b: u32, utf: u32) -> u32 {
+    let k: u32 = 0;
+    while (a < b) {
+        if (utf == 0 || (s[a] & 0xC0) != 0x80) { k = k + 1; }
+        a = a + 1;
+    }
+    return k;
+}
+
+// where the character before at starts
+fn rl_prev(s: *u8, at: u32, utf: u32) -> u32 {
+    if (at == 0) { return 0; }
+    at = at - 1;
+    if (utf != 0) { while (at > 0 && (s[at] & 0xC0) == 0x80) { at = at - 1; } }
+    return at;
+}
+
+// where the character after the one at at starts
+fn rl_next(s: *u8, at: u32, n: u32, utf: u32) -> u32 {
+    if (at >= n) { return n; }
+    at = at + 1;
+    if (utf != 0) { while (at < n && (s[at] & 0xC0) == 0x80) { at = at + 1; } }
+    return at;
+}
+
+// k of byte b to the output
+fn rl_rep(b: u8, k: u32) -> void {
+    let t: [32]u8;
+    let i: u32 = 0;
+    while (i < 32) { t[i] = b; i = i + 1; }
+    while (k > 0) {
+        let m: u32 = k;
+        if (m > 32) { m = 32; }
+        write(&t[0], m);
+        k = k - m;
+    }
+}
+
+// The line shown from at on, `gone` blanks after it for characters taken
+// out, and the cursor back at at.
+fn rl_tail(buf: *u8, at: u32, n: u32, gone: u32, utf: u32) -> void {
+    write(&buf[at], n - at);
+    rl_rep(32, gone);
+    rl_rep(8, rl_chars(buf, at, n, utf) + gone);
+}
+
+// Read a line into caller storage, editing it as it is typed (see above).
 // Stops at Enter, the end of the input, or when the buffer is full. Returns
 // the length (excluding the NUL terminator, which is always written).
 // Only someone typing is echoed, at keys or a terminal (io_terminal): a
 // line from any other input handle is not the user's typing, and the
-// output may be that same pipe's other end.
+// output may be that same pipe's other end, so its bytes are taken as
+// they come, with Backspace the only edit.
 fn read_line(buf: *u8, cap: u32) -> u32 {
     let n: u32 = 0;
+    let at: u32 = 0;                // the cursor, a byte index
     let keys: u32 = 0;
-    if (io_stdin() < 0 || io_terminal() == 1) { keys = 1; }
+    let term: u32 = io_terminal();
+    if (io_stdin() < 0 || term == 1) { keys = 1; }
+    let utf: u32 = term;            // a terminal's bytes are UTF-8
+    let back: u32 = 0;              // the line shown: 0 the one typed, k the k-th kept
+    let dropped: u32 = 0;
 
     while (1 == 1) {
         if (n + 1 >= cap) { break; }
 
         // Ctrl+C at a terminal (2.8b3): the line is dropped, as typed so far
-        if (io_terminal() == 1 && io_term_wait(io_stdin(), SIGNAL_PIPE_READABLE) == 1) {
+        if (term == 1 && io_back == 0 && io_term_wait(io_stdin(), SIGNAL_PIPE_READABLE) == 1) {
+            write(&buf[at], n - at);
             puts("^C");
             n = 0;
+            dropped = 1;
             break;
         }
 
-        let c: i32 = getkey();
+        let c: i32 = rl_key(term);
         if (c < 0 || c == KEY_ENTER) { break; }
+        if (c == RL_NONE) { continue; }
 
         if (c == KEY_BACKSPACE) {
-            if (n > 0) {
-                n = n - 1;
-                // a terminal's bytes are UTF-8: the whole character goes
-                if (io_terminal() == 1) {
-                    while (n > 0 && (buf[n] & 0xC0) == 0x80) { n = n - 1; }
-                }
-                if (keys != 0) { puts("\b \b"); }   // erase the character on screen
+            if (at > 0) {
+                let p: u32 = rl_prev(buf, at, utf);
+                let gone: u32 = rl_chars(buf, p, at, utf);
+                let i: u32 = p;
+                while (i + (at - p) < n) { buf[i] = buf[i + (at - p)]; i = i + 1; }
+                n = n - (at - p);
+                at = p;
+                if (keys != 0) { rl_rep(8, gone); rl_tail(buf, at, n, gone, utf); }
             }
             continue;
         }
+        if (c == RL_DEL) {
+            if (at < n) {
+                let q: u32 = rl_next(buf, at, n, utf);
+                let i: u32 = at;
+                while (i + (q - at) < n) { buf[i] = buf[i + (q - at)]; i = i + 1; }
+                n = n - (q - at);
+                rl_tail(buf, at, n, 1, utf);
+            }
+            continue;
+        }
+        if (c == RL_LEFT) {
+            if (at > 0) { at = rl_prev(buf, at, utf); rl_rep(8, 1); }
+            continue;
+        }
+        if (c == RL_RIGHT) {
+            if (at < n) { let q: u32 = rl_next(buf, at, n, utf); write(&buf[at], q - at); at = q; }
+            continue;
+        }
+        if (c == RL_HOME) { rl_rep(8, rl_chars(buf, 0, at, utf)); at = 0; continue; }
+        if (c == RL_END) { write(&buf[at], n - at); at = n; continue; }
+        if (c == RL_UP || c == RL_DOWN) {
+            let to: u32 = back;
+            if (c == RL_UP && back < io_hist_n) { to = back + 1; }
+            if (c == RL_DOWN && back > 0) { to = back - 1; }
+            if (to == back) { continue; }
+            if (back == 0) {                    // the line typed, kept to come back to
+                let i: u32 = 0;
+                while (i < n && i + 1 < IO_HIST_LEN) { io_draft[i] = buf[i]; i = i + 1; }
+                io_draft[i] = 0;
+            }
+            let s: *u8 = &io_draft[0];
+            if (to > 0) { s = io_hist_line(to); }
+            let was: u32 = rl_chars(buf, 0, n, utf);
+            rl_rep(8, rl_chars(buf, 0, at, utf));
+            n = 0;
+            while (s[n] != 0 && n + 1 < cap) { buf[n] = s[n]; n = n + 1; }
+            at = n;
+            back = to;
+            write(&buf[0], n);
+            let now: u32 = rl_chars(buf, 0, n, utf);
+            if (was > now) { rl_rep(32, was - now); rl_rep(8, was - now); }
+            continue;
+        }
 
-        buf[n] = c as u8;
-        n = n + 1;
-        if (keys != 0) { putc(c as u8); }         // echo
+        // a character: at a terminal its UTF-8 bytes come together, and go in whole
+        let ch: [4]u8;
+        let len: u32 = 1;
+        ch[0] = c as u8;
+        if (utf != 0 && c >= 0xC0) {
+            let want: u32 = 2;
+            if (c >= 0xE0) { want = 3; }
+            if (c >= 0xF0) { want = 4; }
+            while (len < want) {
+                let d: i32 = io_byte();
+                if (d < 0) { break; }
+                if ((d & 0xC0) != 0x80) { io_back = d + 1; break; }
+                ch[len] = d as u8;
+                len = len + 1;
+            }
+        }
+        if (n + len >= cap) { break; }
+        let i: u32 = n;
+        while (i > at) { buf[i + len - 1] = buf[i - 1]; i = i - 1; }
+        i = 0;
+        while (i < len) { buf[at + i] = ch[i]; i = i + 1; }
+        n = n + len;
+        at = at + len;
+        if (keys != 0) {
+            write(&buf[at - len], len);
+            if (at < n) { rl_tail(buf, at, n, 0, utf); }
+        }
     }
 
     buf[n] = 0;
-    if (keys != 0) { newline(); }
+    if (keys != 0) {
+        if (dropped == 0) { io_hist_add(buf, n); }
+        newline();
+    }
     return n;
 }
 

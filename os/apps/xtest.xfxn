@@ -4011,6 +4011,75 @@ fn tr_int(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- line editing and history (2.8b3b) ----
+
+global tr_inb: [1024]u8;
+
+// s with each ` made Esc, into tr_inb: its length
+fn tr_esc(s: *u8) -> u32 {
+    let k: u32 = 0;
+    while (s[k] != 0 && k + 1 < 1024) {
+        tr_inb[k] = s[k];
+        if (s[k] == 96) { tr_inb[k] = 27; }
+        k = k + 1;
+    }
+    tr_inb[k] = 0;
+    return k;
+}
+
+// the shell at a terminal given s, ` as Esc
+fn tr_shell_e(s: *u8) -> i32 { return tr_shell(&tr_inb[0], tr_esc(s), 1); }
+
+// 7740: the keys a terminal sends as an xterm does (ESC [ A and the rest)
+// edit the line and bring back the lines typed before
+fn tr_hist(arg: u64) -> i32 {
+    // Up, Up, and Up at the oldest stays there
+    if (tr_shell_e("echo one\necho two\n`[A`[A`[A\n") < 0) { return 7740; }
+    if (tr_has(&tr_out[0], "cxk> echo two\b\b\b\b\b\b\b\becho one\none\ncxk> ") == 0) { return 7741; }
+    // Down past the newest gives back the line being typed, the rest blanked
+    if (tr_shell_e("echo abc\nec`[A`[Bho x\n") < 0) { return 7740; }
+    if (tr_has(&tr_out[0], "cxk> ec\b\becho abc\b\b\b\b\b\b\b\bec      \b\b\b\b\b\bho x\nx\ncxk> ") == 0) { return 7742; }
+    // Left, a character put in the middle, End
+    if (tr_shell_e("echo ac`[Db`[F!\n") < 0) { return 7740; }
+    if (tr_has(&tr_out[0], "cxk> echo ac\bbc\bc!\nabc!\ncxk> ") == 0) { return 7743; }
+    // Home, Delete, End, Left, Backspace
+    if (tr_shell_e("xecho hXi`[H`[3~`[F`[D\b\n") < 0) { return 7740; }
+    if (tr_has(&tr_out[0], "cxk> xecho hXi\b\b\b\b\b\b\b\b\becho hXi \b\b\b\b\b\b\b\b\becho hXi\b\bi \b\b\nhi\ncxk> ") == 0) { return 7744; }
+    // the lines kept: a blank one and the same one twice are kept once
+    if (tr_shell_e("echo a\necho a\n\necho b\nhistory\n") < 0) { return 7740; }
+    if (tr_has(&tr_out[0], "\n1  echo a\n2  echo b\n3  history\ncxk> ") == 0) { return 7745; }
+    // Esc alone types nothing, and the key after it is kept
+    if (tr_shell_e("echo `q\n") < 0) { return 7740; }
+    if (tr_has(&tr_out[0], "cxk> echo q\nq\ncxk> ") == 0) { return 7746; }
+    // a UTF-8 character put in the middle goes in whole: "echo aéb"
+    let k: u32 = tr_esc("echo ab`[D");
+    tr_inb[k] = 0xC3; tr_inb[k + 1] = 0xA9; tr_inb[k + 2] = 10;
+    if (tr_shell(&tr_inb[0], k + 3, 1) < 0) { return 7740; }
+    let want: [32]u8;
+    let w: u32 = strcopy(&want[0], "echo ab\b", 32);
+    want[w] = 0xC3; want[w + 1] = 0xA9; want[w + 2] = 98; want[w + 3] = 8; want[w + 4] = 10;
+    want[w + 5] = 97; want[w + 6] = 0xC3; want[w + 7] = 0xA9; want[w + 8] = 98; want[w + 9] = 10; want[w + 10] = 0;
+    if (tr_has(&tr_out[0], &want[0]) == 0) { return 7747; }
+    // 40 lines: the newest 32 are kept, oldest first
+    k = 0;
+    let i: u32 = 1;
+    while (i <= 40) {
+        k = k + strcopy(&tr_inb[k], "echo ", 16);
+        if (i >= 10) { tr_inb[k] = (48 + i / 10) as u8; k = k + 1; }
+        tr_inb[k] = (48 + i % 10) as u8;
+        tr_inb[k + 1] = 10;
+        k = k + 2;
+        i = i + 1;
+    }
+    k = k + strcopy(&tr_inb[k], "history\n", 16);
+    if (tr_shell(&tr_inb[0], k, 1) < 0) { return 7740; }
+    if (tr_has(&tr_out[0], "\n1  echo 10\n2  echo 11\n") == 0 || tr_has(&tr_out[0], "\n32  history\ncxk> ") == 0) { return 7748; }
+    // input that is no terminal's is not someone typing: nothing kept
+    if (tr_shell_s("echo a\nhistory\n", 0) < 0) { return 7740; }
+    if (tr_has(&tr_out[0], "1  echo a") != 0) { return 7749; }
+    return 0;
+}
+
 // Text typed into the server's focused window, as keys: lower-case
 // letters and spaces.
 fn tr_keys_of(s: *u8) -> void {
@@ -4320,6 +4389,7 @@ fn all() -> void {
     test_run("terminal: the shell shows what is typed", tr_echo,                   120000);
     test_run("terminal: the shell in a window",        tr_window,                  300000);
     test_run("terminal: Ctrl+C ends the line's job",   tr_int,                     300000);
+    test_run("terminal: line editing and history",     tr_hist,                    300000);
 }
 
 fn _start() -> void { test_main(all); }

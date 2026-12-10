@@ -1,0 +1,187 @@
+# 2.8b3b: history and line editing at a terminal. The terminal sends the
+# arrows, Home, End and Delete as an xterm does, ESC [ A and the rest
+# (term.xfxn tm_key), and a mirrored ui leaves a text grid's arrows alone
+# (toolkit.xfxn tk_key); std/io.xfxn read_line decodes them (rl_key),
+# edits the line with the cursor anywhere in it (rl_tail), and keeps the
+# lines typed (io_hist_add), which Up and Down bring back; the shell's
+# `history` lists them.
+# Tests: term_tests.xfxn tr_keys 7658, 7668, 7669, 7691;
+# xtest.xfxn tr_hist 7741-7749.
+# Not covered: the console's own key codes (KEY_UP and the rest, rl_key),
+# which no test can type.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[up-no-bytes]
+# Up types nothing, as before
+expect = x: terminal: keys as bytes, Tab kept @ step 7658
+narrow = yes
+group = a
+edit = os/std/term.xfxn
+<<<
+    if (code == KC_UP) { f = 65; }
+===
+    if (code == KC_UP) { f = 0; }
+>>>
+
+[hist-not-kept]
+# no line is kept
+expect = x: terminal: line editing and history @ step 7741
+narrow = yes
+group = a
+edit = os/std/io.xfxn
+<<<
+    if (n == 0 || n >= IO_HIST_LEN) { return; }
+===
+    if (n == 0 || n >= 1) { return; }
+>>>
+
+[delete-wrong]
+# Delete sends ESC [ 4 ~ (End's)
+expect = x: terminal: keys as bytes, Tab kept @ step 7668
+narrow = yes
+group = b
+edit = os/std/term.xfxn
+<<<
+        if (f == 126) { out[2] = 51; out[3] = 126; return 4; }
+===
+        if (f == 126) { out[2] = 52; out[3] = 126; return 4; }
+>>>
+
+[up-past-oldest]
+# Up at the oldest line goes on, to a slot never written
+expect = x: terminal: line editing and history @ step 7741
+narrow = yes
+group = b
+edit = os/std/io.xfxn
+<<<
+            if (c == RL_UP && back < io_hist_n) { to = back + 1; }
+===
+            if (c == RL_UP && back <= io_hist_n) { to = back + 1; }
+>>>
+
+[ctrl-arrows]
+# Ctrl and Alt with an arrow send the plain sequence
+expect = x: terminal: keys as bytes, Tab kept @ step 7669
+narrow = yes
+group = c
+edit = os/std/term.xfxn
+<<<
+        if ((mods & (KEYMOD_CTRL | KEYMOD_ALT)) != 0) { return 0; }
+===
+        if ((mods & (KEYMOD_CTRL | KEYMOD_ALT)) == 99) { return 0; }
+>>>
+
+[no-draft]
+# Down past the newest line shows an empty slot, not the line typed
+expect = x: terminal: line editing and history @ step 7742
+narrow = yes
+group = c
+edit = os/std/io.xfxn
+<<<
+            let s: *u8 = &io_draft[0];
+===
+            let s: *u8 = io_hist_line(to);
+>>>
+
+[grid-mirrored]
+# a mirrored ui swaps a text grid's Left and Right
+expect = x: terminal: keys as bytes, Tab kept @ step 7691
+narrow = yes
+group = d
+edit = os/std/toolkit.xfxn
+<<<
+    if (ui.mirror == 1 && (ui.focus == TK_NONE || (ui.node[ui.focus].kind != TK_TEXTFIELD && ui.node[ui.focus].kind != TK_TEXTGRID))) {
+===
+    if (ui.mirror == 1 && (ui.focus == TK_NONE || ui.node[ui.focus].kind != TK_TEXTFIELD)) {
+>>>
+
+[no-pad]
+# a shorter line shown over a longer one leaves the longer one's end
+expect = x: terminal: line editing and history @ step 7742
+narrow = yes
+group = d
+edit = os/std/io.xfxn
+<<<
+            if (was > now) { rl_rep(32, was - now); rl_rep(8, was - now); }
+===
+            if (was > now + 99) { rl_rep(32, was - now); rl_rep(8, was - now); }
+>>>
+
+[insert-no-tail]
+# a character put in the middle is shown over the one after it
+expect = x: terminal: line editing and history @ step 7743
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+            if (at < n) { rl_tail(buf, at, n, 0, utf); }
+===
+            if (at > n) { rl_tail(buf, at, n, 0, utf); }
+>>>
+
+[delete-no-blank]
+# Delete leaves the last character on screen
+expect = x: terminal: line editing and history @ step 7744
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+                rl_tail(buf, at, n, 1, utf);
+===
+                rl_tail(buf, at, n, 0, utf);
+>>>
+
+[dups-kept]
+# the same line twice is kept twice
+expect = x: terminal: line editing and history @ step 7745
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+        if (k == n && l[n] == 0) { return; }
+===
+        if (k == n && l[n] == 99) { return; }
+>>>
+
+[esc-eats]
+# the key after a lone Esc is lost
+expect = x: terminal: line editing and history @ step 7746
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+    if (d != 91) { io_back = d + 1; return RL_NONE; }      // not ESC [
+===
+    if (d != 91) { return RL_NONE; }      // not ESC [
+>>>
+
+[utf-split]
+# a UTF-8 character put in the middle goes in a byte at a time
+expect = x: terminal: line editing and history @ step 7747
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+        if (utf != 0 && c >= 0xC0) {
+===
+        if (utf != 0 && c >= 0x1C0) {
+>>>
+
+[ring-over]
+# the count of lines kept passes the ring's size
+expect = x: terminal: line editing and history @ step 7748
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+    if (io_hist_n < IO_HIST_N) { io_hist_n = io_hist_n + 1; }
+===
+    if (io_hist_n < IO_HIST_N + 1) { io_hist_n = io_hist_n + 1; }
+>>>
+
+[kept-from-pipe]
+# a line from input that is no terminal's is kept too
+expect = x: terminal: line editing and history @ step 7749
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+    if (keys != 0) {
+        if (dropped == 0) { io_hist_add(buf, n); }
+===
+    if (dropped == 0) { io_hist_add(buf, n); }
+    if (keys != 0) {
+>>>

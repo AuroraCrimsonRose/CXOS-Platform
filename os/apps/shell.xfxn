@@ -25,11 +25,11 @@ import "heap.xfxn";
 import "buf.xfxn";
 type cmd_fn = fn(*u8) -> void;      // a command receives its argument text
 
-const MAX_CMDS: u32 = 32;
+const MAX_CMDS: u32 = 48;
 
-global cmd_names: [32]*u8;
-global cmd_fns:   [32]cmd_fn;
-global cmd_desc:  [32]*u8;
+global cmd_names: [48]*u8;
+global cmd_fns:   [48]cmd_fn;
+global cmd_desc:  [48]*u8;
 global cmd_n:     u32;
 
 // Search path for `run <name>`, and the buffer the candidate is built in.
@@ -216,6 +216,20 @@ fn cmd_gui(arg: *u8) -> void {
 
 // The shell again, in a window: the terminal, under the display server (2.8b1).
 fn cmd_term(arg: *u8) -> void { cmd_gui("/System/Programs/terminal.xsex"); }
+
+// The lines typed before, oldest first, as Up brings them back (2.8b3b,
+// std/io.xfxn hist_at): this shell's own, not a nested one's.
+fn cmd_history(arg: *u8) -> void {
+    let n: u32 = hist_count();
+    let i: u32 = 0;
+    while (i < n) {
+        print_u32(i + 1);
+        puts("  ");
+        puts(hist_at(i));
+        newline();
+        i = i + 1;
+    }
+}
 
 // The terminal's size, as it last said over its control pipe (2.8b2b).
 fn cmd_size(arg: *u8) -> void {
@@ -1090,6 +1104,7 @@ fn _start() -> void {
     register("gui",    cmd_gui,    "start the display server: gui [client ...], the widget gallery by default");
     register("term",   cmd_term,   "the shell in a window, under the display server");
     register("size",   cmd_size,   "the terminal's columns and rows");
+    register("history", cmd_history, "the lines typed before (Up and Down bring them back)");
     register("ver",    cmd_ver,    "version");
     register("ls",     cmd_ls,     "list a directory");
     register("cat",    cmd_cat,    "print a file");

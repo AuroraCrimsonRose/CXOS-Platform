@@ -202,6 +202,22 @@ its input is a terminal's and to pass that on, not to read what the
 terminal says. A program that wants Ctrl+C or the size for itself (an
 editor) waits for a relay through the shell, not built.
 
+The arrows, Home, End and Delete (2.8b3b) go to the program as an xterm
+sends them in its normal cursor mode: `ESC [ A` to `D`, `ESC [ H`,
+`ESC [ F`, `ESC [ 3 ~` (`tm_key`); with Ctrl or Alt they send nothing yet.
+Shift with them still scrolls the view. A mirrored ui leaves a grid's
+Left and Right as they are, as it does a text field's. `read_line` decodes
+the sequences (`rl_key`: an Esc with no byte after it in the pipe is the
+Esc key, which does nothing there; the terminal writes a sequence whole)
+and the console's own codes for the same keys, edits the line anywhere in
+it, and keeps the last 32 lines read from someone typing, a blank line or
+a repeat of the last not kept. Up and Down bring them back; Down past the
+newest gives back the line that was being typed. The history is each
+program's own (as a readline's is), and the shell's `history` lists its
+own. The screen is kept in step with backspaces and spaces alone, since
+the terminal reads no escape sequences in output yet, so a line wider
+than its row is not redrawn rightly when edited in the middle.
+
 Clients are started with `GRANT_CONSOLE` alone, except the terminal,
 `/System/Programs/terminal.xsex` by that path only, which is also given
 `GRANT_SPAWN` and `GRANT_DISK` (as far as the server holds them) to start

@@ -335,8 +335,28 @@ fn tm_interrupt_ev(ev: *tk_event) -> u32 {
 }
 
 // A key press (TK_EV_KEY's code, ch, mods) as the bytes a program reads,
-// into out (room for 4): how many, 0 for a key that types nothing.
+// into out (room for 4): how many, 0 for a key that types nothing. The
+// arrows, Home, End and Delete are the sequences an xterm sends in its
+// normal cursor mode, ESC [ A and the rest (2.8b3b: read_line's editing
+// and history, std/io.xfxn rl_key); with Ctrl or Alt held they send
+// nothing yet (xterm's ESC [ 1 ; 5 A needs more than 4 bytes).
 fn tm_key(code: u32, ch: u32, mods: u32, out: *u8) -> u32 {
+    let f: u32 = 0;
+    if (code == KC_UP) { f = 65; }
+    if (code == KC_DOWN) { f = 66; }
+    if (code == KC_RIGHT) { f = 67; }
+    if (code == KC_LEFT) { f = 68; }
+    if (code == KC_HOME) { f = 72; }
+    if (code == KC_END) { f = 70; }
+    if (code == KC_DELETE) { f = 126; }
+    if (f != 0) {
+        if ((mods & (KEYMOD_CTRL | KEYMOD_ALT)) != 0) { return 0; }
+        out[0] = 27;
+        out[1] = 91;
+        if (f == 126) { out[2] = 51; out[3] = 126; return 4; }
+        out[2] = f as u8;
+        return 3;
+    }
     if (code == KC_ENTER) { out[0] = 10; return 1; }
     if (code == KC_BACKSPACE) { out[0] = 8; return 1; }
     if (code == KC_TAB) { out[0] = 9; return 1; }

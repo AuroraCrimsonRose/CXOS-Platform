@@ -282,7 +282,24 @@ fn tr_keys(arg: u64) -> i32 {
     if (tm_key(KC_A, 97, 0, &b[0]) != 1 || b[0] != 97) { return 7655; }
     if (tm_key(KC_A, 65, KEYMOD_SHIFT, &b[0]) != 1 || b[0] != 65) { return 7656; }
     if (tm_key(KC_E, 0xE9, 0, &b[0]) != 2 || b[0] != 0xC3 || b[1] != 0xA9) { return 7657; }
-    if (tm_key(KC_UP, 0, 0, &b[0]) != 0) { return 7658; }
+    // the arrows, Home, End and Delete as an xterm sends them (2.8b3b)
+    if (tm_key(KC_UP, 0, 0, &b[0]) != 3 || b[0] != 27 || b[1] != 91 || b[2] != 65) { return 7658; }
+    let kn: u32 = tm_key(KC_DOWN, 0, 0, &b[0]);
+    if (kn != 3 || b[2] != 66) { return 7668; }
+    kn = tm_key(KC_RIGHT, 0, 0, &b[0]);
+    if (kn != 3 || b[2] != 67) { return 7668; }
+    kn = tm_key(KC_LEFT, 0, 0, &b[0]);
+    if (kn != 3 || b[2] != 68) { return 7668; }
+    kn = tm_key(KC_HOME, 0, 0, &b[0]);
+    if (kn != 3 || b[2] != 72) { return 7668; }
+    kn = tm_key(KC_END, 0, 0, &b[0]);
+    if (kn != 3 || b[2] != 70) { return 7668; }
+    kn = tm_key(KC_DELETE, 0, 0, &b[0]);
+    if (kn != 4 || b[0] != 27 || b[1] != 91 || b[2] != 51 || b[3] != 126) { return 7668; }
+    kn = tm_key(KC_UP, 0, KEYMOD_CTRL, &b[0]);
+    if (kn != 0) { return 7669; }
+    kn = tm_key(KC_LEFT, 0, KEYMOD_ALT, &b[0]);
+    if (kn != 0) { return 7669; }
     if (tm_key(KC_A, 0xD800, 0, &b[0]) != 0) { return 7659; }
 
     tk_init(&tr_ui, 4, 0 as *ds_font);
@@ -309,6 +326,11 @@ fn tr_keys(arg: u64) -> i32 {
     if (tk_next(&tr_ui, &ev) != 1 || tm_interrupt_ev(&ev) != 0 || ev.kind != TK_EV_KEY) { tk_free(&tr_ui); return 7666; }
     tk_key(&tr_ui, KC_A + 3, 100, KEYMOD_CTRL);
     if (tk_next(&tr_ui, &ev) != 1 || tm_interrupt_ev(&ev) != 0) { tk_free(&tr_ui); return 7667; }
+    // a mirrored ui leaves the grid's arrows as they are: its program's
+    // line is in its own order (2.8b3b)
+    tk_set_mirror(&tr_ui, 1);
+    tk_key(&tr_ui, KC_LEFT, 0, 0);
+    if (tk_next(&tr_ui, &ev) != 1 || ev.kind != TK_EV_KEY || ev.code != KC_LEFT) { tk_free(&tr_ui); return 7691; }
     tk_free(&tr_ui);
     return 0;
 }
