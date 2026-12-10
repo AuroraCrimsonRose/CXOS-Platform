@@ -244,8 +244,10 @@ struct tk_theme {
 // The tokens: light, dark, or with contrast the high-contrast set (2.8a5),
 // white and a yellow accent on black: every text at least 7:1 against what
 // it is drawn on, every boundary at least 3:1 (WCAG 2.2's 1.4.6 and
-// 1.4.11), disabled text 4.5:1, which WCAG does not ask. tt_contrast holds
-// all three sets to their bounds.
+// 1.4.11), disabled text 4.5:1, which WCAG does not ask. Light and dark hold
+// text to 4.5:1 and every boundary to 3:1 too: border and track against
+// surface and raised, the accent against the track (Aurora, 2026-12-10).
+// ai_contrast holds all three sets to their bounds.
 fn tk_theme_set(t: *tk_theme, dark: u32, contrast: u32) -> void {
     if (contrast != 0) {
         t.surface = 0xFF000000; t.raised = 0xFF000000; t.text = 0xFFFFFFFF;
@@ -255,16 +257,16 @@ fn tk_theme_set(t: *tk_theme, dark: u32, contrast: u32) -> void {
         t.track = 0xFF7A7A7A;
     } else if (dark == 0) {
         t.surface = 0xFFF5F6F8; t.raised = 0xFFFFFFFF; t.text = 0xFF1B1F24;
-        t.muted = 0xFF5B6470; t.accent = 0xFF2F6FDB; t.on_accent = 0xFFFFFFFF;
-        t.border = 0xFFC3CAD4; t.ring = 0xFF2F6FDB; t.hover = 0xFFEDF0F4;
+        t.muted = 0xFF5B6470; t.accent = 0xFF1C4181; t.on_accent = 0xFFFFFFFF;
+        t.border = 0xFF868F9B; t.ring = 0xFF2F6FDB; t.hover = 0xFFEDF0F4;
         t.pressed = 0xFFDCE2EA; t.off_bg = 0xFFE7EAEE; t.off_text = 0xFF9AA2AD;
-        t.track = 0xFFD3D9E0;
+        t.track = 0xFF868F9B;
     } else {
         t.surface = 0xFF1E2126; t.raised = 0xFF2A2E35; t.text = 0xFFE8EAED;
-        t.muted = 0xFFA2AAB5; t.accent = 0xFF5B93F0; t.on_accent = 0xFF0E1726;
-        t.border = 0xFF474E58; t.ring = 0xFF7FAAF5; t.hover = 0xFF333841;
+        t.muted = 0xFFA2AAB5; t.accent = 0xFFC2D8FA; t.on_accent = 0xFF0E1726;
+        t.border = 0xFF6F7784; t.ring = 0xFF7FAAF5; t.hover = 0xFF333841;
         t.pressed = 0xFF3D434D; t.off_bg = 0xFF2A2D32; t.off_text = 0xFF686F79;
-        t.track = 0xFF3F4650;
+        t.track = 0xFF6F7784;
     }
 }
 

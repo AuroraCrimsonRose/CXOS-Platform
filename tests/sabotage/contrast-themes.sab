@@ -1,0 +1,76 @@
+# Light and dark held to WCAG's 3:1 for boundaries (Aurora, 2026-12-10):
+# border and track against surface and raised, the accent against them and
+# against the track (toolkit.xfxn tk_theme_set; ai_tests.xfxn ai_contrast,
+# 7323-7330). Each sabotage puts back one colour from before, and the
+# contrast test must fail at the code that names it.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- light ----
+
+[light-border-old]
+# light's border back to C3CAD4 (1.53:1 on the surface)
+expect = x: toolkit: contrast and its tokens @ step 7323
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        t.border = 0xFF868F9B; t.ring = 0xFF2F6FDB;
+===
+        t.border = 0xFFC3CAD4; t.ring = 0xFF2F6FDB;
+>>>
+
+[light-track-old]
+# light's track back to D3D9E0 (1.31:1)
+expect = x: toolkit: contrast and its tokens @ step 7324
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        t.track = 0xFF868F9B;
+===
+        t.track = 0xFFD3D9E0;
+>>>
+
+[light-accent-old]
+# light's accent back to 2F6FDB: 1.5:1 against the new track
+expect = x: toolkit: contrast and its tokens @ step 7326
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+t.accent = 0xFF1C4181;
+===
+t.accent = 0xFF2F6FDB;
+>>>
+
+# ---- dark ----
+
+[dark-border-old]
+# dark's border back to 474E58 (1.62:1 on raised)
+expect = x: toolkit: contrast and its tokens @ step 7327
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        t.border = 0xFF6F7784;
+===
+        t.border = 0xFF474E58;
+>>>
+
+[dark-track-old]
+# dark's track back to 3F4650 (1.43:1 on raised)
+expect = x: toolkit: contrast and its tokens @ step 7328
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        t.track = 0xFF6F7784;
+===
+        t.track = 0xFF3F4650;
+>>>
+
+[dark-accent-old]
+# dark's accent back to 5B93F0: 1.6:1 against the new track
+expect = x: toolkit: contrast and its tokens @ step 7330
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+t.accent = 0xFFC2D8FA;
+===
+t.accent = 0xFF5B93F0;
+>>>

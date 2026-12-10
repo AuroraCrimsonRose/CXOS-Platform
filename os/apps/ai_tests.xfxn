@@ -280,7 +280,8 @@ fn ai_ratio(a: u32, b: u32, min: u32) -> u32 {
 }
 
 // 7300: contrast. WCAG's ratio, against known values; every token set held
-// to its bounds (high contrast to AAA, light and dark to AA for text); the
+// to its bounds (high contrast to AAA, light and dark to AA for text, and
+// all three to 3:1 for boundaries: border, track, the accent); the
 // set on the canvas, winning over dark while on.
 fn ai_contrast(arg: u64) -> i32 {
     if (tk_contrast(0xFF000000, 0xFFFFFFFF) != 2100 || tk_contrast(0xFFFFFFFF, 0xFF000000) != 2100) { return 7300; }
@@ -295,6 +296,11 @@ fn ai_contrast(arg: u64) -> i32 {
         if (ai_ratio(t.muted, t.surface, 450) == 0 || ai_ratio(t.muted, t.raised, 450) == 0) { return base + 1; }
         if (ai_ratio(t.on_accent, t.accent, 450) == 0) { return base + 2; }
         if (ai_ratio(t.ring, t.surface, 300) == 0) { return base + 3; }
+        let b2: i32 = 7323 + 4 * (d as i32);
+        if (ai_ratio(t.border, t.surface, 300) == 0 || ai_ratio(t.border, t.raised, 300) == 0) { return b2; }
+        if (ai_ratio(t.track, t.surface, 300) == 0 || ai_ratio(t.track, t.raised, 300) == 0) { return b2 + 1; }
+        if (ai_ratio(t.accent, t.surface, 300) == 0 || ai_ratio(t.accent, t.raised, 300) == 0) { return b2 + 2; }
+        if (ai_ratio(t.accent, t.track, 300) == 0) { return b2 + 3; }
         d += 1;
     }
     tk_theme_set(&t, 1, 1);

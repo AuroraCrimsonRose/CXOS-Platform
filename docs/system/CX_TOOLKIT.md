@@ -658,11 +658,12 @@ ratios are WCAG 2.2's, computed in the toolkit (`tk_contrast`, x 100, from
 none), the accent, ring, border and track to 3:1 against the surface and
 the accent to 3:1 against the track (1.4.11). Light and dark are held to
 4.5:1 for text, muted text and the accent's text, and 3:1 for the ring.
-**Not held, found here:** light and dark's border (1.53 and 1.92:1) and
-track (1.31 and 1.69:1) are under 1.4.11's 3:1, so a check box's outline
-and a slider's track are faint in both. **Decided** (Aurora, 2026-12-10):
-light and dark meet WCAG's ratios like high contrast, border and track
-included, held by the same check; not yet done. The
+Light and dark also hold border and track to 3:1 against surface and
+raised, and the accent to 3:1 against both and against the track (7323-7330;
+Aurora, 2026-12-10: they had been 1.3 to 1.9:1). A track dark enough for a
+light surface leaves no blue of today's brightness 3:1 from it, so the
+accent moved: light 2F6FDB to navy 1C4181, dark 5B93F0 to pale C2D8FA;
+light's ring stays 2F6FDB. The
 setting is per ui until Settings has a page (2.8c); the theme follows it
 then.
 
