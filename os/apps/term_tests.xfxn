@@ -7,6 +7,7 @@
 
 import "term.xfxn";
 import "toolkit.xfxn";
+import "io.xfxn";            // the control pipe's records (2.8b2b)
 
 global tr_ui: tk_ui;
 global tr_t: tm_term;
@@ -207,6 +208,60 @@ fn tr_scrollback(arg: u64) -> i32 {
     // more than TM_HIST_MAX lines is refused
     if (tr_new_h(4, 3, TM_HIST_MAX + 1) != E_INVALID_ARGS) { tk_free(&tr_ui); return 7688; }
     tk_free(&tr_ui);
+    return 0;
+}
+
+// 7720: resized (2.8b2b): lines cut or padded, never reflowed; rows lost
+// below the cursor take the top lines into the scrollback; a pending wrap
+// stays pending at the new edge; and what a terminal says on its control
+// pipe, read without blocking
+fn tr_resize(arg: u64) -> i32 {
+    if (tr_new_h(4, 3, 5) != 0) { return 7720; }
+    tr_feed("ab\ncdef\ng");
+    if (tm_resize(&tr_t, 6, 3) != 0 || tr_t.cols != 6) { tk_free(&tr_ui); return 7721; }
+    if (tr_rows3("ab", "cdef", "g") == 0 || tr_cursor(1, 2) == 0) { tk_free(&tr_ui); return 7722; }
+    if (tm_resize(&tr_t, 2, 3) != 0 || tr_rows3("ab", "cd", "g") == 0) { tk_free(&tr_ui); return 7723; }
+    // two rows, the cursor on the third: "ab" goes into the scrollback
+    if (tm_resize(&tr_t, 2, 2) != 0 || tr_row(0, "cd") == 0 || tr_row(1, "g") == 0) { tk_free(&tr_ui); return 7724; }
+    if (tr_cursor(1, 1) == 0 || tr_t.hist_n != 1) { tk_free(&tr_ui); return 7725; }
+    if (tm_view(&tr_t, 1) != 1 || tr_row(0, "ab") == 0 || tr_row(1, "cd") == 0) { tk_free(&tr_ui); return 7726; }
+    // bigger: blank rows at the bottom, the scrollback's line padded, the view back on the screen
+    if (tm_resize(&tr_t, 4, 4) != 0 || tr_t.back != 0) { tk_free(&tr_ui); return 7727; }
+    if (tr_row(0, "cd") == 0 || tr_row(1, "g") == 0 || tr_row(2, "") == 0 || tr_row(3, "") == 0 || tr_cursor(1, 1) == 0) { tk_free(&tr_ui); return 7728; }
+    if (tm_view(&tr_t, 1) != 1 || tr_row(0, "ab") == 0 || tr_row(1, "cd") == 0) { tk_free(&tr_ui); return 7729; }
+    tm_view(&tr_t, 0);
+    // a size it cannot be, and it is as it was
+    if (tm_resize(&tr_t, 0, 3) != E_INVALID_ARGS || tm_resize(&tr_t, 256, 1) != E_INVALID_ARGS) { tk_free(&tr_ui); return 7730; }
+    if (tr_t.cols != 4 || tr_t.rows != 4 || tr_row(0, "cd") == 0) { tk_free(&tr_ui); return 7731; }
+    tk_free(&tr_ui);
+    // a wrap pending on a full line stays pending at the new edge
+    if (tr_new(3, 2) != 0) { return 7732; }
+    tr_feed("abc");
+    if (tm_resize(&tr_t, 2, 2) != 0 || tr_t.col != 2) { tk_free(&tr_ui); return 7733; }
+    tr_feed("d");
+    if (tr_row(0, "ab") == 0 || tr_row(1, "d") == 0) { tk_free(&tr_ui); return 7734; }
+    tk_free(&tr_ui);
+
+    // the control pipe: every record waiting is read, the last size kept
+    let ends: [2]i32;
+    if (pipe_create(0, &ends[0]) != 0) { return 7735; }
+    let r: term_ctl;
+    memzero((&r) as *u8, sizeof r);
+    r.kind = TERM_CTL_SIZE; r.a = 10; r.b = 5;
+    file_write(ends[1], (&r) as *u8, TERM_CTL_BYTES as u64);
+    r.a = 12; r.b = 6;
+    file_write(ends[1], (&r) as *u8, TERM_CTL_BYTES as u64);
+    r.kind = 99; r.a = 1; r.b = 1;          // a kind this does not know: read, not taken
+    file_write(ends[1], (&r) as *u8, TERM_CTL_BYTES as u64);
+    let c: u32 = 0;
+    let w: u32 = 0;
+    if (io_term_ctl_read(ends[0], &c, &w) != 3 || c != 12 || w != 6) { return 7736; }
+    // nothing waiting: it does not block, and nothing changes
+    if (io_term_ctl_read(ends[0], &c, &w) != 0 || c != 12) { return 7737; }
+    // the terminal gone: still no block
+    handle_close(ends[1]);
+    if (io_term_ctl_read(ends[0], &c, &w) != 0 || c != 12) { return 7738; }
+    handle_close(ends[0]);
     return 0;
 }
 

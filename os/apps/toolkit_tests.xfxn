@@ -1354,7 +1354,19 @@ fn tt_textgrid(arg: u64) -> i32 {
     if (tk_grid_size(&tt_ui, g, 0, 5) != E_INVALID_ARGS || tk_grid_size(&tt_ui, g, 256, 1) != E_INVALID_ARGS || tk_grid_size(&tt_ui, root, 2, 2) != E_INVALID_ARGS) { return 6101; }
     if (tk_grid_put(&tt_ui, g, 0, 0, 65, 0, 0) != E_INVALID_ARGS) { return 6102; }
     if (tk_grid_size(&tt_ui, g, 10, 3) != 0) { return 6103; }
-    if (tk_grid_size(&tt_ui, g2, 64, 64) != E_NO_RESOURCES || tk_grid_size(&tt_ui, g2, 2, 2) != 0) { return 6104; }
+    // the pool (2.8b2b): TK_CELLS_MAX in all; what a grid made smaller no
+    // longer uses is taken back when another grows, and a grid moved by
+    // that keeps its cells
+    let g3: u32 = tk_add(&tt_ui, root, TK_TEXTGRID, 0 as *u8);
+    let g4: u32 = tk_add(&tt_ui, root, TK_TEXTGRID, 0 as *u8);
+    if (tk_grid_size(&tt_ui, g2, 255, 255) != 0 || tk_grid_size(&tt_ui, g3, 255, 255) != 0) { return 6104; }
+    if (tk_grid_size(&tt_ui, g4, 255, 255) != E_NO_RESOURCES) { return 6119; }
+    if (tk_grid_size(&tt_ui, g2, 2, 2) != 0 || tk_grid_size(&tt_ui, g3, 2, 2) != 0) { return 6120; }
+    if (tk_grid_put(&tt_ui, g2, 1, 1, 90, 3, 0) != 0) { return 6121; }
+    if (tk_grid_size(&tt_ui, g4, 255, 255) != 0) { return 6122; }
+    if (tk_grid_cell(&tt_ui, g2, 1, 1) != tk_grid_pack(90, 3, 0)) { return 6123; }
+    // small again, so the page drawn below is not 255 cells square
+    if (tk_grid_size(&tt_ui, g4, 1, 1) != 0) { return 6124; }
     if (tk_grid_write(&tt_ui, g, 0, 0, "hello", 2, 0) != 5) { return 6105; }
     if (tk_grid_cell(&tt_ui, g, 1, 0) != tk_grid_pack(101, 2, 0) || tk_grid_cell(&tt_ui, g, 5, 0) != 0) { return 6106; }
     if (tk_grid_write(&tt_ui, g, 8, 1, "abc", 0, 0) != 2 || tk_grid_cell(&tt_ui, g, 9, 1) != tk_grid_pack(98, 0, 0)) { return 6107; }

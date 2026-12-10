@@ -1,0 +1,141 @@
+# Step 2.8b2b2, the terminal resized: the toolkit's grid cells on the heap,
+# packed again when a grid grows (toolkit.xfxn tk_cells_grow), the
+# emulator's screen and scrollback cut or padded (term.xfxn tm_resize), the
+# toolkit passing WM_EV_RESIZE on (toolkit_window.xfxn), the terminal
+# following it (apps/terminal.xfxn), and the size told to the shell over the
+# control pipe (io.xfxn io_term_ctl_read, the shell's `size`).
+# Each sabotage removes one rule or one step, and the x test that covers it
+# must fail at the step named.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the grids' cells (toolkit.xfxn) ----
+
+[cells-not-moved]
+# a grid moved by another's growth loses its cells
+expect = x: toolkit: a text grid @ step 6123
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+            memcpy((&to[at]) as *u8, (&ui.cell[o.cells]) as *u8, o.cols * o.rows * 4);
+===
+>>>
+
+[cells-unbounded]
+# the grid that grows is not counted against TK_CELLS_MAX
+expect = x: toolkit: a text grid @ step 6119
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        j = j + 1;
+    }
+    if (total > TK_CELLS_MAX) { return E_NO_RESOURCES; }
+===
+        j = j + 1;
+    }
+>>>
+
+# ---- the emulator (term.xfxn) ----
+
+[no-drop]
+# rows lost below the cursor do not move the screen up
+expect = x: terminal: resized, and the size told @ step 7724
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if (t.row >= rows) { drop = t.row - rows + 1; }
+===
+>>>
+
+[drop-not-kept]
+# the lines that go off the top are not put in the scrollback
+expect = x: terminal: resized, and the size told @ step 7725
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        while (k < drop) {
+            tm_line(&hist[at * cols], cols, &t.scr[k * t.cols], t.cols);
+===
+        while (k < drop && k > drop) {
+            tm_line(&hist[at * cols], cols, &t.scr[k * t.cols], t.cols);
+>>>
+
+[view-kept]
+# a view scrolled back stays there through a resize
+expect = x: terminal: resized, and the size told @ step 7727
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    t.back = 0;
+    tm_show(t);
+    tm_cursor(t);
+    return 0;
+===
+    tm_show(t);
+    tm_cursor(t);
+    return 0;
+>>>
+
+[wrap-lost]
+# a wrap pending on a full line is no longer pending at the new edge
+expect = x: terminal: resized, and the size told @ step 7733
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if (t.col > cols) { t.col = cols; }     // a wrap pending at the new edge
+===
+    if (t.col >= cols) { t.col = cols - 1; }
+>>>
+
+# ---- the control pipe (io.xfxn) ----
+
+[ctl-one-record]
+# one record a call: an older size is taken for the newest
+expect = x: terminal: resized, and the size told @ step 7736
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+        n = n + 1;
+    }
+    return n;
+}
+===
+        n = n + 1;
+        return n;
+    }
+    return n;
+}
+>>>
+
+[ctl-any-kind]
+# a record of a kind it does not know is taken as a size
+expect = x: terminal: resized, and the size told @ step 7736
+narrow = yes
+edit = os/std/io.xfxn
+<<<
+        if (r.kind == TERM_CTL_SIZE && r.a > 0 && r.b > 0) { *cols = r.a; *rows = r.b; }
+===
+        if (r.a > 0 && r.b > 0) { *cols = r.a; *rows = r.b; }
+>>>
+
+# ---- the terminal, the whole way (apps/terminal.xfxn) ----
+
+[grid-not-followed]
+# the window is resized and the terminal's grid is not
+expect = x: terminal: the shell in a window @ step 7818
+narrow = yes
+edit = os/apps/terminal.xfxn
+<<<
+        if (ev.kind == TK_EV_RESIZE) { te_resize(ev.code, ev.value as u32); }
+===
+>>>
+
+[size-not-told]
+# the grid follows, and the shell is never told
+expect = x: terminal: the shell in a window @ step 7819
+narrow = yes
+edit = os/apps/terminal.xfxn
+<<<
+    if (tm_resize(&te_tm, cols, rows) == 0) { te_tell_size(); }
+===
+    tm_resize(&te_tm, cols, rows);
+>>>

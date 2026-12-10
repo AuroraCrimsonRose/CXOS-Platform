@@ -202,6 +202,28 @@ fn tk_win_open(tw: *tk_win, ui: *tk_ui, ep: i32, title: *u8, flags: u32) -> i32 
     return tk_win_flush(tw);
 }
 
+// The window and the ui become w x h device pixels (2.8b2b: a window opened
+// with WM_F_RESIZE, answering WM_EV_RESIZE): 0, or an error. A size the
+// server refuses leaves the window as it was. Everything is drawn again.
+fn tk_win_resize(tw: *tk_win, w: u32, h: u32) -> i32 {
+    let ow: u32 = tw.ui.canvas.width;
+    let oh: u32 = tw.ui.canvas.height;
+    // the canvas first: a commit copies from it into the window's buffer,
+    // which must never be the smaller
+    let rc: i32 = tk_size(tw.ui, w, h);
+    if (rc != 0) { return rc; }
+    rc = win_resize(&tw.w, w, h);
+    if (rc != 0) {
+        let back: i32 = tk_size(tw.ui, ow, oh);
+        if (back != 0) { return back; }
+        return rc;
+    }
+    tw.in_flight = 0;
+    ds_damage_init(&tw.last, w, h);
+    ds_damage_all(&tw.last);
+    return 0;
+}
+
 fn tk_win_close(tw: *tk_win) -> void {
     if (tw.open == 1) { win_close(&tw.w); tw.open = 0; }
     tk_free(tw.ui);
@@ -261,6 +283,16 @@ fn tk_win_next(tw: *tk_win, ev: *tk_event) -> void {
         else if (we.kind == WM_EV_FRAME) { tw.in_flight = 0; }
         else if (we.kind == WM_EV_CLOSE) { ev.kind = TK_EV_CLOSE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
         else if (we.kind == WM_EV_WAKE) { ev.kind = TK_EV_WAKE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
+        else if (we.kind == WM_EV_RESIZE) {
+            // a refusal keeps the size it had; a ui left with no canvas is the end
+            rc = tk_win_resize(tw, we.a as u32, we.b as u32);
+            if (rc != 0 && tw.ui.canvas.px == 0) {
+                ev.kind = TK_EV_GONE; ev.id = 0; ev.value = rc; ev.code = 0; return;
+            }
+            if (rc == 0) {
+                ev.kind = TK_EV_RESIZE; ev.id = 0; ev.code = we.a as u32; ev.value = we.b; return;
+            }
+        }
         else if (we.kind == WM_EV_KEY) {
             tk_key(tw.ui, we.a as u32, we.b as u32, we.c as u32);
             tk_win_clip(tw);

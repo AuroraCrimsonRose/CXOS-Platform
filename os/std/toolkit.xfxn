@@ -25,6 +25,7 @@ import "locale.xfxn";       // 2.8a4: message keys (CX_TOOLKIT.md §10)
 import "bidi.xfxn";
 import "utf8.xfxn";
 import "toolkit_font.xfxn";   // 2.8a′4: the font handle
+import "heap.xfxn";          // 2.8b2b: the text grids' cells
 
 const TK_NODES_MAX: u32 = 512;
 const TK_ARENA_BYTES: u32 = 12288;
@@ -135,6 +136,7 @@ const TK_EV_COMMAND: u32 = 6;       // value: a command ran (id: the widget, or 
 const TK_EV_DIALOG: u32 = 7;        // id: a dialog closed, value: the TK_DLG_* button that closed it
 const TK_EV_EXPAND: u32 = 8;        // id: a tree, code: its item, value: 1 opened, 0 closed
 const TK_EV_WAKE: u32 = 9;          // another thread woke the window (win_wake; toolkit_window.xfxn, 2.8b1)
+const TK_EV_RESIZE: u32 = 10;       // code, value: the window's new size, device pixels (toolkit_window.xfxn, 2.8b2b)
 // TK_EV_CHANGE also comes from a list, tree or table (value: the row, code:
 // the item's id) and from tabs (value: the page); TK_EV_ACTIVATE from a
 // row (Enter: id the item) and from a menu item without a command.
@@ -210,7 +212,7 @@ const TK_KEY_GAP: i32 = 24;         // a menu item's text to its key
 const TK_GRID_PAD: i32 = 4;
 const TK_TIP_MS: u64 = 700;         // hover this long for a tooltip (Serenity's)
 const TK_POPS_MAX: u32 = 4;         // open at once: a dialog and its menus
-const TK_CELLS_MAX: u32 = 4096;     // every text grid's cells together
+const TK_CELLS_MAX: u32 = 131072;   // every text grid's cells together (2.8b2b: on the heap, grown as asked)
 
 // The spacing scale: an app names a step, never a number of units.
 fn tk_sp(step: u32) -> i32 {
@@ -399,7 +401,7 @@ struct tk_ui {
     tip_y: i32,
     tip_w: i32,
     tip_h: i32,
-    cell: [4096]u32,        // TK_CELLS_MAX: the text grids' cells
+    cell: *u32,             // the text grids' cells, on the heap (2.8b2b; tk_free gives them back), or 0
     cell_n: u32,
     // 2.8a4
     loc: *lc_table,         // the locale's table, or 0
@@ -541,8 +543,12 @@ fn tk_init(ui: *tk_ui, scale: u32, font: *ds_font) -> void {
     tk_reset(ui);
 }
 
+// The canvas and the grids' cells go back. A ui made again (tk_init)
+// without this leaks its cells.
 fn tk_free(ui: *tk_ui) -> void {
     if (ui.canvas.px != 0) { ds_surface_free(&ui.canvas); ui.canvas.px = 0; }
+    if (ui.cell != (0 as *u32)) { free(ui.cell as usize); ui.cell = 0 as *u32; }
+    ui.cell_n = 0;
 }
 
 fn tk_id(ui: *tk_ui, i: u32) -> u32 {
@@ -1918,7 +1924,8 @@ fn tk_fit(ui: *tk_ui, w: *u32, h: *u32) -> void {
 
 // A canvas of w x h device pixels (a new one, the old freed): 0 or an error.
 fn tk_size(ui: *tk_ui, w: u32, h: u32) -> i32 {
-    tk_free(ui);
+    // the canvas alone: the grids keep their cells
+    if (ui.canvas.px != 0) { ds_surface_free(&ui.canvas); ui.canvas.px = 0; }
     let rc: i32 = ds_surface_new(&ui.canvas, w, h);
     if (rc != 0) { ui.canvas.px = 0; return rc; }
     ds_damage_init(&ui.damage, w, h);
@@ -5315,18 +5322,55 @@ fn tk_due(ui: *tk_ui) -> u32 {
 
 // ---- text grids ----
 
+// Room for grid i to have need cells: every other grid's cells copied,
+// packed, into a new block, and i's at its end (2.8b2b; a grid made
+// bigger once took new cells and left its old ones behind for good).
+// 0, or E_NO_RESOURCES (more than TK_CELLS_MAX in all, or no memory),
+// and then every grid is as it was.
+fn tk_cells_grow(ui: *tk_ui, i: u32, need: u32) -> i32 {
+    let total: u32 = need;
+    let j: u32 = 0;
+    while (j < ui.used) {
+        let o: *tk_node = &ui.node[j];
+        if (j != i && (o.flags & TK_F_USED) != 0 && o.kind == TK_TEXTGRID && o.rows > 0) {
+            total = total + o.cols * o.rows;
+        }
+        j = j + 1;
+    }
+    if (total > TK_CELLS_MAX) { return E_NO_RESOURCES; }
+    let p: usize = alloc(total * 4);
+    if (p == 0) { return E_NO_RESOURCES; }
+    let to: *u32 = p as *u32;
+    let at: u32 = 0;
+    j = 0;
+    while (j < ui.used) {
+        let o: *tk_node = &ui.node[j];
+        if (j != i && (o.flags & TK_F_USED) != 0 && o.kind == TK_TEXTGRID && o.rows > 0) {
+            memcpy((&to[at]) as *u8, (&ui.cell[o.cells]) as *u8, o.cols * o.rows * 4);
+            o.cells = at;
+            at = at + o.cols * o.rows;
+        }
+        j = j + 1;
+    }
+    ui.node[i].cells = at;
+    if (ui.cell != (0 as *u32)) { free(ui.cell as usize); }
+    ui.cell = to;
+    ui.cell_n = total;
+    return 0;
+}
+
 // A text grid of cols x rows cells, all blank, the cursor at the corner:
-// 0, E_INVALID_ARGS, or E_NO_RESOURCES (TK_CELLS_MAX between every grid).
-// A grid made smaller keeps its cells; one made bigger gets new ones.
+// 0, E_INVALID_ARGS, or E_NO_RESOURCES (TK_CELLS_MAX between every grid,
+// or no memory; the grid is then as it was). A grid made smaller keeps its
+// cells; one made bigger than it has ever been gets new ones.
 fn tk_grid_size(ui: *tk_ui, id: u32, cols: u32, rows: u32) -> i32 {
     let i: u32 = tk_index(ui, id);
     if (i == TK_NONE || ui.node[i].kind != TK_TEXTGRID || cols == 0 || rows == 0 || cols > 255 || rows > 255) { return E_INVALID_ARGS; }
     let n: *tk_node = &ui.node[i];
     let need: u32 = cols * rows;
     if (n.rows == 0 || n.cols * n.rows < need) {
-        if (ui.cell_n + need > TK_CELLS_MAX) { return E_NO_RESOURCES; }
-        n.cells = ui.cell_n;
-        ui.cell_n = ui.cell_n + need;
+        let rc: i32 = tk_cells_grow(ui, i, need);
+        if (rc != 0) { return rc; }
     }
     n.cols = cols;
     n.rows = rows;

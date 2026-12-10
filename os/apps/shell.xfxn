@@ -212,6 +212,14 @@ fn cmd_gui(arg: *u8) -> void {
 // The shell again, in a window: the terminal, under the display server (2.8b1).
 fn cmd_term(arg: *u8) -> void { cmd_gui("/System/Programs/terminal.xsex"); }
 
+// The terminal's size, as it last said over its control pipe (2.8b2b).
+fn cmd_size(arg: *u8) -> void {
+    let cols: u32 = 0;
+    let rows: u32 = 0;
+    if (io_term_size(&cols, &rows) == 0) { puts("size: not in a terminal\n"); return; }
+    print_u32(cols); puts(" columns, "); print_u32(rows); puts(" rows\n");
+}
+
 fn cmd_ver(arg: *u8) -> void {
     puts("CXK v5 - shell in X native, ");
     print_u32(cmd_n);
@@ -1055,6 +1063,7 @@ fn _start() -> void {
     register("math",   cmd_math,   "fixed-point demo");
     register("gui",    cmd_gui,    "start the display server: gui [client ...], the widget gallery by default");
     register("term",   cmd_term,   "the shell in a window, under the display server");
+    register("size",   cmd_size,   "the terminal's columns and rows");
     register("ver",    cmd_ver,    "version");
     register("ls",     cmd_ls,     "list a directory");
     register("cat",    cmd_cat,    "print a file");
@@ -1081,6 +1090,10 @@ fn _start() -> void {
     puts("CXK shell - type 'help'\n");
 
     while (1 == 1) {
+        // what the terminal said since (its size, 2.8b2b), so its pipe never fills
+        let tc: u32 = 0;
+        let tr: u32 = 0;
+        io_term_size(&tc, &tr);
         puts("cxk> ");
         let got: u32 = read_line(&line[0], sizeof line);
         // Lines from an input handle (`shell < script`, a test's pipe): the

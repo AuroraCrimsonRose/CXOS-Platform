@@ -97,6 +97,82 @@ fn tm_free(t: *tm_term) -> void {
     t.back = 0;
 }
 
+// A line of fc cells as one of tc: cut, or blanks after it.
+fn tm_line(to: *u32, tc: u32, from: *u32, fc: u32) -> void {
+    let k: u32 = fc;
+    if (k > tc) { k = tc; }
+    memcpy(to as *u8, from as *u8, k * 4);
+    if (tc > k) { memzero((&to[k]) as *u8, (tc - k) * 4); }
+}
+
+// The terminal becomes cols x rows (2.8b2b), its grid with it: 0, or an
+// error (tk_grid_size's, E_INVALID_ARGS, E_NO_RESOURCES), and then it is
+// as it was. Nothing is reflowed: each line, the scrollback's too, is cut
+// or padded to the new width, as xterm does. Rows lost below the cursor
+// take the lines at the top with them, into the scrollback; rows gained
+// are blank at the bottom. The view returns to the screen.
+fn tm_resize(t: *tm_term, cols: u32, rows: u32) -> i32 {
+    if (cols == 0 || rows == 0 || cols > 255 || rows > 255) { return E_INVALID_ARGS; }
+    if (cols == t.cols && rows == t.rows) { return 0; }
+    let drop: u32 = 0;
+    if (t.row >= rows) { drop = t.row - rows + 1; }
+    let p: usize = alloc(cols * rows * 4);
+    if (p == 0) { return E_NO_RESOURCES; }
+    let scr: *u32 = p as *u32;
+    memzero(scr as *u8, cols * rows * 4);
+    let hist: *u32 = 0 as *u32;
+    if (t.hist_cap > 0) {
+        p = alloc(t.hist_cap * cols * 4);
+        if (p == 0) { free(scr as usize); return E_NO_RESOURCES; }
+        hist = p as *u32;
+    }
+    let rc: i32 = tk_grid_size(t.ui, t.grid, cols, rows);
+    if (rc != 0) {
+        free(scr as usize);
+        if (hist != (0 as *u32)) { free(hist as usize); }
+        return rc;
+    }
+    // the scrollback, oldest first, then the screen's lines that go off its top
+    let at: u32 = 0;
+    let n: u32 = 0;
+    if (t.hist_cap > 0) {
+        let k: u32 = 0;
+        while (k < t.hist_n) {
+            let slot: u32 = (t.hist_at + t.hist_cap - t.hist_n + k) % t.hist_cap;
+            tm_line(&hist[k * cols], cols, &t.hist[slot * t.cols], t.cols);
+            k = k + 1;
+        }
+        at = t.hist_n % t.hist_cap;
+        n = t.hist_n;
+        k = 0;
+        while (k < drop) {
+            tm_line(&hist[at * cols], cols, &t.scr[k * t.cols], t.cols);
+            at = (at + 1) % t.hist_cap;
+            if (n < t.hist_cap) { n = n + 1; }
+            k = k + 1;
+        }
+    }
+    let r: u32 = 0;
+    while (r < rows && r + drop < t.rows) {
+        tm_line(&scr[r * cols], cols, &t.scr[(r + drop) * t.cols], t.cols);
+        r = r + 1;
+    }
+    free(t.scr as usize);
+    if (t.hist != (0 as *u32)) { free(t.hist as usize); }
+    t.scr = scr;
+    t.hist = hist;
+    t.hist_at = at;
+    t.hist_n = n;
+    t.cols = cols;
+    t.rows = rows;
+    t.row = t.row - drop;
+    if (t.col > cols) { t.col = cols; }     // a wrap pending at the new edge
+    t.back = 0;
+    tm_show(t);
+    tm_cursor(t);
+    return 0;
+}
+
 // The cells of the view's row v: a line of the scrollback for its first
 // `back` rows, the screen's after them.
 fn tm_view_row(t: *tm_term, v: u32) -> *u32 {

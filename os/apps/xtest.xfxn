@@ -3530,7 +3530,8 @@ fn gx_matches(ms: u64) -> u32 {
             let win: *wm_win = &wx.w.win[i];
             if (i != seen_win || win.commits != seen_commits) {
                 seen_win = i; seen_commits = win.commits;
-                if (win.w == gx_ui.canvas.width && win.h == gx_ui.canvas.height
+                // (nothing shown just after a resize, 2.8b2b)
+                if (win.cur != WM_NONE && win.w == gx_ui.canvas.width && win.h == gx_ui.canvas.height
                     && gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { return 1; }
             }
         }
@@ -3875,6 +3876,7 @@ fn tr_why(differs: i32) -> i32 {
     let i: u32 = gx_window();
     if (i == WM_NONE) { return 7808; }
     if (wx.w.win[i].w != gx_ui.canvas.width || wx.w.win[i].h != gx_ui.canvas.height) { return 7809; }
+    if (wx.w.win[i].cur == WM_NONE) { return 7808; }       // resized, and nothing shown since
     // what it shows instead (the replay is not needed after this): a blank
     // grid, nothing having come (7810), or its word that the shell or the
     // reader would not start (7811, 7812)
@@ -3893,16 +3895,28 @@ fn tr_why(differs: i32) -> i32 {
     return differs;
 }
 
+// The console font tr_window gave the server, given back. Its mapping is
+// left (the font's bits are not where it starts); the test ends soon after.
+fn tr_unfont() -> void {
+    if (wx.font.mem > 0) { handle_close(wx.font.mem); }
+    wx.font.mem = 0;
+    wx.font.bits = 0 as *u8;
+}
+
 // 7800: the terminal, a real program under the server, starts the shell and
 // shows its output, then a line typed into the window and what it printed,
 // exactly as the same bytes on a grid with no window are drawn
 fn tr_window(arg: u64) -> i32 {
     if (wx_up() != 0) { return 7800; }
     dsv_ui_load(&wx);
+    // the console font, given to the terminal as a real server gives it
+    // (2.8b2b): without one a grid draws no glyphs, and only the cursor
+    // could tell one output from another
+    if (ds_font_load(&wx.font, "/System/Fonts/console_16.xfnt") != 0) { wx_down(); return 7822; }
     let blob: [16]u8;
     let n: u32 = strcopy(&blob[0], "terminal", 16) + 1;
-    if (dsv_launch(&wx, dsv_terminal(), &blob[0], n) < 0) { wx_down(); return 7801; }
-    tk_init(&gx_ui, wx.scale, 0 as *ds_font);
+    if (dsv_launch(&wx, dsv_terminal(), &blob[0], n) < 0) { tr_unfont(); wx_down(); return 7801; }
+    tk_init(&gx_ui, wx.scale, &wx.font);
     if (gx_fonts() != 0) { wx_down(); return 7802; }
     let g: u32 = tk_add(&gx_ui, tk_root(&gx_ui), TK_TEXTGRID, 0 as *u8);
     if (g == TK_NONE || tr_on(&gx_ui, g, 80, 24, 2000) != 0) { tk_free(&gx_ui); gx_unfonts(); wx_down(); return 7803; }
@@ -3968,8 +3982,50 @@ fn tr_window(arg: u64) -> i32 {
         tk_paint(&gx_ui, &d);
         if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7815); }
     }
+    // 2.8b2b: resized, the terminal follows and the shell is told over the
+    // control pipe. Each ask is the event a drag of the corner sends
+    // (w_resize tests the drag): this screen is 320x240, and the window's
+    // corner is off it, where no pointer can go. First 18x9: lines cut, the
+    // top ones into the scrollback, and the shell says so. Then 19x100:
+    // rows padded, and the shell, told again, says that.
+    let cw: u32 = tk_char_w(&gx_ui);
+    let ch: u32 = tk_char_h(&gx_ui);
+    if (rc == 0) {
+        let wi: u32 = gx_window();
+        wm_push(&wx.w, wx.w.win[wi].client, WM_EV_RESIZE, wi, (w - 62 * cw) as i32, (h - 15 * ch) as i32, 0);
+        if (tk_size(&gx_ui, w - 62 * cw, h - 15 * ch) != 0 || tm_resize(&tr_t, 18, 9) != 0) { rc = 7817; }
+        else {
+            tk_paint(&gx_ui, &d);
+            if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7818); }
+        }
+    }
+    if (rc == 0) {
+        // the "e" typed above is still on the line: erased first
+        wm_key(&wx.w, KC_BACKSPACE, 8, 0);
+        tr_feed("\b \b");
+        tr_type("size");
+        tr_feed("size\n18 columns, 9 rows\ncxk> ");
+        tk_paint(&gx_ui, &d);
+        if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7819); }
+    }
+    if (rc == 0) {
+        let wi: u32 = gx_window();
+        wm_push(&wx.w, wx.w.win[wi].client, WM_EV_RESIZE, wi, (w - 61 * cw) as i32, (h + 76 * ch) as i32, 0);
+        if (tk_size(&gx_ui, w - 61 * cw, h + 76 * ch) != 0 || tm_resize(&tr_t, 19, 100) != 0) { rc = 7820; }
+        else {
+            tk_paint(&gx_ui, &d);
+            if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7821); }
+        }
+    }
+    if (rc == 0) {
+        tr_type("size");
+        tr_feed("size\n19 columns, 100 rows\ncxk> ");
+        tk_paint(&gx_ui, &d);
+        if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7823); }
+    }
     tk_free(&gx_ui);
     gx_unfonts();
+    tr_unfont();
     wx_down();
     return rc;
 }
@@ -4090,6 +4146,7 @@ fn all() -> void {
     test_run("terminal: bytes onto the grid",          tr_screen,                  30000);
     test_run("terminal: keys as bytes, Tab kept",      tr_keys,                    30000);
     test_run("terminal: the scrollback",               tr_scrollback,              30000);
+    test_run("terminal: resized, and the size told",   tr_resize,                  30000);
     test_run("terminal: the shell shows what is typed", tr_echo,                   120000);
     test_run("terminal: the shell in a window",        tr_window,                  300000);
 }

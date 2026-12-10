@@ -138,6 +138,54 @@ fn io_terminal() -> u32 {
     return 0;
 }
 
+// What a terminal says on its control pipe (2.8b2b): records of
+// TERM_CTL_BYTES, each written whole (under PIPE_ATOMIC), so a reader
+// never sees half of one. TERM_CTL_SIZE: a, b are its columns and rows,
+// sent when it starts and each time it is resized.
+const TERM_CTL_SIZE: u32 = 1;
+const TERM_CTL_BYTES: u32 = 16;
+
+struct term_ctl {
+    kind: u32,
+    a: u32,
+    b: u32,
+    reserved: u32
+}
+
+global io_term_cols: u32;           // as the terminal last said; 0 not yet
+global io_term_rows: u32;
+
+// Every record waiting on control pipe h, without blocking for more; a
+// size updates *cols and *rows. How many records were read.
+fn io_term_ctl_read(h: i32, cols: *u32, rows: *u32) -> u32 {
+    let n: u32 = 0;
+    let seen: u32 = 0;
+    while (object_wait(h, SIGNAL_PIPE_READABLE, 0, &seen) == 0) {
+        let r: term_ctl;
+        let got: u32 = 0;
+        while (got < TERM_CTL_BYTES) {
+            let p: *u8 = (&r) as *u8;
+            let k: i32 = file_read(h, &p[got], (TERM_CTL_BYTES - got) as u64);
+            if (k <= 0) { return n; }      // the terminal has gone
+            got = got + (k as u32);
+        }
+        if (r.kind == TERM_CTL_SIZE && r.a > 0 && r.b > 0) { *cols = r.a; *rows = r.b; }
+        n = n + 1;
+    }
+    return n;
+}
+
+// This program's terminal's size, as it last said, into *cols and *rows:
+// 1, or 0 if its input is no terminal or the terminal has not said.
+fn io_term_size(cols: *u32, rows: *u32) -> u32 {
+    if (io_terminal() == 0) { return 0; }
+    io_term_ctl_read(args_handle(ARGS_TERMINAL), &io_term_cols, &io_term_rows);
+    if (io_term_cols == 0) { return 0; }
+    *cols = io_term_cols;
+    *rows = io_term_rows;
+    return 1;
+}
+
 // return a key if one is waiting, else 0 - never blocks
 fn poll_key() -> i32 { return input_poll(); }
 

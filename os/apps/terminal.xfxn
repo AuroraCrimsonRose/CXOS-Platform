@@ -58,6 +58,38 @@ global te_n: u32;
 global te_ended: u32;       // the output has ended
 global te_out: i32;         // the shell's output's read end (the reader's)
 global te_ep: i32;          // the connection, for win_wake
+global te_ctl: i32;         // the control pipe's write end, or -1 (2.8b2b)
+global te_ox: u32;          // the window's pixels that are not the grid's cells
+global te_oy: u32;
+
+global te_owed: u32;        // a size not yet sent: the pipe had no room
+
+// The size to the shell, over the control pipe: one record, written whole.
+// Never blocks: the shell reads the pipe only at its prompt, so with no
+// room the size is owed, and the newest goes when there is.
+fn te_tell_size() -> void {
+    if (te_ctl < 0) { return; }
+    let seen: u32 = 0;
+    if (object_wait(te_ctl, SIGNAL_PIPE_WRITABLE, 0, &seen) != 0) { te_owed = 1; return; }
+    te_owed = 0;
+    let r: term_ctl;
+    memzero((&r) as *u8, sizeof r);
+    r.kind = TERM_CTL_SIZE; r.a = te_tm.cols; r.b = te_tm.rows;
+    file_write(te_ctl, (&r) as *u8, TERM_CTL_BYTES as u64);
+}
+
+// The window is now w x h device pixels: as many cells as fit, at least one.
+fn te_resize(w: u32, h: u32) -> void {
+    let cw: u32 = tk_char_w(&te_ui);
+    let ch: u32 = tk_char_h(&te_ui);
+    let cols: u32 = 1;
+    let rows: u32 = 1;
+    if (w > te_ox + cw) { cols = (w - te_ox) / cw; }
+    if (h > te_oy + ch) { rows = (h - te_oy) / ch; }
+    if (cols > 255) { cols = 255; }
+    if (rows > 255) { rows = 255; }
+    if (tm_resize(&te_tm, cols, rows) == 0) { te_tell_size(); }
+}
 
 // The reader: the shell's output, a buffer at a time, until it ends.
 fn te_reader(arg: u64) -> i32 {
@@ -158,13 +190,18 @@ fn _start() -> void {
     if (tm_init(&te_tm, &te_ui, te_grid, TE_COLS, TE_ROWS, TE_HIST) != 0) { exit(3); }
     tk_set_flags(&te_ui, te_grid, TK_F_KEYS, 0);
     tk_focus(&te_ui, te_grid);
-    if (tk_win_open(&te_win, &te_ui, ep, "Terminal", 0) != 0) { exit(4); }
+    te_ctl = 0 - 1;
+    if (tk_win_open(&te_win, &te_ui, ep, "Terminal", WM_F_RESIZE) != 0) { exit(4); }
+    // what of the window is not cells (the grid's padding, the root's), kept as resizes come
+    te_ox = te_win.w.width - te_tm.cols * tk_char_w(&te_ui);
+    te_oy = te_win.w.height - te_tm.rows * tk_char_h(&te_ui);
 
     // Without a shell the window says so and stays until it is closed.
     let keys: i32 = 0 - 1;
     let ctl: i32 = 0 - 1;
     let fail: i32 = 0;
     te_shell = te_start_shell(&keys, &te_out, &ctl);
+    if (te_shell > 0) { te_ctl = ctl; te_tell_size(); }
     if (te_shell < 0) {
         te_shell = 0;
         fail = 7;
@@ -181,6 +218,8 @@ fn _start() -> void {
         tk_win_next(&te_win, &ev);
         if (ev.kind == TK_EV_CLOSE) { te_end(fail); }
         if (ev.kind == TK_EV_GONE) { te_end(5); }
+        if (ev.kind == TK_EV_RESIZE) { te_resize(ev.code, ev.value as u32); }
+        if (te_owed == 1) { te_tell_size(); }
         // the output ended: the shell, and all it left running, are gone
         if (ev.kind == TK_EV_WAKE && te_take() == 1) { te_shell = 0; te_end(0); }
         // Shift and Page Up and the rest move the view over the scrollback;

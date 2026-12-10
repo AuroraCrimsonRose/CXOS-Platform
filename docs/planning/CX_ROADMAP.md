@@ -1653,10 +1653,14 @@ language work in `language/CX_X_PLAN.md`.
      the client answers with new buffers (`DS_OP_WINDOW_SIZE`,
      `win_resize`). wdemo is the first client. The server now composes at
      most one frame per 16 ms (the drag-redraw bug). The grip is not drawn,
-     and the left and top edges don't resize. **b2b2** the terminal: the
-     toolkit passes the size on, the grid follows it (`TK_CELLS_MAX` and
-     its bump allocator), no reflow (rows clipped or padded, as xterm
-     does), and the new size goes to the shell over the control pipe.
+     and the left and top edges don't resize. **b2b2 done** (2026-12-10)
+     the terminal: the toolkit passes the size on (`TK_EV_RESIZE`,
+     `tk_win_resize`); grid cells live on the heap, packed again when a
+     grid grows, up to 131072 (`tk_cells_grow`); the grid follows the
+     window with no reflow (`tm_resize`: lines cut or padded, as xterm
+     does; rows lost below the cursor take the top ones into the
+     scrollback); the size goes to the shell as a 16-byte record on the
+     control pipe (`io_term_ctl_read`, the shell's `size`). No reflow yet.
      **b3** the interrupt over the
      control pipe, then history.
    - **2.8c, the default session:** the executive starts displayd and a

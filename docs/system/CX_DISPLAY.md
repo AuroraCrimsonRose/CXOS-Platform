@@ -171,6 +171,18 @@ wakes when that frame is due. Before this, every batch of input composed,
 and a drag redrew its window several times a frame. Gaps: the grip is not
 drawn, and the left and top edges do not resize.
 
+A toolkit client sees a resize as `TK_EV_RESIZE`, after `tk_win_resize`
+has given the server new buffers and laid the ui out again. The terminal
+(2.8b2b2) fits as many cells as the window holds, at most 255 a side. It
+cuts or pads lines without reflowing them, as xterm does, and rows lost
+below the cursor take the top lines into the scrollback (`tm_resize`).
+It sends the new size to the shell as a 16-byte `term_ctl` record on the
+control pipe. The write never blocks: with no room the size is owed and
+sent later. The shell drains the pipe at each prompt
+(`io_term_ctl_read`), and `size` prints what it last heard. A text grid's
+cells are on the heap, packed again when one grows, at most
+`TK_CELLS_MAX` (131072) across a ui.
+
 Clients are started with `GRANT_CONSOLE` alone, except the terminal,
 `/System/Programs/terminal.xsex` by that path only, which is also given
 `GRANT_SPAWN` and `GRANT_DISK` (as far as the server holds them) to start
