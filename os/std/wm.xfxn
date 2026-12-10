@@ -304,11 +304,19 @@ fn wm_emit(w: *wm, win: *wm_win) -> void {
     sc_world_child(&wo, &root, ((win.x as i64) << 16) + win.dx.x + view, ((win.y as i64) << 16) + win.dy.x,
                    (wm_frame_w(win) as i64) << 15, (wm_frame_h(win) as i64) << 15,
                    sp_scale(&win.sa), &m[0], sp_alpha(&win.al), anim);
-    sc_put(w.comp, &win.frame, &wo, 0, 0, 0, 0 as *ds_rect);
+    // The frame's hole for the content is transparent, so the frame is opaque
+    // only when an opaque buffer fills that hole: then the frame hides its
+    // whole rectangle, and a window moved is drawn from its frame up, not
+    // from the desktop.
+    let opaque: u32 = 0;
+    if (win.cur != WM_NONE && (win.flags & WM_F_ALPHA) == 0) {
+        if (win.buf[win.cur].width >= win.w && win.buf[win.cur].height >= win.h) { opaque = 1; }
+    }
+    sc_put(w.comp, &win.frame, &wo, 0, 0, opaque, 0 as *ds_rect);
     let cx: i64 = (WM_EDGE as i64) << 16;
     let cy: i64 = (WM_TITLE_H as i64) << 16;
     if (win.cur != WM_NONE) {
-        let opaque: u32 = 1;
+        opaque = 1;
         if ((win.flags & WM_F_ALPHA) != 0) { opaque = 0; }
         sc_put(w.comp, &win.buf[win.cur], &wo, cx, cy, opaque, 0 as *ds_rect);
     }

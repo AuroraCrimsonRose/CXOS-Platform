@@ -13,8 +13,11 @@
 //                The one pixel format the protocol has (section 9);
 //                converted only when written to the screen.
 //   DAMAGE     - the rectangles that changed since the last frame, clipped to
-//                the screen, overlapping ones merged, collapsed to their
-//                bounding box when there are more than DS_DAMAGE_MAX.
+//                the screen, none overlapping: the newest kept whole and the
+//                older ones cut to what lies outside it (so a window's new
+//                place is one rectangle its own frame can hide), collapsed
+//                to their bounding box when there would be more than
+//                DS_DAMAGE_MAX.
 //   COMPOSITOR - layers bottom to top, each a surface at a position, opaque or
 //                blended (source-over, premultiplied). It redraws only the
 //                damage, into a back buffer in RAM, starting at the topmost
@@ -74,12 +77,17 @@ fn ds_rect_and(out: *ds_rect, a: *ds_rect, b: *ds_rect) -> u32 {
     return 1;
 }
 
-// Do a and b overlap or share an edge? Touching ones merge too: their union
-// wastes nothing.
-fn ds_rect_meets(a: *ds_rect, b: *ds_rect) -> u32 {
-    if (a.x + a.w < b.x || b.x + b.w < a.x) { return 0; }
-    if (a.y + a.h < b.y || b.y + b.h < a.y) { return 0; }
-    return 1;
+// What of a lies outside b, as out[0..]: how many (at most 4, none
+// overlapping): the bands above and below b's overlap, then beside it.
+fn ds_rect_cut(out: *ds_rect, a: *ds_rect, b: *ds_rect) -> u32 {
+    let o: ds_rect;
+    if (ds_rect_and(&o, a, b) == 0) { ds_rect_set(&out[0], a.x, a.y, a.w, a.h); return 1; }
+    let k: u32 = 0;
+    if (o.y > a.y) { ds_rect_set(&out[k], a.x, a.y, a.w, o.y - a.y); k = k + 1; }
+    if (o.y + o.h < a.y + a.h) { ds_rect_set(&out[k], a.x, o.y + o.h, a.w, (a.y + a.h) - (o.y + o.h)); k = k + 1; }
+    if (o.x > a.x) { ds_rect_set(&out[k], a.x, o.y, o.x - a.x, o.h); k = k + 1; }
+    if (o.x + o.w < a.x + a.w) { ds_rect_set(&out[k], o.x + o.w, o.y, (a.x + a.w) - (o.x + o.w), o.h); k = k + 1; }
+    return k;
 }
 
 // a becomes the smallest rectangle holding a and b.
@@ -100,13 +108,13 @@ fn ds_rect_holds(a: *ds_rect, b: *ds_rect) -> u32 {
 
 // ---- damage ----
 
-const DS_DAMAGE_MAX: u32 = 8;
+const DS_DAMAGE_MAX: u32 = 32;
 
 struct ds_damage {
     n: u32,
     width: u32,         // the screen's: every rectangle is clipped to it
     height: u32,
-    r: [8]ds_rect       // DS_DAMAGE_MAX; no two overlap or touch
+    r: [32]ds_rect      // DS_DAMAGE_MAX; no two overlap
 }
 
 fn ds_damage_init(d: *ds_damage, width: u32, height: u32) -> void {
@@ -122,44 +130,40 @@ fn ds_damage_all(d: *ds_damage) -> void {
     if (d.width == 0 || d.height == 0) { d.n = 0; }
 }
 
-// Remove entry i, keeping the rest in order.
-fn ds_damage_drop(d: *ds_damage, i: u32) -> void {
-    while (i + 1 < d.n) {
-        ds_rect_set(&d.r[i], d.r[i + 1].x, d.r[i + 1].y, d.r[i + 1].w, d.r[i + 1].h);
-        i = i + 1;
-    }
-    d.n = d.n - 1;
-}
-
 // Add a changed rectangle. Clipped to the screen; one already covered adds
-// nothing; one that meets others swallows them, again and again until it
-// meets none; past DS_DAMAGE_MAX everything becomes one bounding box.
+// nothing; otherwise it is kept whole and every older one is cut to what lies
+// outside it. Merging them into a bounding box instead made a moved window's
+// old and new places one box that no layer hides, so all of it was drawn from
+// the desktop up (Serenity's DisjointIntRectSet shatters the same way). When
+// there would be more than DS_DAMAGE_MAX, everything becomes one bounding box.
 fn ds_damage_add(d: *ds_damage, x: u32, y: u32, w: u32, h: u32) -> void {
     let nr: ds_rect;
     ds_rect_set(&nr, x, y, w, h);
     if (ds_rect_clip(&nr, d.width, d.height) == 0) { return; }
-    let merged: u32 = 1;
-    while (merged == 1) {
-        merged = 0;
-        let i: u32 = 0;
-        while (i < d.n) {
-            if (ds_rect_holds(&d.r[i], &nr) == 1) { return; }
-            if (ds_rect_meets(&d.r[i], &nr) == 1) {
-                ds_rect_grow(&nr, &d.r[i]);
-                ds_damage_drop(d, i);
-                merged = 1;
-            } else {
-                i = i + 1;
-            }
-        }
+    let i: u32 = 0;
+    while (i < d.n) {
+        if (ds_rect_holds(&d.r[i], &nr) == 1) { return; }
+        i = i + 1;
     }
-    if (d.n == DS_DAMAGE_MAX) {
-        let i: u32 = 0;
+    let keep: [35]ds_rect;      // DS_DAMAGE_MAX + 3: one cut past the limit
+    let m: u32 = 0;
+    i = 0;
+    while (i < d.n && m < DS_DAMAGE_MAX) {
+        let k: u32 = ds_rect_cut(&keep[m], &d.r[i], &nr);
+        m = m + k;
+        i = i + 1;
+    }
+    if (i < d.n || m >= DS_DAMAGE_MAX) {
+        i = 0;
         while (i < d.n) { ds_rect_grow(&nr, &d.r[i]); i = i + 1; }
-        d.n = 0;
+        ds_rect_set(&d.r[0], nr.x, nr.y, nr.w, nr.h);
+        d.n = 1;
+        return;
     }
-    ds_rect_set(&d.r[d.n], nr.x, nr.y, nr.w, nr.h);
-    d.n = d.n + 1;
+    i = 0;
+    while (i < m) { ds_rect_set(&d.r[i], keep[i].x, keep[i].y, keep[i].w, keep[i].h); i = i + 1; }
+    ds_rect_set(&d.r[m], nr.x, nr.y, nr.w, nr.h);
+    d.n = m + 1;
 }
 
 // Pixels the damage covers (no two of its rectangles overlap).
@@ -575,8 +579,9 @@ fn ds_layer_hides(c: *ds_comp, i: u32, r: *ds_rect) -> u32 {
 }
 
 // One damaged rectangle into the back buffer: from the topmost layer that
-// hides it whole (none: from transparent black), up.
-fn ds_compose_rect(c: *ds_comp, r: *ds_rect) -> void {
+// hides it whole (none: from transparent black), up. The layer pixels drawn.
+fn ds_compose_rect(c: *ds_comp, r: *ds_rect) -> u64 {
+    let n: u64 = 0;
     let first: u32 = 0;
     let k: u32 = c.n;
     while (k > 0) {
@@ -588,16 +593,31 @@ fn ds_compose_rect(c: *ds_comp, r: *ds_rect) -> void {
     }
     let i: u32 = first;
     while (i < c.n) {
-        if (c.l[i].visible == 1) { ds_draw(&c.back, &c.l[i], r); }
+        if (c.l[i].visible == 1) {
+            ds_draw(&c.back, &c.l[i], r);
+            let e: ds_rect;
+            let o: ds_rect;
+            if (ds_extent(&c.l[i], c.back.width, c.back.height, &e) == 1) {
+                if (ds_rect_and(&o, &e, r) == 1) { n = n + (o.w as u64) * (o.h as u64); }
+            }
+        }
         i = i + 1;
     }
+    return n;
 }
 
 // Every damaged rectangle into the back buffer. The damage stays, for
-// ds_present; clear it after.
-fn ds_compose(c: *ds_comp) -> void {
+// ds_present; clear it after. The layer pixels drawn, every layer's counted:
+// what the frame cost, overdraw included.
+fn ds_compose(c: *ds_comp) -> u64 {
+    let n: u64 = 0;
     let i: u32 = 0;
-    while (i < c.damage.n) { ds_compose_rect(c, &c.damage.r[i]); i = i + 1; }
+    while (i < c.damage.n) {
+        let k: u64 = ds_compose_rect(c, &c.damage.r[i]);
+        n = n + k;
+        i = i + 1;
+    }
+    return n;
 }
 
 // ---- screens ----

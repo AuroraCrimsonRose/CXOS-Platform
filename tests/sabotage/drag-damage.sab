@@ -1,0 +1,56 @@
+# Dragging a window redraws only what it must. Damage is kept as rectangles
+# that never overlap: the newest whole, the older ones cut to what lies
+# outside it (std/display.xfxn ds_damage_add, ds_rect_cut), so a moved
+# window's new place is one rectangle; and a frame whose hole an opaque
+# buffer fills is an opaque layer (std/wm.xfxn wm_emit), so that rectangle
+# is drawn from the frame up. Before, the old and new places merged into
+# one box no layer hid, drawn from the desktop up every frame of a drag.
+# Tests: xtest.xfxn d_damage 61-69, w_drag_cost 170-175.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[frame-not-opaque]
+# the frame never hides what is under it
+expect = x: windows: a drag draws from the frame up @ step 173
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    sc_put(w.comp, &win.frame, &wo, 0, 0, opaque, 0 as *ds_rect);
+===
+    sc_put(w.comp, &win.frame, &wo, 0, 0, 0, 0 as *ds_rect);
+>>>
+
+[damage-boxed]
+# every rectangle added joins the rest in one bounding box, as merging did
+expect = x: display: damage clipped, apart, bounded @ step 61
+expect = x: windows: a drag draws from the frame up @ step 173
+narrow = yes
+edit = os/std/display.xfxn
+<<<
+    if (i < d.n || m >= DS_DAMAGE_MAX) {
+===
+    if (d.n > 0) {
+>>>
+
+[cut-keeps-all]
+# an older rectangle is kept whole, overlapping the new one
+expect = x: display: damage clipped, apart, bounded @ step 61
+narrow = yes
+edit = os/std/display.xfxn
+<<<
+    if (ds_rect_and(&o, a, b) == 0) { ds_rect_set(&out[0], a.x, a.y, a.w, a.h); return 1; }
+===
+    if (ds_rect_and(&o, a, b) == 0 || 1 == 1) { ds_rect_set(&out[0], a.x, a.y, a.w, a.h); return 1; }
+>>>
+
+[no-collapse]
+# a full set of rectangles takes one more instead of collapsing: written
+# past the array, the test's process faults before step 67 can say so
+expect = x: display: damage clipped, apart, bounded @ faulted
+expect = x tests: the runner ran cleanly @ step 3
+narrow = yes
+edit = os/std/display.xfxn
+<<<
+    if (i < d.n || m >= DS_DAMAGE_MAX) {
+===
+    if (i < d.n || m > DS_DAMAGE_MAX) {
+>>>

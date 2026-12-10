@@ -703,7 +703,8 @@ fn m_stack_zeroed(arg: u64) -> i32 {
 
 // ---- the display server's renderer (std/display.xfxn, roadmap 2.3) ----
 
-// 60-67: damage is clipped, merged and collapsed, and counts its area
+// 60-69: damage is clipped, kept apart (the newest whole, the older cut
+// round it) and collapsed, and counts its area
 fn dsx_find(d: *ds_damage, x: u32, y: u32, w: u32, h: u32) -> u32 {
     let i: u32 = 0;
     while (i < d.n) {
@@ -721,28 +722,47 @@ fn d_damage(arg: u64) -> i32 {
     if (d.n != 1 || dsx_find(&d, 10, 10, 10, 10) == 0) { return 60; }
     ds_damage_add(&d, 80, 80, 5, 5);                      // apart
     ds_damage_add(&d, 15, 15, 10, 10);                    // overlaps the first
-    if (d.n != 2 || dsx_find(&d, 10, 10, 15, 15) == 0 || dsx_find(&d, 80, 80, 5, 5) == 0) { return 61; }
+    // the new one whole; of the first, the band above it and the part beside
+    if (d.n != 4 || dsx_find(&d, 15, 15, 10, 10) == 0 || dsx_find(&d, 80, 80, 5, 5) == 0) { return 61; }
+    if (dsx_find(&d, 10, 10, 10, 5) == 0 || dsx_find(&d, 10, 15, 5, 5) == 0) { return 61; }
     ds_damage_add(&d, 95, 95, 20, 20);                    // clipped to the screen
     ds_damage_add(&d, 200, 0, 5, 5);                      // off it
     ds_damage_add(&d, 0, 0, 0, 5);                        // empty
-    if (d.n != 3 || dsx_find(&d, 95, 95, 5, 5) == 0) { return 62; }
-    if (ds_damage_area(&d) != 225 + 25 + 25) { return 63; }
-    // one that meets two swallows both
+    if (d.n != 5 || dsx_find(&d, 95, 95, 5, 5) == 0) { return 62; }
+    if (ds_damage_area(&d) != 175 + 25 + 25) { return 63; }
+    // one across two: it whole, each of them cut round it
     ds_damage_init(&d, 100, 100);
     ds_damage_add(&d, 0, 0, 10, 10);
     ds_damage_add(&d, 20, 0, 10, 10);
     ds_damage_add(&d, 5, 0, 20, 5);
-    if (d.n != 1 || dsx_find(&d, 0, 0, 30, 10) == 0) { return 64; }
-    // touching edges merge: nothing is wasted
-    ds_damage_add(&d, 30, 0, 5, 10);
-    if (d.n != 1 || dsx_find(&d, 0, 0, 35, 10) == 0) { return 65; }
-    // past DS_DAMAGE_MAX, one bounding box
+    if (d.n != 5 || dsx_find(&d, 5, 0, 20, 5) == 0) { return 64; }
+    if (dsx_find(&d, 0, 5, 10, 5) == 0 || dsx_find(&d, 0, 0, 5, 5) == 0) { return 64; }
+    if (dsx_find(&d, 20, 5, 10, 5) == 0 || dsx_find(&d, 25, 0, 5, 5) == 0) { return 64; }
+    if (ds_damage_area(&d) != 250) { return 64; }
+    // touching edges stay apart: a strip beside a window is not the window
     ds_damage_init(&d, 100, 100);
+    ds_damage_add(&d, 0, 0, 10, 10);
+    ds_damage_add(&d, 10, 0, 10, 10);
+    if (d.n != 2) { return 65; }
+    // past DS_DAMAGE_MAX, one bounding box
+    ds_damage_init(&d, 400, 100);
     let i: u32 = 0;
     while (i < DS_DAMAGE_MAX) { ds_damage_add(&d, i * 12, 0, 10, 10); i = i + 1; }
     if (d.n != DS_DAMAGE_MAX) { return 66; }
     ds_damage_add(&d, 0, 50, 10, 10);
-    if (d.n != 1 || dsx_find(&d, 0, 0, 94, 60) == 0) { return 67; }
+    if (d.n != 1 || dsx_find(&d, 0, 0, (DS_DAMAGE_MAX - 1) * 12 + 10, 60) == 0) { return 67; }
+    // a window moved: where it is, whole, and the strip it left
+    ds_damage_init(&d, 100, 100);
+    ds_damage_add(&d, 10, 10, 40, 30);
+    ds_damage_add(&d, 14, 12, 40, 30);
+    if (d.n != 3 || dsx_find(&d, 14, 12, 40, 30) == 0) { return 68; }
+    if (dsx_find(&d, 10, 10, 40, 2) == 0 || dsx_find(&d, 10, 12, 4, 28) == 0) { return 68; }
+    // a cut that would pass DS_DAMAGE_MAX collapses too, and loses nothing
+    ds_damage_init(&d, 400, 100);
+    i = 0;
+    while (i < DS_DAMAGE_MAX - 1) { ds_damage_add(&d, i * 12, 20, 10, 10); i = i + 1; }
+    ds_damage_add(&d, 2, 22, 30, 4);                      // the first three cut into eight
+    if (d.n != 1 || dsx_find(&d, 0, 20, (DS_DAMAGE_MAX - 2) * 12 + 10, 10) == 0) { return 69; }
     return 0;
 }
 
@@ -871,9 +891,10 @@ fn d_damage_only(arg: u64) -> i32 {
     while (i < sc.size / 4) { p[i] = 0xA5A5A5A5; i = i + 1; }
     ds_layer_move(&c, 1, 8, 24);                           // the square, left and down
     let rc: i32 = 0;
-    if (c.damage.n != 1 || dsx_find(&c.damage, 8, 16, 32, 24) == 0) { rc = 91; }
+    // where it was and where it is, which touch: two squares, not their box
+    if (c.damage.n != 2 || dsx_find(&c.damage, 24, 16, 16, 16) == 0 || dsx_find(&c.damage, 8, 24, 16, 16) == 0) { rc = 91; }
     ds_compose(&c);
-    if (rc == 0 && ds_present(&c, &sc) != 32 * 24) { rc = 92; }
+    if (rc == 0 && ds_present(&c, &sc) != 2 * 16 * 16) { rc = 92; }
     let poison: u32 = 0;
     let y: u32 = 0;
     while (y < 48) {
@@ -881,7 +902,7 @@ fn d_damage_only(arg: u64) -> i32 {
         while (x < 64) { if (ds_screen_pixel(&sc, x, y) == 0xA5A5A5A5) { poison = poison + 1; } x = x + 1; }
         y = y + 1;
     }
-    if (rc == 0 && poison != 64 * 48 - 32 * 24) { rc = 93; }
+    if (rc == 0 && poison != 64 * 48 - 2 * 16 * 16) { rc = 93; }
     if (rc == 0 && (ds_screen_pixel(&sc, 10, 26) != 0x0099334C || ds_screen_pixel(&sc, 30, 20) != 0x00336699)) { rc = 94; }
     // a rectangle inside the half-transparent square is composed from the
     // opaque desktop under it, not from the square: once, not blended twice
@@ -1243,6 +1264,34 @@ fn w_drag(arg: u64) -> i32 {
     wm_pointer(&wx.w, 2, 1, 1);
     wm_pointer(&wx.w, 2, 1, 0);
     if (wx.w.win[b].x != 0 || wx.w.win[b].y != 0) { return 167; }
+    wx_down();
+    return 0;
+}
+
+// 170: a window dragged a pixel is drawn from its frame up: its new place
+// costs its frame and its content once each, and only the strip it left is
+// drawn from the desktop. (Merged into one box, all of it was drawn from the
+// desktop up, A between: twice this.)
+fn w_drag_cost(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 170; }
+    let a: u32; let b: u32; let ca: u32; let cb: u32;
+    if (wx_two(&a, &b, &ca, &cb) != 0) { return 171; }
+    wm_pointer(&wx.w, 60, 54, 1);       // B's title bar
+    wx_draw();                          // the press, drawn
+    wm_pointer(&wx.w, 61, 54, 1);
+    if (wx.w.win[b].x != 53 || wx.w.win[b].y != 52) { return 172; }
+    let fw: u64 = (100 + 2 * WM_EDGE) as u64;
+    let fh: u64 = (60 + WM_TITLE_H + WM_EDGE) as u64;
+    let pointer: u64 = (wx.cursor.width as u64) * (wx.cursor.height as u64);
+    let cost: u64 = ds_compose(&wx.comp);
+    ds_present(&wx.comp, &wx.screen);
+    wm_frames_done(&wx.w);
+    // frame and content once; a strip a pixel wide through desktop, A's
+    // frame and A's content; the pointer where it was and is
+    if (cost > fw * fh + 100 * 60 + 3 * fh + 2 * pointer) { return 173; }
+    if (wx_at(52, 80) != 0xAA0000) { return 174; }       // A, where B's edge was
+    if (wx_at(55, 80) != 0x00BB00) { return 175; }       // B, where it is
+    wm_pointer(&wx.w, 61, 54, 0);
     wx_down();
     return 0;
 }
@@ -2549,7 +2598,8 @@ fn a_draw_body() -> i32 {
     l = ax_layer(0 - 4, 0);
     ds_damage_clear(&ax_c.damage);
     ds_layer_move(&ax_c, 1, 4, 0);
-    if (ax_c.damage.n != 1 || ds_damage_area(&ax_c.damage) != 96) { return 425; }
+    // (where it went whole, and the strip it left)
+    if (ax_c.damage.n != 2 || ds_damage_area(&ax_c.damage) != 96) { return 425; }
     // half faded: 0xFF0000FF at 128 is 0x80000080, over the desktop 0x081098
     l = ax_layer(10, 10);
     l.alpha = 128;
@@ -4294,7 +4344,7 @@ fn all() -> void {
     test_run("limits: a process's handles",            l_handles,                  60000);
     test_run("random: random_read",                    r_read,                     30000);
     test_run("memory: a new process's stack is zeroed", m_stack_zeroed,            30000);
-    test_run("display: damage clipped, merged, bounded", d_damage,                  30000);
+    test_run("display: damage clipped, apart, bounded", d_damage,                   30000);
     test_run("display: source-over, premultiplied",    d_blend,                    30000);
     test_run("display: reference frames, both formats", d_frames,                  60000);
     test_run("display: only the damage is presented",  d_damage_only,              60000);
@@ -4317,6 +4367,7 @@ fn all() -> void {
     test_run("windows: the clipboard needs a press",   w_clipboard,                30000);
     test_run("windows: the pointer, held by a press",  w_pointer,                  30000);
     test_run("windows: a title bar drags",             w_drag,                     30000);
+    test_run("windows: a drag draws from the frame up", w_drag_cost,               30000);
     test_run("windows: a corner or an edge resizes",   w_resize,                   30000);
     test_run("windows: a frame a tick, damage kept",   w_pace,                     30000);
     test_run("windows: resized through the protocol",  w_resize_ipc,               120000);
