@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// One past the most negative i128: no signed type holds it.
+fn main() -> i32 {
+    let a: i128 = -170141183460469231731687303715884105729;
+    if (a < 0) { return 0; }
+    return 1;
+}

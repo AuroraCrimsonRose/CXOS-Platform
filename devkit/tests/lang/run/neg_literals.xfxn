@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// A literal negated directly is signed: the narrowest signed type that holds
+// it. Typed as its magnitude, each of these was a u32 and came out wrong.
+// The operands are globals so the arithmetic happens at run time, not in the
+// constant folder.
+global gx: i64 = 8589934590;                    // 2 * 4294967295
+global gw: i64 = 0;
+global gy: i32 = 5;
+global gq: i64 = 3;
+fn main() -> i32 {
+    if (gx / -4294967295 != -2) { return 1; }   // was gx / 1
+    let w: i64 = gw + -2147483648;              // was +2^31 beside an i64
+    if (w >= 0) { return 2; }
+    if (w != -2147483647 - 1) { return 3; }
+    if (!(gy >= -2147483648)) { return 4; }     // was an unsigned compare
+    let z: i32 = -2147483648;
+    if (z >= 0) { return 5; }
+    let big: i64 = gw + -9223372036854775808;   // the most negative i64
+    if (big >= 0) { return 6; }
+    if (big + 9223372036854775807 != -1) { return 7; }
+    if (gq * -4294967296 != -12884901888) { return 8; }
+    return 0;
+}

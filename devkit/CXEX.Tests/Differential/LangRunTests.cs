@@ -26,6 +26,7 @@ public class LangRunTests
     private static readonly Dictionary<string, string[]> Expected = new()
     {
         ["narrow.xfxn"] = new[] { "narrowing needs a cast: `as u32`" },
+        ["neg_too_wide.xfxn"] = new[] { "-170141183460469231731687303715884105729 does not fit in i128" },
         ["shift_width.xfxn"] = new[] { "shift of 100 is outside 0..31", "shift of 40 is outside 0..31" },
         ["suffix_range.xfxn"] = new[] { "256 does not fit in u8", "128 does not fit in i8", "129 does not fit in i8" },
         ["array_param.xfxn"] = new[] { "is an array; pass a pointer" },

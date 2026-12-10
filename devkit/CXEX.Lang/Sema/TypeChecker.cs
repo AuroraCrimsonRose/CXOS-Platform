@@ -707,6 +707,20 @@ public sealed class TypeChecker
                         _diag.Error($"{sl.Value} does not fit in {sk.ToString().ToLowerInvariant()}", sl.Span);
                     return Set(e, new PrimType(sk));
                 }
+            /* A literal negated directly is a signed number, so it types as
+               the narrowest SIGNED type that holds its negative. Typed as its
+               magnitude, -2147483648 was a u32 (+2^31 beside an i64, an
+               unsigned compare beside an i32) and -4294967295 a u32 that
+               negated to 1. Past -2^127 nothing holds it. */
+            case IntLit nl when ReferenceEquals(nl, _negatedLiteral):
+                if (nl.Value > (UInt128.One << 127))
+                {
+                    _diag.Error($"-{nl.Value} does not fit in i128", nl.Span);
+                    return Set(e, new PrimType(PrimKind.I128));
+                }
+                return Set(e, nl.Value <= (UInt128)int.MaxValue + 1 ? I32
+                            : nl.Value <= (UInt128)long.MaxValue + 1 ? new PrimType(PrimKind.I64)
+                            : new PrimType(PrimKind.I128));
             case IntLit il:
                 return Set(e, il.Value <= int.MaxValue ? I32
                             : il.Value <= uint.MaxValue ? U32

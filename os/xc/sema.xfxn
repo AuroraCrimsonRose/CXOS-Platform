@@ -1602,6 +1602,16 @@ fn check_expr(s: *sema, e: u32) -> u32 {
                 return set_ty(s, e, mk_prim(s, sk));
             }
             let v: u128 = x.value;
+            // negated directly: the narrowest signed type that holds -v
+            if (e == s.neg_lit) {
+                if (v > ((1 as u128) << 127)) {
+                    eb(s); es(s, "-"); dg_u128(s.dg, v); es(s, " does not fit in i128"); ee(s, e);
+                    return set_ty(s, e, mk_prim(s, PRIM_I128));
+                }
+                if (v <= 0x80000000) { return set_ty(s, e, s.t_i32); }
+                if (v <= 0x8000000000000000u128) { return set_ty(s, e, mk_prim(s, PRIM_I64)); }
+                return set_ty(s, e, mk_prim(s, PRIM_I128));
+            }
             if (v <= 0x7FFFFFFF) { return set_ty(s, e, s.t_i32); }
             if (v <= 0xFFFFFFFF) { return set_ty(s, e, s.t_u32); }
             if (v <= 0xFFFFFFFFFFFFFFFFu128) { return set_ty(s, e, mk_prim(s, PRIM_U64)); }
