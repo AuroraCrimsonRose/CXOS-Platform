@@ -1719,7 +1719,9 @@ language work in `language/CX_X_PLAN.md`.
      (2.8a4's locale and input methods), **Time and date**, **Apps** (each
      app's grants and always-on-top, from 2.8c), **Security** (the trusted
      signers in `/System/KeyVault`, read-only until Phase 3 says who may
-     change them), **About** (the system monitor's "copy system info").
+     change them), **About** (the system monitor's "copy system info", and the licences:
+     every `THIRD-PARTY-NOTICES.md` entry with its full text, OFL-1.1 for the
+     fonts among them, shipped in the image; Aurora, 2026-12-10).
      Sound, network and users join with their services. Storage: one
      settings file per area written as `setcheck` writes (durable, only
      when asked), moved into Phase 3's layered settings without changing

@@ -660,8 +660,9 @@ the accent to 3:1 against the track (1.4.11). Light and dark are held to
 4.5:1 for text, muted text and the accent's text, and 3:1 for the ring.
 **Not held, found here:** light and dark's border (1.53 and 1.92:1) and
 track (1.31 and 1.69:1) are under 1.4.11's 3:1, so a check box's outline
-and a slider's track are faint in both. Darker ones change the look: a
-design call, left for Aurora; high contrast is the answer until then. The
+and a slider's track are faint in both. **Decided** (Aurora, 2026-12-10):
+light and dark meet WCAG's ratios like high contrast, border and track
+included, held by the same check; not yet done. The
 setting is per ui until Settings has a page (2.8c); the theme follows it
 then.
 
