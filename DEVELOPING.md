@@ -41,7 +41,9 @@ cxk verify-boot dist/CXK_x86_64/images/cxk_x86_64.img --full -t 300
 ```
 
 `verify-boot` exits 0 PASS, 1 FAIL, 2 INCONCLUSIVE. `--full` also requires
-the executive's banner and the shell's `cxk> ` prompt from ring 3. The serial
+the executive's banner and the default session's witness from ring 3: the
+terminal's line that its shell prompted (`docs/system/CX_DISPLAY.md` §6,
+the default session). The serial
 log is next to the image (`<img>.serial.log`); `--json` gives every test's
 result and guest time. The README's command table lists the other boots
 (`--smp 1`, `--cpu max`, Hyper-V, USB, crash logs).

@@ -86,11 +86,14 @@ static void executive_main(void) {
        to devices itself (kernel/CX_DRIVERS.md sec. 3). GRANT_INSPECT
        goes the same way (`run +inspect`, the Process Manager). */
     sa.caps = GRANT_OS_BASELINE | GRANT_DRIVER | GRANT_INSPECT;
-    /* No arguments for the shell - but say so rather than leaving the fields
-       as whatever was on the stack. The kernel validates args against
-       args_len, so a stale pointer here is a spawn that fails with E_BAD_ADDRESS
-       and a machine that boots to nothing. */
-    sa.args = 0; sa.args_len = 0;
+    /* `--session` (2.8c1): the shell starts the default session, displayd
+       and a terminal, and is the console's fallback when it cannot start or
+       ends. argv[0], then the flag, each NUL-terminated (spawn_args.args);
+       the length counts both NULs. The kernel validates args against
+       args_len, so a stale pointer or length here is a spawn that fails with
+       E_BAD_ADDRESS and a machine that boots to nothing. */
+    static const char shell_args[] = "shell\0--session";
+    sa.args = UADDR(shell_args); sa.args_len = sizeof shell_args;
     sa.job = 0;                    /* its own job: the kernel's */
     sa.handles = 0; sa.handle_count = 0;   /* none named: it holds only its broker */
     int shell = sys_exec_path("/System/Programs/shell.xsex", &sa);   /* a process handle; it closes when this exits */

@@ -1,0 +1,60 @@
+# 2.8c1: the default session. The executive starts the shell with
+# --session (executive.c); the shell starts displayd --session and the
+# terminal, and is the console's when that ends (shell.xfxn shell_session);
+# displayd tells the terminal (dd_launch); the terminal says on the console
+# when its shell has prompted, or that it has none (terminal.xfxn
+# te_witness). verify-boot --full wants the witness after "executive
+# started" and fails on the shell's "session: ended" and the terminal's "no
+# shell" (BootVerifier.cs; the verdicts themselves: BootVerdictTests).
+# Every one is a full-boot check: booted alone, never narrowed.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[executive-no-session]
+# the executive passes argv[0] alone: the console shell, no session
+expect = full @ the session's shell has not prompted
+edit = os/executive/executive.c
+<<<
+    sa.args = UADDR(shell_args); sa.args_len = sizeof shell_args;
+===
+    sa.args = UADDR(shell_args); sa.args_len = 6;
+>>>
+
+[terminal-not-told]
+# displayd starts the terminal without --session
+expect = full @ the session's shell has not prompted
+edit = os/apps/displayd.xfxn
+<<<
+    if (dd_session == 1 && streq(&dd_path[0], dsv_terminal()) == 1) {
+===
+    if (dd_session == 2 && streq(&dd_path[0], dsv_terminal()) == 1) {
+>>>
+
+[witness-blind]
+# the terminal never matches its shell's prompt
+expect = full @ the session's shell has not prompted
+edit = os/apps/terminal.xfxn
+<<<
+        if (te_match == 5) {
+===
+        if (te_match == 6) {
+>>>
+
+[session-no-server]
+# displayd is given a client that is not there: it ends at once, and the console shell takes over
+expect = full @ the session ended and the console shell took over
+edit = os/apps/shell.xfxn
+<<<
+    cmd_gui("--session /System/Programs/terminal.xsex");
+===
+    cmd_gui("--sessionx /System/Programs/terminal.xsex");
+>>>
+
+[no-shell-said]
+# the session's terminal says it has no shell when it has one
+expect = full @ the session's terminal has no shell
+edit = os/apps/terminal.xfxn
+<<<
+    if (fail != 0 && te_session == 1) { puts("terminal: the session has no shell\n"); }
+===
+    if (fail == 0 && te_session == 1) { puts("terminal: the session has no shell\n"); }
+>>>

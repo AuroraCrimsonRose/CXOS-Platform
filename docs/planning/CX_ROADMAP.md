@@ -1684,6 +1684,14 @@ language work in `language/CX_X_PLAN.md`.
      is kept. `cxk verify-boot --full` looks for the shell's `cxk> ` on
      serial; under a terminal it goes to a pipe, so the boot verdict needs
      another witness (a serial mirror, or a kernel-visible "session up").
+     **c1 done** (2026-12-10) the session's start: the executive starts the
+     console shell with `--session`, which runs displayd `--session` and the
+     terminal as `term` does and is the fallback when that ends; the
+     session's terminal writes `terminal: the session's shell prompted` on
+     the console (serial) once its shell's prompt has come through it, and
+     `verify-boot --full` wants that after the executive started, and fails
+     on `session: ended` or a terminal with no shell
+     (`system/CX_DISPLAY.md` §6).
      **The desktop** (Aurora, 2026-11-11): a launcher opened by Super that
      searches first (apps, files, settings and every app's registered
      commands, so it is also the system command palette), with pinned apps

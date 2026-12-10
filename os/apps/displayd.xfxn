@@ -27,6 +27,10 @@
 // leaves the gradient (std/picture.xfxn).
 // `displayd --reduce-motion [client ...]` starts with motion reduced for every
 // client (Super+R turns it on and off).
+// `displayd --session <terminal> [...]` (after --reduce-motion) is the
+// default session (2.8c1, the shell's --session): the terminal is told so
+// (its argument --session), and says on the console when its shell has
+// prompted, the witness `cxk verify-boot --full` looks for.
 //
 // Alt+Tab next window (and back from minimised), Alt+F4 close it, Super+B
 // minimise, Super+W next workspace, Super+E send this window to the next.
@@ -46,6 +50,8 @@ const DD_CURSOR_H: u32 = 16;
 
 global dd: dsv;
 global dd_path: [128]u8;
+global dd_session: u32;     // --session: the terminal is told it is the session's
+global dd_args: [144]u8;    // a client's argument blob
 
 // An arrow: a black outline, white inside, transparent around it.
 fn dd_paint_cursor(s: *ds_surface) -> void {
@@ -84,7 +90,12 @@ fn dd_launch(name: *u8) -> void {
         n = n + strcopy(&dd_path[n], name, 128 - n);
         strcopy(&dd_path[n], ".xuex", 128 - n);
     }
-    let rc: i32 = dsv_launch(&dd, &dd_path[0], name, strlen(name) + 1);
+    // the name, and for the session's terminal --session after it
+    let n: u32 = strcopy(&dd_args[0], name, 128) + 1;
+    if (dd_session == 1 && streq(&dd_path[0], dsv_terminal()) == 1) {
+        n = n + strcopy(&dd_args[n], "--session", 144 - n) + 1;
+    }
+    let rc: i32 = dsv_launch(&dd, &dd_path[0], &dd_args[0], n);
     if (rc < 0) { dd_fail("a client would not start", rc); }
 }
 
@@ -119,6 +130,10 @@ fn _start() -> void {
     if (argc > first && strlen((ai.base + (page[1 + first] as u64)) as *u8) == 15
         && strneq((ai.base + (page[1 + first] as u64)) as *u8, "--reduce-motion", 15) != 0) {
         dd.w.reduce = 1;
+        first = first + 1;
+    }
+    if (argc > first && streq((ai.base + (page[1 + first] as u64)) as *u8, "--session") == 1) {
+        dd_session = 1;
         first = first + 1;
     }
     if (argc > first && strlen((ai.base + (page[1 + first] as u64)) as *u8) == 7

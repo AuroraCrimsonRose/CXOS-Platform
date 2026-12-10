@@ -42,7 +42,15 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
     // prompt the shell's (an X program the executive spawned). A broken
     // syscall wrapper lost the banner while "started" stayed (2026-10-28).
     private static readonly Regex ExecutiveBanner = new(@"CXK executive online");
-    private static readonly Regex ShellPrompt = new(@"cxk> ");
+    // The default session (2.8c1): the console shell starts displayd and a
+    // terminal, whose shell prompts into a pipe, never to serial. The
+    // session's terminal says once, on the console, that its shell's prompt
+    // came through it (terminal.xfxn te_witness), or that it has no shell;
+    // the console shell says when the session has ended and it takes over.
+    // Searched after "executive started": the self-tests start terminals too.
+    private static readonly Regex SessionUp = new(@"terminal: the session's shell prompted");
+    private static readonly Regex SessionNoShell = new(@"terminal: the session has no shell");
+    private static readonly Regex SessionEnded = new(@"session: ended; the console shell takes over");
     // executive.c's own word that a step failed ("executive: ipc_recv
     // failed"). Without it, an executive whose endpoint handle a syscall had
     // overwritten gave up brokering, said it had served the app, and exited,
@@ -59,7 +67,7 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
     /// Reads a serial log. A panic beats everything, including a summary
     /// printed before it: the verdict is about the whole log, so a later panic
     /// is not excused by an earlier pass. <paramref name="full"/> also requires
-    /// the executive to have started, then its banner and the shell's prompt,
+    /// the executive to have started, then its banner and the session's witness (its terminal's shell prompted),
     /// all of which the self-test summary precedes. With
     /// <paramref name="results"/> (every x86-64 kernel since 1.5d), a summary
     /// also needs the per-test <c>@ktest</c> lines behind it, agreeing with it
@@ -130,11 +138,16 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
             return new BootVerdict(BootOutcome.Fail, $"{head}, but the executive failed: {ef.Groups[1].Value}", n);
         if (full && GrantDenied.Match(log, ExecutiveUp.Match(log).Index) is { Success: true } denied)
             return new BootVerdict(BootOutcome.Fail, $"{head}, but after the executive started, {denied.Groups[1].Value} was refused to pid {denied.Groups[2].Value}", n);
-        if (full && !ShellPrompt.IsMatch(log))
-            return new BootVerdict(BootOutcome.Inconclusive, $"{head}, the executive ran, but the shell's prompt has not appeared", n);
+        int after = full ? ExecutiveUp.Match(log).Index : 0;
+        if (full && SessionNoShell.IsMatch(log, after))
+            return new BootVerdict(BootOutcome.Fail, $"{head}, but the session's terminal has no shell", n);
+        if (full && SessionEnded.IsMatch(log, after))
+            return new BootVerdict(BootOutcome.Fail, $"{head}, but the session ended and the console shell took over", n);
+        if (full && !SessionUp.IsMatch(log, after))
+            return new BootVerdict(BootOutcome.Inconclusive, $"{head}, the executive ran, but the session's shell has not prompted in its terminal", n);
 
         return new BootVerdict(BootOutcome.Pass, full
-            ? $"{head}, and the executive and the shell ran"
+            ? $"{head}, and the executive and the session's shell ran"
             : $"{head}", n);
     }
 

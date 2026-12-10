@@ -223,6 +223,22 @@ Clients are started with `GRANT_CONSOLE` alone, except the terminal,
 `GRANT_SPAWN` and `GRANT_DISK` (as far as the server holds them) to start
 the shell (`dsv_terminal`; until 2.8c settles the session's grants).
 
+**The default session** (2.8c1). The executive starts the console shell
+with `--session` (`executive.c`), and the shell starts the session as its
+`term` does: `run +screen +spawn +endpoint +disk displayd --session
+/System/Programs/terminal.xsex` (`shell_session`). When displayd cannot
+start, or ends (Ctrl+Alt+F2, the last window closed), the shell says
+`session: ended; the console shell takes over` and prompts on the console
+as it always did. displayd's `--session` passes `--session` on to the
+terminal (`dd_launch`); that terminal says on the console, once, when its
+shell's prompt has come through it (`terminal: the session's shell
+prompted`, `te_witness`), or that it has none. The console's writes reach
+serial while displayd holds the screen and draw only into the console's own
+copy (`fb.c`), so that line is the boot's witness: `cxk verify-boot --full`
+wants it after `executive started` (the x tests start terminals before
+it), and fails on the shell's `session: ended` or the terminal's `no
+shell`. The console shell's own `cxk> ` no longer shows on a full boot.
+
 ## 7. Input and trusted UI
 
 - Input goes only to the focused window. Global hotkeys need a capability.

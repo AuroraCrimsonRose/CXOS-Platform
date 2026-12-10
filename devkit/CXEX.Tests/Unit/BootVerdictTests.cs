@@ -40,7 +40,8 @@ public class BootVerdictTests
     private const string Refusal = "-> signature check failed - unsigned, or signed by a key this kernel does not trust\n";
     private const string Executive = "[EXEC    ] - [OK  ] - executive started, pid 1\n";
     private const string Banner = "CXK executive online (.xoex) - brokering\n";
-    private const string Prompt = "cxk> ";
+    // the default session's witness (2.8c1): the console shell no longer prompts
+    private const string Prompt = "terminal: the session's shell prompted\n";
     private const string Panic =
         "*** KERNEL PANIC ***\nInvariant violated: no esp0 stack for thread 0 (PROCESS_MODEL.md section 8)\n" +
         "Called from EIP: 0xC0100317\nSystem halted.";
@@ -270,12 +271,41 @@ public class BootVerdictTests
 
         var noShell = BootVerdict.Classify(Summary + Executive + Banner, full: true);
         Assert.Equal(BootOutcome.Inconclusive, noShell.Outcome);
-        Assert.Contains("prompt", noShell.Reason);
+        Assert.Contains("the session's shell has not prompted", noShell.Reason);
 
         // the prompt alone is not the executive's banner
         Assert.Equal(BootOutcome.Inconclusive, BootVerdict.Classify(Summary + Executive + Prompt, full: true).Outcome);
         // and none of it is needed when the boot is not a full one
         Assert.Equal(BootOutcome.Pass, BootVerdict.Classify(Summary + Executive, full: false).Outcome);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void The_session_is_witnessed_only_after_the_executive_and_its_end_fails()
+    {
+        // 2.8c1: the console shell starts displayd and a terminal, whose
+        // shell prompts into a pipe; the session's terminal says it on serial.
+        // The x tests start terminals before the executive: theirs is not it.
+        var early = BootVerdict.Classify(Hw + Results(45, failAt: -1) + Prompt + SummaryLine + Executive + Banner, full: true);
+        Assert.Equal(BootOutcome.Inconclusive, early.Outcome);
+        Assert.Contains("the session's shell has not prompted", early.Reason);
+        // the console shell's own prompt is not the session's
+        Assert.Equal(BootOutcome.Inconclusive, BootVerdict.Classify(Summary + Executive + Banner + "cxk> ", full: true).Outcome);
+
+        const string ended = "session: ended; the console shell takes over\r\n";
+        var v = BootVerdict.Classify(Summary + Executive + Banner + ended + "cxk> ", full: true);
+        Assert.Equal(BootOutcome.Fail, v.Outcome);
+        Assert.Contains("the session ended", v.Reason);
+        // ended after it was up is still ended
+        Assert.Equal(BootOutcome.Fail, BootVerdict.Classify(Summary + Executive + Banner + Prompt + ended, full: true).Outcome);
+
+        const string noShell = "terminal: the session has no shell\n";
+        var n = BootVerdict.Classify(Summary + Executive + Banner + noShell, full: true);
+        Assert.Equal(BootOutcome.Fail, n.Outcome);
+        Assert.Contains("has no shell", n.Reason);
+
+        // none of it looked at when the boot is not a full one
+        Assert.Equal(BootOutcome.Pass, BootVerdict.Classify(Summary + Executive + ended + noShell, full: false).Outcome);
     }
 
     [Fact]

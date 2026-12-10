@@ -68,6 +68,31 @@ global te_oy: u32;
 global te_owed: u32;        // a size not yet sent: the pipe had no room
 global te_owed_int: u32;    // an interrupt not yet sent, likewise
 
+// The default session's terminal (2.8c1: argument --session, from displayd
+// --session) says on the console, once, when its shell's prompt has come
+// through it onto the grid: the boot's witness that the session is up
+// (`cxk verify-boot --full`; the shell's prompt goes to a pipe here, never
+// to serial). The console's writes reach serial while displayd holds the
+// screen, and draw only into the console's own copy (fb.c).
+global te_session: u32;
+global te_said: u32;        // the witness is written
+global te_match: u32;       // bytes of the prompt matched so far, across reads
+
+fn te_witness(b: *u8, n: u32) -> void {
+    let p: *u8 = "cxk> ";
+    let i: u32 = 0;
+    while (i < n && te_said == 0) {
+        if (b[i] == p[te_match]) { te_match += 1; }
+        else if (b[i] == p[0]) { te_match = 1; }
+        else { te_match = 0; }
+        if (te_match == 5) {
+            te_said = 1;
+            puts("terminal: the session's shell prompted\n");
+        }
+        i += 1;
+    }
+}
+
 // One record to the shell, over the control pipe, written whole: 0, or 1
 // with no room for it.
 fn te_send(kind: u32, a: u32, b: u32) -> u32 {
@@ -129,6 +154,7 @@ fn te_take() -> u32 {
     mutex_lock(&te_mu);
     if (te_n > 0) {
         tm_feed(&te_tm, &te_buf[0], te_n);
+        if (te_session == 1) { te_witness(&te_buf[0], te_n); }
         te_n = 0;
         cond_signal(&te_cv);
     }
@@ -195,6 +221,11 @@ fn te_start_shell(keys: *i32, out: *i32, ctl: *i32) -> i32 {
 }
 
 fn _start() -> void {
+    let ai: args_info;
+    if (args_read(&ai) == 0 && ai.count > 1) {
+        let page: *u32 = ai.base as *u32;
+        if (streq((ai.base + (page[2] as u64)) as *u8, "--session") == 1) { te_session = 1; }
+    }
     let ep: i32 = win_connection();
     if (ep <= 0) { exit(2); }
     te_ep = ep;
@@ -229,6 +260,8 @@ fn _start() -> void {
         let why: *u8 = "terminal: no thread to read the shell with\n";
         tm_feed(&te_tm, why, strlen(why));
     }
+    // said where the boot looks, or it waits out its time for the witness
+    if (fail != 0 && te_session == 1) { puts("terminal: the session has no shell\n"); }
 
     let ev: tk_event;
     while (1 == 1) {

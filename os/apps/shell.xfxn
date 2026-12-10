@@ -217,6 +217,22 @@ fn cmd_gui(arg: *u8) -> void {
 // The shell again, in a window: the terminal, under the display server (2.8b1).
 fn cmd_term(arg: *u8) -> void { cmd_gui("/System/Programs/terminal.xsex"); }
 
+// The default session (2.8c1). The executive starts this shell with
+// `--session`: it starts displayd and a terminal as `term` does, displayd
+// told it is the session (it tells the terminal, which says on the console
+// when its own shell has prompted: the boot's witness, verify-boot --full).
+// When displayd cannot start, or ends (its last window closed), this shell
+// is the console's, as it always was. Never from inside a terminal.
+fn shell_session() -> void {
+    let ai: args_info;
+    if (args_read(&ai) != 0 || ai.count < 2 || io_terminal() != 0) { return; }
+    let page: *u32 = ai.base as *u32;
+    if (streq((ai.base + (page[2] as u64)) as *u8, "--session") == 0) { return; }
+    puts("session: the display server and a terminal\n");
+    cmd_gui("--session /System/Programs/terminal.xsex");
+    puts("session: ended; the console shell takes over\n");
+}
+
 // The lines typed before, oldest first, as Up brings them back (2.8b3b,
 // std/io.xfxn hist_at): this shell's own, not a nested one's.
 fn cmd_history(arg: *u8) -> void {
@@ -1129,6 +1145,7 @@ fn _start() -> void {
     // in a terminal (2.8b1) the console is not this shell's to change
     if (io_terminal() == 0) { console_restore_font(); }
     puts("CXK shell - type 'help'\n");
+    shell_session();
 
     while (1 == 1) {
         // what the terminal said since (its size, 2.8b2b), so its pipe never fills
