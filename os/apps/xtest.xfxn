@@ -3679,13 +3679,13 @@ fn tr_why(differs: i32) -> i32 {
     // reader would not start (7811, 7812)
     let win: *wm_win = &wx.w.win[i];
     let d: ds_damage;
-    tm_init(&tr_t, &gx_ui, tr_t.grid, 80, 24);
+    tr_on(&gx_ui, tr_t.grid, 80, 24, 0);
     tk_paint(&gx_ui, &d);
     if (gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { return 7810; }
     tr_feed("terminal: the shell would not start\n");
     tk_paint(&gx_ui, &d);
     if (gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { return 7811; }
-    tm_init(&tr_t, &gx_ui, tr_t.grid, 80, 24);
+    tr_on(&gx_ui, tr_t.grid, 80, 24, 0);
     tr_feed("terminal: no thread to read the shell with\n");
     tk_paint(&gx_ui, &d);
     if (gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { return 7812; }
@@ -3704,7 +3704,7 @@ fn tr_window(arg: u64) -> i32 {
     tk_init(&gx_ui, wx.scale, 0 as *ds_font);
     if (gx_fonts() != 0) { wx_down(); return 7802; }
     let g: u32 = tk_add(&gx_ui, tk_root(&gx_ui), TK_TEXTGRID, 0 as *u8);
-    if (g == TK_NONE || tm_init(&tr_t, &gx_ui, g, 80, 24) != 0) { tk_free(&gx_ui); gx_unfonts(); wx_down(); return 7803; }
+    if (g == TK_NONE || tr_on(&gx_ui, g, 80, 24, 2000) != 0) { tk_free(&gx_ui); gx_unfonts(); wx_down(); return 7803; }
     tk_set_flags(&gx_ui, g, TK_F_KEYS, 0);
     tk_focus(&gx_ui, g);
     let w: u32 = 0;
@@ -3721,6 +3721,51 @@ fn tr_window(arg: u64) -> i32 {
         tr_feed("echo hi\nhi\ncxk> ");
         tk_paint(&gx_ui, &d);
         if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7806); }
+    }
+    // 2.8b2a: twelve commands more, two at a time (a window holds WM_RING
+    // events), scroll four lines off the top; Shift+Page Up shows them, and a
+    // key that types brings the view back to the screen. Each echoes its own
+    // letter: lines alike would look the same scrolled or not, and a match
+    // could come with keys still queued
+    let more: u32 = 0;
+    let cmd: [16]u8;
+    let out: [32]u8;
+    while (rc == 0 && more < 12) {
+        let n: u32 = strcopy(&cmd[0], "echo a", 16);
+        cmd[n - 1] = (97 + more) as u8;
+        tr_type(&cmd[0]);
+        let k: u32 = strcopy(&out[0], &cmd[0], 32);
+        k = k + strcopy(&out[k], "\na\ncxk> ", 32 - k);
+        out[n + 1] = (97 + more) as u8;
+        tr_feed(&out[0]);
+        more = more + 1;
+        if ((more & 1) == 0) {
+            tk_paint(&gx_ui, &d);
+            if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7813); }
+        }
+    }
+    if (rc == 0) {
+        // a match has been seen with the last two lines' keys still in the
+        // terminal's ring: let it take them all and wait again first
+        let tc: *wm_client = &wx.w.client[wx.w.win[gx_window()].client];
+        let t0: u64 = time_now_ms();
+        while ((tc.n > 0 || tc.waiter <= 0) && time_now_ms() - t0 < GX_KEY_MS) { dsv_step(&wx); }
+        if (tc.n > 0 || gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7816); }
+    }
+    if (rc == 0) {
+        wm_key(&wx.w, KC_PGUP, 0, KEYMOD_SHIFT);
+        tm_view_key(&tr_t, KC_PGUP, KEYMOD_SHIFT);
+        // the replay drawn whole, so it does not share the damage it checks
+        tk_damage_all(&gx_ui);
+        tk_paint(&gx_ui, &d);
+        if (tr_t.back == 0 || gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7814); }
+    }
+    if (rc == 0) {
+        wm_key(&wx.w, KC_E, 101, 0);
+        tm_view(&tr_t, 0);
+        tr_feed("e");
+        tk_paint(&gx_ui, &d);
+        if (gx_matches(GX_KEY_MS) == 0) { rc = tr_why(7815); }
     }
     tk_free(&gx_ui);
     gx_unfonts();
@@ -3840,6 +3885,7 @@ fn all() -> void {
     test_run("gallery: in the pseudo-locale",          gx_gallery_qps,             300000);
     test_run("terminal: bytes onto the grid",          tr_screen,                  30000);
     test_run("terminal: keys as bytes, Tab kept",      tr_keys,                    30000);
+    test_run("terminal: the scrollback",               tr_scrollback,              30000);
     test_run("terminal: the shell shows what is typed", tr_echo,                   120000);
     test_run("terminal: the shell in a window",        tr_window,                  300000);
 }

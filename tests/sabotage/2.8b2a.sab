@@ -1,0 +1,175 @@
+# Step 2.8b2a, the terminal's scrollback: the screen kept beside the
+# grid, the lines that go off its top kept in a ring, a view scrolled back
+# over them (std/term.xfxn), a grid row written at once (tk_grid_row,
+# toolkit.xfxn), and the terminal's keys for it (apps/terminal.xfxn).
+# Each sabotage removes one rule or one step, and the x test that covers it
+# must fail at the step named.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[hist-not-kept]
+# a line going off the top is counted but never copied
+expect = x: terminal: the scrollback @ step 7672
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        memcpy((&t.hist[t.hist_at * t.cols]) as *u8, t.scr as *u8, w);
+===
+>>>
+
+[hist-not-counted]
+# the scrollback never says it holds anything
+expect = x: terminal: the scrollback @ step 7671
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        if (t.hist_n < t.hist_cap) { t.hist_n = t.hist_n + 1; }
+===
+>>>
+
+[view-not-kept]
+# output moves a view scrolled back instead of keeping its lines
+expect = x: terminal: the scrollback @ step 7674
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        if (t.back > 0 && t.back < t.hist_n) { t.back = t.back + 1; }
+===
+>>>
+
+[screen-not-moved]
+# the kept screen is not scrolled with the grid
+expect = x: terminal: the scrollback @ step 7672
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    memmove(t.scr as *u8, (&t.scr[t.cols]) as *u8, (t.rows - 1) * w);
+===
+>>>
+
+[scroll-moves-view]
+# output scrolls the grid even while the view is back (a line feed alone)
+expect = x: terminal: the scrollback @ step 7674
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if (t.back == 0) { tk_grid_scroll(t.ui, t.grid, 1); } else { t.stale = 1; }
+===
+    tk_grid_scroll(t.ui, t.grid, 1);
+>>>
+
+[view-past-hist]
+# the view goes further back than the scrollback holds
+expect = x: terminal: the scrollback @ step 7675
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if (back > t.hist_n) { back = t.hist_n; }
+===
+>>>
+
+[ring-wrong-line]
+# the view's rows counted from the oldest line, not back from the screen
+expect = x: terminal: the scrollback @ step 7672
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+        let slot: u32 = (t.hist_at + t.hist_cap - t.back + v) % t.hist_cap;
+===
+        let slot: u32 = (t.hist_at + t.hist_cap - t.hist_n + v) % t.hist_cap;
+>>>
+
+[cursor-shown-back]
+# the cursor stays shown on the view scrolled past it
+expect = x: terminal: the scrollback @ step 7673
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if (t.row + t.back < t.rows) { tk_grid_cursor(t.ui, t.grid, c, t.row + t.back, 1); }
+    else { tk_grid_cursor(t.ui, t.grid, 0, 0, 0); }
+===
+    tk_grid_cursor(t.ui, t.grid, c, t.row + t.back, 1);
+>>>
+
+[stale-not-shown]
+# output while scrolled back never redraws the view
+expect = x: terminal: the scrollback @ step 7684
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if (t.stale == 1) { tm_show(t); }
+===
+>>>
+
+[view-key-any-mods]
+# Ctrl+Shift+Page Up also moves the view, not given to the program
+expect = x: terminal: the scrollback @ step 7681
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if ((mods & KEYMOD_HELD) != KEYMOD_SHIFT) { return 0; }
+===
+    if ((mods & KEYMOD_SHIFT) == 0) { return 0; }
+>>>
+
+[page-whole]
+# a page is all the rows, none kept for context
+expect = x: terminal: the scrollback @ step 7677
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if (t.rows > 2) { page = t.rows - 1; }
+===
+    if (t.rows > 2) { page = t.rows; }
+>>>
+
+[hist-unbounded]
+# any number of lines is taken
+expect = x: terminal: the scrollback @ step 7688
+narrow = yes
+edit = os/std/term.xfxn
+<<<
+    if (hist > TM_HIST_MAX) { return E_INVALID_ARGS; }
+===
+>>>
+
+[grid-row-no-damage]
+# a row written at once is never drawn again
+expect = x: terminal: the scrollback @ step 7689
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    tk_damage_rect(ui, x, y, (n.cols * tk_char_w(ui)) as i32, tk_char_h(ui) as i32);
+===
+>>>
+
+[terminal-no-view-keys]
+# the terminal gives Shift+Page Up to the program: the view never moves
+expect = x: terminal: the shell in a window @ step 7814
+narrow = yes
+edit = os/apps/terminal.xfxn
+<<<
+            let took: u32 = tm_view_key(&te_tm, ev.code, ev.mods);
+===
+            let took: u32 = 0;
+>>>
+
+[terminal-no-hist]
+# the terminal keeps no scrollback
+expect = x: terminal: the shell in a window @ step 7814
+narrow = yes
+edit = os/apps/terminal.xfxn
+<<<
+const TE_HIST: u32 = 2000;      // lines of scrollback (2.8b2a)
+===
+const TE_HIST: u32 = 0;      // lines of scrollback (2.8b2a)
+>>>
+
+[terminal-no-snap]
+# a key that types leaves the view scrolled back
+expect = x: terminal: the shell in a window @ step 7815
+narrow = yes
+edit = os/apps/terminal.xfxn
+<<<
+                tm_view(&te_tm, 0);
+===
+>>>

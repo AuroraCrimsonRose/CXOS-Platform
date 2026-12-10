@@ -5403,6 +5403,21 @@ fn tk_grid_write(ui: *tk_ui, id: u32, col: u32, row: u32, s: *u8, fg: u32, bg: u
     return n;
 }
 
+// A whole row at once from cells, the grid's width of them as
+// tk_grid_pack makes them (a terminal's view, 2.8b2a): 0, or
+// E_INVALID_ARGS. Damages the row once.
+fn tk_grid_row(ui: *tk_ui, id: u32, row: u32, cells: *u32) -> i32 {
+    let i: u32 = tk_grid_of(ui, id);
+    if (i == TK_NONE || row >= ui.node[i].rows || cells == (0 as *u32)) { return E_INVALID_ARGS; }
+    let n: *tk_node = &ui.node[i];
+    memcpy((&ui.cell[n.cells + row * n.cols]) as *u8, cells as *u8, n.cols * 4);
+    let x: i32 = 0;
+    let y: i32 = 0;
+    tk_grid_xy(ui, i, 0, row, &x, &y);
+    tk_damage_rect(ui, x, y, (n.cols * tk_char_w(ui)) as i32, tk_char_h(ui) as i32);
+    return 0;
+}
+
 // Blank every cell: 0, or E_INVALID_ARGS.
 fn tk_grid_clear(ui: *tk_ui, id: u32) -> i32 {
     let i: u32 = tk_grid_of(ui, id);

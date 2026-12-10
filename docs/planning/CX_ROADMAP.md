@@ -1640,7 +1640,17 @@ language work in `language/CX_X_PLAN.md`.
      keys as bytes, a reader thread that wakes the window (`DS_OP_WAKE`),
      a grid that keeps Tab (`TK_F_KEYS`), the shell's `term`; displayd
      gives the terminal alone `GRANT_SPAWN` and `GRANT_DISK` (Aurora to
-     confirm). **b2** scrollback and resize. **b3** the interrupt over the
+     confirm). **b2** scrollback and resize, in two: **b2a done**
+     (2026-12-09) the scrollback: the terminal keeps its screen beside the
+     grid and the 2000 lines that go off its top in a ring; Shift with Page
+     Up or Down, Up, Down, Home and End scrolls the view, which stays on its
+     lines as output comes and returns to the screen on a key that types
+     (`std/term.xfxn` `tm_view`, `tm_view_key`; the toolkit's `tk_grid_row`).
+     No wheel (no mouse driver reports one) and no scroll bar yet. **b2b**
+     resize: windows cannot be resized at all yet, so the server needs it
+     first (a frame edge to drag, new buffers, the size to the client), then
+     the grid and `TK_CELLS_MAX`, and the new size to the shell over the
+     control pipe. **b3** the interrupt over the
      control pipe, then history.
    - **2.8c, the default session:** the executive starts displayd and a
      terminal instead of the console shell, and falls back to the console

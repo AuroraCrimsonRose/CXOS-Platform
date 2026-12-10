@@ -11,13 +11,22 @@ import "toolkit.xfxn";
 global tr_ui: tk_ui;
 global tr_t: tm_term;
 
-// A terminal of cols x rows on a fresh ui with no font: 0 or an error.
-fn tr_new(cols: u32, rows: u32) -> i32 {
+// tr_t made again on grid g of ui, its last memory given back: 0 or an error.
+fn tr_on(ui: *tk_ui, g: u32, cols: u32, rows: u32, hist: u32) -> i32 {
+    tm_free(&tr_t);
+    return tm_init(&tr_t, ui, g, cols, rows, hist);
+}
+
+// A terminal of cols x rows keeping hist lines, on a fresh ui with no
+// font: 0 or an error.
+fn tr_new_h(cols: u32, rows: u32, hist: u32) -> i32 {
     tk_init(&tr_ui, 4, 0 as *ds_font);
     let g: u32 = tk_add(&tr_ui, tk_root(&tr_ui), TK_TEXTGRID, 0 as *u8);
     if (g == TK_NONE) { return E_NO_RESOURCES; }
-    return tm_init(&tr_t, &tr_ui, g, cols, rows);
+    return tr_on(&tr_ui, g, cols, rows, hist);
 }
+
+fn tr_new(cols: u32, rows: u32) -> i32 { return tr_new_h(cols, rows, 0); }
 
 fn tr_feed(s: *u8) -> void { tm_feed(&tr_t, s, strlen(s)); }
 
@@ -112,6 +121,91 @@ fn tr_screen(arg: u64) -> i32 {
     u[0] = 0xAC;
     tm_feed(&tr_t, &u[0], 1);
     if (tr_at(10, 0) != 0x20AC) { tk_free(&tr_ui); return 7624; }
+    tk_free(&tr_ui);
+    return 0;
+}
+
+// 1 if the grid shows no cursor.
+fn tr_no_cursor() -> u32 {
+    let i: u32 = tk_index(&tr_ui, tr_t.grid);
+    if ((tr_ui.node[i].flags & TK_F_CURSOR) != 0) { return 0; }
+    return 1;
+}
+
+// 1 if the grid's three rows hold a, b and c.
+fn tr_rows3(a: *u8, b: *u8, c: *u8) -> u32 {
+    if (tr_row(0, a) == 0 || tr_row(1, b) == 0 || tr_row(2, c) == 0) { return 0; }
+    return 1;
+}
+
+// 1 if the ui's damage holds all of the grid's row.
+fn tr_row_damaged(row: u32) -> u32 {
+    let x: i32 = 0;
+    let y: i32 = 0;
+    tk_grid_xy(&tr_ui, tk_index(&tr_ui, tr_t.grid), 0, row, &x, &y);
+    let r: ds_rect;
+    if (tk_drect(&tr_ui, &r, x, y, (tr_t.cols * tk_char_w(&tr_ui)) as i32, tk_char_h(&tr_ui) as i32) == 0) { return 0; }
+    let k: u32 = 0;
+    while (k < tr_ui.damage.n) {
+        if (ds_rect_holds(&tr_ui.damage.r[k], &r) == 1) { return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// 7670: the scrollback (2.8b2a): lines off the top are kept, the view
+// scrolls back over them with the cursor hidden past it, stays on its
+// lines as more output comes, moves by Shift and the paging keys (others
+// are the program's), keeps only the newest lines once full, and goes no
+// further back than it holds
+fn tr_scrollback(arg: u64) -> i32 {
+    if (tr_new_h(4, 3, 5) != 0) { return 7670; }
+    // a canvas, so what is drawn again can be seen damaged
+    let w: u32 = 0;
+    let h: u32 = 0;
+    tk_fit(&tr_ui, &w, &h);
+    if (tk_size(&tr_ui, w, h) != 0) { tk_free(&tr_ui); return 7670; }
+    tr_feed("a\nb\nc\nd\ne");
+    if (tr_rows3("c", "d", "e") == 0 || tr_t.hist_n != 2) { tk_free(&tr_ui); return 7671; }
+    tr_ui.damage.n = 0;
+    if (tm_view(&tr_t, 1) != 1 || tr_rows3("b", "c", "d") == 0) { tk_free(&tr_ui); return 7672; }
+    if (tr_no_cursor() == 0) { tk_free(&tr_ui); return 7673; }
+    // every row of the view drawn again, each whole
+    if (tr_row_damaged(0) == 0 || tr_row_damaged(1) == 0 || tr_row_damaged(2) == 0) { tk_free(&tr_ui); return 7689; }
+    // output scrolls the screen, a line feed alone too; the view stays on b, c, d
+    tr_feed("\n");
+    if (tr_t.back != 2 || tr_rows3("b", "c", "d") == 0) { tk_free(&tr_ui); return 7674; }
+    tr_feed("f");
+    if (tr_rows3("b", "c", "d") == 0 || tr_no_cursor() == 0) { tk_free(&tr_ui); return 7690; }
+    // Shift+Page Up a page (two rows) back, as far as a; Home the same
+    if (tm_view_key(&tr_t, KC_PGUP, KEYMOD_SHIFT) != 1 || tr_rows3("a", "b", "c") == 0) { tk_free(&tr_ui); return 7675; }
+    tm_view(&tr_t, 0);
+    if (tm_view_key(&tr_t, KC_HOME, KEYMOD_SHIFT) != 1 || tr_rows3("a", "b", "c") == 0) { tk_free(&tr_ui); return 7676; }
+    // Page Down two, Down one: the screen, and its cursor after f
+    if (tm_view_key(&tr_t, KC_PGDN, KEYMOD_SHIFT) != 1 || tr_rows3("c", "d", "e") == 0) { tk_free(&tr_ui); return 7677; }
+    if (tm_view_key(&tr_t, KC_DOWN, KEYMOD_SHIFT) != 1 || tr_rows3("d", "e", "f") == 0 || tr_cursor(1, 2) == 0) { tk_free(&tr_ui); return 7678; }
+    if (tm_view_key(&tr_t, KC_UP, KEYMOD_SHIFT) != 1 || tr_rows3("c", "d", "e") == 0) { tk_free(&tr_ui); return 7679; }
+    if (tm_view_key(&tr_t, KC_END, KEYMOD_SHIFT) != 1 || tr_t.back != 0) { tk_free(&tr_ui); return 7680; }
+    // without Shift, or with more than it, a key is the program's
+    if (tm_view_key(&tr_t, KC_PGUP, 0) != 0 || tm_view_key(&tr_t, KC_PGUP, KEYMOD_SHIFT | KEYMOD_CTRL) != 0) { tk_free(&tr_ui); return 7681; }
+    if (tm_view_key(&tr_t, KC_A, KEYMOD_SHIFT) != 0 || tr_t.back != 0) { tk_free(&tr_ui); return 7682; }
+    // full: the five newest of a..3 are e, f, 1, 2, 3
+    tr_feed("\n1\n2\n3\n4\n5\n6");
+    if (tr_t.hist_n != 5 || tm_view(&tr_t, 100) != 5 || tr_rows3("e", "f", "1") == 0) { tk_free(&tr_ui); return 7683; }
+    // all the way back and full, more output moves the view on: f, 1, 2
+    tr_feed("\n7");
+    if (tr_t.back != 5 || tr_rows3("f", "1", "2") == 0) { tk_free(&tr_ui); return 7684; }
+    tm_view(&tr_t, 0);
+    if (tr_rows3("5", "6", "7") == 0 || tr_cursor(1, 2) == 0) { tk_free(&tr_ui); return 7685; }
+    tk_free(&tr_ui);
+
+    // with no scrollback the view never leaves the screen
+    if (tr_new_h(4, 3, 0) != 0) { return 7686; }
+    tr_feed("a\nb\nc\nd\ne");
+    if (tm_view(&tr_t, 3) != 0 || tm_view_key(&tr_t, KC_PGUP, KEYMOD_SHIFT) != 1 || tr_rows3("c", "d", "e") == 0) { tk_free(&tr_ui); return 7687; }
+    tk_free(&tr_ui);
+    // more than TM_HIST_MAX lines is refused
+    if (tr_new_h(4, 3, TM_HIST_MAX + 1) != E_INVALID_ARGS) { tk_free(&tr_ui); return 7688; }
     tk_free(&tr_ui);
     return 0;
 }

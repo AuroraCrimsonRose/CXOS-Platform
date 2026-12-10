@@ -399,7 +399,8 @@ setting and can be forced per ui (the gallery does).
 - **Text grid** (`TK_TEXTGRID`): up to 255 by 255 character cells, all
   grids' cells together at most 4096 a ui; a cell is a code point and
   two colours, the theme's or one of 16 (`tk_palette`). Put, write UTF-8
-  along a row, clear, scroll up, a cursor drawn reversed. The terminal
+  along a row, set a whole row of cells at once (`tk_grid_row`, 2.8b2a:
+  a terminal's view), clear, scroll up, a cursor drawn reversed. The terminal
   (2.8b) is built on it. A grid flagged `TK_F_KEYS` (2.8b1) keeps every
   plain key while it has the focus, Tab, Enter and Esc too: they go to the
   app as `TK_EV_KEY` and the dialog manager never sees them (a terminal's

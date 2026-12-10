@@ -16,6 +16,10 @@
 // program reading its input that someone is typing (io_terminal: they show
 // what is typed; line editing is theirs, std/io.xfxn).
 //
+// The last TE_HIST lines that scroll off the top are kept (2.8b2a):
+// Shift with Page Up, Page Down, Up, Down, Home and End moves the view
+// over them (tm_view_key), and a key that types brings it back.
+//
 // The window's thread waits in the server (win_wait), so the shell's output
 // is read by a second thread, as Haiku's Terminal reads its pseudo-terminal
 // (src/apps/terminal/TermParse.cpp, PtyReader: a thread posting to the window). It
@@ -38,6 +42,7 @@ import "io.xfxn";
 const TE_COLS: u32 = 80;
 const TE_ROWS: u32 = 24;
 const TE_READ: u32 = 512;
+const TE_HIST: u32 = 2000;      // lines of scrollback (2.8b2a)
 
 global te_win: tk_win;
 global te_ui: tk_ui;
@@ -150,7 +155,7 @@ fn _start() -> void {
     tk_win_fonts(&te_win, &te_ui);
     te_grid = tk_add(&te_ui, tk_root(&te_ui), TK_TEXTGRID, 0 as *u8);
     if (te_grid == TK_NONE) { exit(3); }
-    if (tm_init(&te_tm, &te_ui, te_grid, TE_COLS, TE_ROWS) != 0) { exit(3); }
+    if (tm_init(&te_tm, &te_ui, te_grid, TE_COLS, TE_ROWS, TE_HIST) != 0) { exit(3); }
     tk_set_flags(&te_ui, te_grid, TK_F_KEYS, 0);
     tk_focus(&te_ui, te_grid);
     if (tk_win_open(&te_win, &te_ui, ep, "Terminal", 0) != 0) { exit(4); }
@@ -178,10 +183,17 @@ fn _start() -> void {
         if (ev.kind == TK_EV_GONE) { te_end(5); }
         // the output ended: the shell, and all it left running, are gone
         if (ev.kind == TK_EV_WAKE && te_take() == 1) { te_shell = 0; te_end(0); }
-        if (ev.kind == TK_EV_KEY && keys >= 0) {
+        // Shift and Page Up and the rest move the view over the scrollback;
+        // a key that types brings it back to the screen
+        if (ev.kind == TK_EV_KEY) {
+            let took: u32 = tm_view_key(&te_tm, ev.code, ev.mods);
             let b: [4]u8;
-            let n: u32 = tm_key(ev.code, ev.ch, ev.mods, &b[0]);
-            if (n > 0) { file_write(keys, &b[0], n as u64); }
+            let n: u32 = 0;
+            if (took == 0 && keys >= 0) { n = tm_key(ev.code, ev.ch, ev.mods, &b[0]); }
+            if (n > 0) {
+                tm_view(&te_tm, 0);
+                file_write(keys, &b[0], n as u64);
+            }
         }
     }
 }

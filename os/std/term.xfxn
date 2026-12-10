@@ -16,6 +16,15 @@
 // not UTF-8, or a character cut short, is shown as '?'. No escape
 // sequences yet: the shell writes none.
 //
+// The lines that go off the top are kept, as many as tm_init was asked
+// for, and the view can be scrolled back over them (tm_view, and the keys
+// of tm_view_key; 2.8b2a). The terminal keeps the screen itself, so the
+// grid is only the view: while it is scrolled back, output changes the
+// screen and the view stays on the lines it shows, so they can be read
+// while more comes; a key the program is given brings it back to the
+// screen (the terminal's part, as SerenityOS's TerminalWidget::
+// keydown_event scrolls to the bottom).
+//
 // A character in the last column leaves the cursor past it until the next
 // one, which goes on a new line first (the "pending wrap" of xterm and
 // SerenityOS's LibVT, Terminal.cpp), so a line exactly as wide as the grid
@@ -28,8 +37,10 @@
 // shell's own pipes are enough, and line editing is in io.xfxn.
 
 import "toolkit.xfxn";
+import "heap.xfxn";
 
 const TM_TAB: u32 = 8;
+const TM_HIST_MAX: u32 = 65536;     // the most lines of scrollback a terminal may ask for
 
 struct tm_term {
     ui: *tk_ui,
@@ -40,41 +51,144 @@ struct tm_term {
     row: u32,
     u_cp: u32,      // a UTF-8 character being read: its bits so far,
     u_left: u32,    //   the continuation bytes still to come,
-    u_min: u32      //   and the least it may be (an overlong one is '?')
+    u_min: u32,     //   and the least it may be (an overlong one is '?')
+    scr: *u32,      // the screen as the program left it: rows x cols cells (tk_grid_pack's)
+    hist: *u32,     // the lines that went off its top: a ring of hist_cap x cols cells
+    hist_cap: u32,
+    hist_n: u32,    // lines held, the newest just before hist_at
+    hist_at: u32,   // where the next line goes
+    back: u32,      // the view: how many lines back from the screen it starts (0: the screen)
+    stale: u32      // the grid no longer shows the view (tm_show)
 }
 
 // A terminal on grid `grid` of ui, cols x rows, blank, the cursor at its
-// corner: 0 or an error (tk_grid_size's).
-fn tm_init(t: *tm_term, ui: *tk_ui, grid: u32, cols: u32, rows: u32) -> i32 {
+// corner, keeping up to hist lines that scroll off its top (0: none): 0 or
+// an error (tk_grid_size's; E_INVALID_ARGS for more than TM_HIST_MAX lines,
+// E_NO_RESOURCES with no memory for them). tm_free gives the memory back;
+// a terminal made again without it leaks it.
+fn tm_init(t: *tm_term, ui: *tk_ui, grid: u32, cols: u32, rows: u32, hist: u32) -> i32 {
     memzero(t as *u8, sizeof *t);
+    if (hist > TM_HIST_MAX) { return E_INVALID_ARGS; }
     t.ui = ui;
     t.grid = grid;
     let rc: i32 = tk_grid_size(ui, grid, cols, rows);
     if (rc != 0) { return rc; }
     t.cols = cols;
     t.rows = rows;
+    let p: usize = alloc(cols * rows * 4);
+    if (p == 0) { return E_NO_RESOURCES; }
+    t.scr = p as *u32;
+    memzero(t.scr as *u8, cols * rows * 4);
+    if (hist > 0) {
+        p = alloc(hist * cols * 4);
+        if (p == 0) { tm_free(t); return E_NO_RESOURCES; }
+        t.hist = p as *u32;
+        t.hist_cap = hist;
+    }
     tm_cursor(t);
     return 0;
 }
 
+fn tm_free(t: *tm_term) -> void {
+    if (t.scr != (0 as *u32)) { free(t.scr as usize); t.scr = 0 as *u32; }
+    if (t.hist != (0 as *u32)) { free(t.hist as usize); t.hist = 0 as *u32; }
+    t.hist_cap = 0;
+    t.hist_n = 0;
+    t.back = 0;
+}
+
+// The cells of the view's row v: a line of the scrollback for its first
+// `back` rows, the screen's after them.
+fn tm_view_row(t: *tm_term, v: u32) -> *u32 {
+    if (v < t.back) {
+        let slot: u32 = (t.hist_at + t.hist_cap - t.back + v) % t.hist_cap;
+        return &t.hist[slot * t.cols];
+    }
+    return &t.scr[(v - t.back) * t.cols];
+}
+
+// The whole view onto the grid.
+fn tm_show(t: *tm_term) -> void {
+    let v: u32 = 0;
+    while (v < t.rows) {
+        tk_grid_row(t.ui, t.grid, v, tm_view_row(t, v));
+        v = v + 1;
+    }
+    t.stale = 0;
+}
+
 // The grid's cursor where the next character goes (on the last column
-// while a wrap is pending).
+// while a wrap is pending), hidden while the view is scrolled past it.
 fn tm_cursor(t: *tm_term) -> void {
     let c: u32 = t.col;
     if (c >= t.cols) { c = t.cols - 1; }
-    tk_grid_cursor(t.ui, t.grid, c, t.row, 1);
+    if (t.row + t.back < t.rows) { tk_grid_cursor(t.ui, t.grid, c, t.row + t.back, 1); }
+    else { tk_grid_cursor(t.ui, t.grid, 0, 0, 0); }
+}
+
+// Every row of the screen up one, its top line into the scrollback. A view
+// scrolled back stays on the lines it shows, as far as the scrollback
+// keeps them.
+fn tm_scroll(t: *tm_term) -> void {
+    let w: u32 = t.cols * 4;
+    if (t.hist_cap > 0) {
+        memcpy((&t.hist[t.hist_at * t.cols]) as *u8, t.scr as *u8, w);
+        t.hist_at = (t.hist_at + 1) % t.hist_cap;
+        if (t.hist_n < t.hist_cap) { t.hist_n = t.hist_n + 1; }
+        if (t.back > 0 && t.back < t.hist_n) { t.back = t.back + 1; }
+    }
+    memmove(t.scr as *u8, (&t.scr[t.cols]) as *u8, (t.rows - 1) * w);
+    memzero((&t.scr[(t.rows - 1) * t.cols]) as *u8, w);
+    if (t.back == 0) { tk_grid_scroll(t.ui, t.grid, 1); } else { t.stale = 1; }
 }
 
 fn tm_newline(t: *tm_term) -> void {
     t.col = 0;
     if (t.row + 1 < t.rows) { t.row = t.row + 1; }
-    else { tk_grid_scroll(t.ui, t.grid, 1); }
+    else { tm_scroll(t); }
 }
 
 fn tm_put(t: *tm_term, cp: u32) -> void {
     if (t.col >= t.cols) { tm_newline(t); }
-    tk_grid_put(t.ui, t.grid, t.col, t.row, cp, 0, 0);
+    t.scr[t.row * t.cols + t.col] = tk_grid_pack(cp, 0, 0);
+    if (t.back == 0) { tk_grid_put(t.ui, t.grid, t.col, t.row, cp, 0, 0); }
+    else { t.stale = 1; }
     t.col = t.col + 1;
+}
+
+// Show the view `back` lines back from the screen (at most as many as the
+// scrollback holds; 0 is the screen): how far back it is.
+fn tm_view(t: *tm_term, back: u32) -> u32 {
+    if (back > t.hist_n) { back = t.hist_n; }
+    if (back != t.back) {
+        t.back = back;
+        tm_show(t);
+        tm_cursor(t);
+    }
+    return t.back;
+}
+
+// A key that moves the view (TK_EV_KEY's code and mods):
+// Shift with Page Up or Down (xterm's keys) a page less a line,
+// with Up or Down a line, with Home the oldest line kept, with End the
+// screen. 1 if it was one, 0 for any other key (the program's).
+fn tm_view_key(t: *tm_term, code: u32, mods: u32) -> u32 {
+    if ((mods & KEYMOD_HELD) != KEYMOD_SHIFT) { return 0; }
+    let page: u32 = 1;
+    if (t.rows > 2) { page = t.rows - 1; }
+    if (code == KC_PGUP) { tm_view(t, t.back + page); return 1; }
+    if (code == KC_UP) { tm_view(t, t.back + 1); return 1; }
+    if (code == KC_HOME) { tm_view(t, t.hist_n); return 1; }
+    if (code == KC_END) { tm_view(t, 0); return 1; }
+    if (code == KC_PGDN) {
+        if (t.back > page) { tm_view(t, t.back - page); } else { tm_view(t, 0); }
+        return 1;
+    }
+    if (code == KC_DOWN) {
+        if (t.back > 0) { tm_view(t, t.back - 1); }
+        return 1;
+    }
+    return 0;
 }
 
 // One control byte (below 32, or 127).
@@ -121,13 +235,15 @@ fn tm_byte(t: *tm_term, b: u32) -> void {
     tm_put(t, 63);      // a continuation byte alone, or one UTF-8 never uses
 }
 
-// n bytes a program wrote, then the cursor where the next goes.
+// n bytes a program wrote, then the cursor where the next goes. A view
+// scrolled back stays on the lines it shows; it is drawn again once.
 fn tm_feed(t: *tm_term, p: *u8, n: u32) -> void {
     let k: u32 = 0;
     while (k < n) {
         tm_byte(t, p[k] as u32);
         k = k + 1;
     }
+    if (t.stale == 1) { tm_show(t); }
     tm_cursor(t);
 }
 
