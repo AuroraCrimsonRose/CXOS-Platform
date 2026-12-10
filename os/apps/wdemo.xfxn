@@ -154,8 +154,8 @@ fn _start() -> void {
     if (a1 != (0 as *u8)) { rgb = wd_hex(a1); }
     let mode: *u8 = wd_arg(2);
     let alpha: u32 = wd_is(mode, "alpha");
-    let flags: u32 = 0;
-    if (alpha == 1) { flags = WM_F_ALPHA; }
+    let flags: u32 = WM_F_RESIZE;     // 2.8b2b: the first client to answer WM_EV_RESIZE
+    if (alpha == 1) { flags = flags | WM_F_ALPHA; }
     let rc: i32 = win_open(&wd_win, ep, 160, 100, flags, "wdemo");
     if (rc != 0) { exit(3); }
     rc = wd_paint(rgb, alpha);
@@ -163,6 +163,12 @@ fn _start() -> void {
     let ev: wm_event;
     while (win_wait(&wd_win, &ev) == 0) {
         if (ev.kind == WM_EV_CLOSE) { win_close(&wd_win); exit(0); }
+        // the user resized it: new buffers, painted again
+        if (ev.kind == WM_EV_RESIZE) {
+            if (win_resize(&wd_win, ev.a as u32, ev.b as u32) != 0) { exit(8); }
+            if (wd_paint(rgb, alpha) != 0) { exit(9); }
+            continue;
+        }
         // a key's character, presses only (2.8a2: releases and
         // the modifiers come too); then ev.a is what it was before
         if (ev.kind == WM_EV_KEY) {

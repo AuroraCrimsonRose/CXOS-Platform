@@ -38,6 +38,12 @@ const WM_DIM_MAX: u32 = 4096;       // a window's largest side
 const WM_TITLE_H: u32 = 20;
 const WM_EDGE: u32 = 2;
 const WM_CLOSE_W: u32 = 16;
+// 2.8b2b: a resizable window's corner, inside its content, takes a press
+// as the start of a resize (Haiku's resize knob); so do its right and
+// bottom edges, one way each
+const WM_GRIP: u32 = 12;
+const WM_SIZE_MIN_W: u32 = 64;      // the close box and a little of the title
+const WM_SIZE_MIN_H: u32 = 32;
 const WM_HANG_MS: u64 = 2000;       // events unread this long: not answering
 
 // Keys the server keeps for itself, which no client sees (roadmap Phase 2
@@ -100,6 +106,7 @@ struct ds_lprops {
 
 const WM_F_ALPHA: u32 = 1;          // the client's pixels carry alpha
 const WM_F_OVERLAY: u32 = 2;        // above every ordinary window; takes no input
+const WM_F_RESIZE: u32 = 4;         // the user may resize it: it answers WM_EV_RESIZE (2.8b2b)
 
 // ---- the system's own screen, consent (section 7) ----
 // What a client must be given before it may do these.
@@ -142,6 +149,7 @@ const WM_EV_CLOSE: u32 = 4;         // its close box was pressed
 const WM_EV_FRAME: u32 = 5;         // what it committed is on the screen: draw the next
 const WM_EV_TIMER: u32 = 6;         // a timed wait ran out with nothing else to give (2.8a3)
 const WM_EV_WAKE: u32 = 7;          // the client asked to be woken (DS_OP_WAKE, from another of its threads; 2.8b1)
+const WM_EV_RESIZE: u32 = 8;        // a, b: the content size the user asks for; answered with DS_OP_WINDOW_SIZE (2.8b2b)
 
 struct wm_event {
     kind: u32,
@@ -225,6 +233,12 @@ struct wm {
     focus: u32,
     capture: u32,       // the window a press landed in
     drag: u32,          // the window being dragged
+    sizing: u32,        // the window being resized, or WM_NONE (2.8b2b)
+    size_axes: u32,     // 1 its width, 2 its height, 3 both
+    size_w0: u32,       // its content's size when the press came
+    size_h0: u32,
+    size_aw: u32,       // the size last asked for
+    size_ah: u32,
     grab_x: u32,
     grab_y: u32,
     px: u32,
@@ -396,6 +410,15 @@ fn wm_push(w: *wm, c: u32, kind: u32, win: u32, a: i32, b: i32, e: i32) -> void 
             return;
         }
     }
+    // a size not yet read is replaced by the newer one: a drag asks once
+    if (kind == WM_EV_RESIZE) {
+        let k: u32 = 0;
+        while (k < cl.n) {
+            let q: *wm_event = &cl.ring[(cl.head + k) % WM_RING];
+            if (q.kind == WM_EV_RESIZE && q.win == win) { q.a = a; q.b = b; return; }
+            k = k + 1;
+        }
+    }
     if (cl.n == WM_RING) { return; }
     let ev: *wm_event = &cl.ring[(cl.head + cl.n) % WM_RING];
     ev.kind = kind; ev.win = win; ev.a = a; ev.b = b; ev.c = e; ev.reserved = 0;
@@ -562,18 +585,54 @@ const WM_ZONE_CONTENT: u32 = 1;
 const WM_ZONE_TITLE: u32 = 2;
 const WM_ZONE_CLOSE: u32 = 3;
 const WM_ZONE_EDGE: u32 = 4;
+const WM_ZONE_GRIP: u32 = 5;        // a resizable window's corner (2.8b2b)
 
 fn wm_zone(win: *wm_win, x: u32, y: u32) -> u32 {
     let fw: u32 = wm_frame_w(win);
-    if (x < win.x || y < win.y || x - win.x >= fw || y - win.y >= wm_frame_h(win)) { return WM_ZONE_NONE; }
+    let fh: u32 = wm_frame_h(win);
+    if (x < win.x || y < win.y || x - win.x >= fw || y - win.y >= fh) { return WM_ZONE_NONE; }
     let fx: u32 = x - win.x;
     let fy: u32 = y - win.y;
     if (fy >= WM_TITLE_H) {
+        if ((win.flags & WM_F_RESIZE) != 0 && fx + WM_GRIP >= fw && fy + WM_GRIP >= fh) { return WM_ZONE_GRIP; }
         if (fx >= WM_EDGE && fx < WM_EDGE + win.w && fy < WM_TITLE_H + win.h) { return WM_ZONE_CONTENT; }
         return WM_ZONE_EDGE;
     }
     if (fw > WM_CLOSE_W + 2 * WM_EDGE && fx >= fw - WM_EDGE - WM_CLOSE_W && fx < fw - WM_EDGE) { return WM_ZONE_CLOSE; }
     return WM_ZONE_TITLE;
+}
+
+// Which of a window's sides a press at (x, y) resizes: 1 its width, 2 its
+// height, 3 both, 0 neither (not resizable, or not its corner, right or
+// bottom edge).
+fn wm_size_axes(win: *wm_win, x: u32, y: u32) -> u32 {
+    if ((win.flags & WM_F_RESIZE) == 0) { return 0; }
+    let zone: u32 = wm_zone(win, x, y);
+    if (zone == WM_ZONE_GRIP) { return 3; }
+    if (zone != WM_ZONE_EDGE) { return 0; }
+    let axes: u32 = 0;
+    if (x - win.x >= WM_EDGE + win.w) { axes = axes | 1; }
+    if (y - win.y >= WM_TITLE_H + win.h) { axes = axes | 2; }
+    return axes;
+}
+
+// The size a drag from the press point to the pointer asks for, held to
+// what a window may be, as a WM_EV_RESIZE: the client answers with new
+// buffers (wm_resize), and until it does the window keeps its size.
+fn wm_size_drag(w: *wm) -> void {
+    let win: *wm_win = &w.win[w.sizing];
+    let nw: i32 = w.size_w0 as i32;
+    let nh: i32 = w.size_h0 as i32;
+    if ((w.size_axes & 1) != 0) { nw = nw + (w.px as i32) - (w.grab_x as i32); }
+    if ((w.size_axes & 2) != 0) { nh = nh + (w.py as i32) - (w.grab_y as i32); }
+    if (nw < (WM_SIZE_MIN_W as i32)) { nw = WM_SIZE_MIN_W as i32; }
+    if (nh < (WM_SIZE_MIN_H as i32)) { nh = WM_SIZE_MIN_H as i32; }
+    if (nw > (WM_DIM_MAX as i32)) { nw = WM_DIM_MAX as i32; }
+    if (nh > (WM_DIM_MAX as i32)) { nh = WM_DIM_MAX as i32; }
+    if ((nw as u32) == w.size_aw && (nh as u32) == w.size_ah) { return; }
+    w.size_aw = nw as u32;
+    w.size_ah = nh as u32;
+    wm_push(w, win.client, WM_EV_RESIZE, w.sizing, nw, nh, 0);
 }
 
 // Can input reach it?
@@ -606,6 +665,7 @@ fn wm_top_shown(w: *wm) -> u32 {
 // Nothing may go on pointing at a window input can no longer reach.
 fn wm_let_go(w: *wm, i: u32) -> void {
     if (w.drag == i) { w.drag = WM_NONE; }
+    if (w.sizing == i) { w.sizing = WM_NONE; }
     if (w.capture == i) { w.capture = WM_NONE; }
     if (w.focus == i) {
         // only a window that still has a client is told it lost focus
@@ -650,6 +710,7 @@ fn wm_workspace(w: *wm, n: u32) -> void {
     w.ws = n;
     sp_to(&w.ws_pos, (n * w.sw) as i32, SP_K, SP_C);
     w.drag = WM_NONE;
+    w.sizing = WM_NONE;
     w.capture = WM_NONE;
     wm_focus_set(w, wm_top_shown(w));
 }
@@ -708,13 +769,28 @@ fn wm_pointer(w: *wm, x: i32, y: i32, buttons: u32) -> void {
         wm_move(w, w.drag, nx, ny);
         return;
     }
+    if (w.sizing != WM_NONE) {
+        if (released == 1) { w.sizing = WM_NONE; return; }
+        wm_size_drag(w);
+        return;
+    }
 
     let top: u32 = wm_top_at(w, w.px, w.py);
     if (pressed == 1 && top != WM_NONE) {
         let zone: u32 = wm_zone(&w.win[top], w.px, w.py);
+        let axes: u32 = wm_size_axes(&w.win[top], w.px, w.py);
         wm_raise(w, top);
         wm_focus_set(w, top);
         if (zone == WM_ZONE_CLOSE) { wm_request_close(w, top); return; }
+        if (axes != 0) {
+            w.sizing = top;
+            w.size_axes = axes;
+            w.grab_x = w.px;
+            w.grab_y = w.py;
+            w.size_w0 = w.win[top].w; w.size_h0 = w.win[top].h;
+            w.size_aw = w.size_w0; w.size_ah = w.size_h0;
+            return;
+        }
         if (zone == WM_ZONE_TITLE) {
             w.drag = top;
             w.grab_x = w.px - w.win[top].x;
@@ -743,7 +819,7 @@ fn wm_init(w: *wm, comp: *ds_comp, desktop: *ds_surface, cursor: *ds_surface, fo
     w.trusted = trusted; w.mark = mark;
     ds_fill(mark, 0, 0, mark.width, mark.height, WM_COL_MARK);
     w.sw = comp.back.width; w.sh = comp.back.height;
-    w.focus = WM_NONE; w.capture = WM_NONE; w.drag = WM_NONE;
+    w.focus = WM_NONE; w.capture = WM_NONE; w.drag = WM_NONE; w.sizing = WM_NONE;
     w.px = w.sw / 2; w.py = w.sh / 2;
     sp_rest(&w.ws_pos, 0);
     wm_restack(w);
@@ -827,6 +903,38 @@ fn wm_window_reap(w: *wm, i: u32) -> void {
     ds_surface_free(&win.buf[1]);
     ds_surface_free(&win.frame);
     wm_let_go(w, i);
+}
+
+// Window i's content becomes width x height, in the client's two new
+// buffers s0 and s1 (2.8b2b): 0, E_INVALID_ARGS (not resizable, or a size
+// it may not be), or the error making its frame. The old buffers, their
+// leases and the frame go; nothing is shown in it until it commits, and
+// what it had committed and not yet been told of is still told of
+// (want_frame), so a client waiting for that frame is not left waiting.
+fn wm_resize(w: *wm, i: u32, width: u32, height: u32, s0: *ds_surface, s1: *ds_surface) -> i32 {
+    let win: *wm_win = &w.win[i];
+    if (win.used == 0 || win.ghost == 1 || (win.flags & WM_F_RESIZE) == 0) { return E_INVALID_ARGS; }
+    if (width < WM_SIZE_MIN_W || height < WM_SIZE_MIN_H || width > WM_DIM_MAX || height > WM_DIM_MAX) { return E_INVALID_ARGS; }
+    let frame: ds_surface;
+    let rc: i32 = ds_surface_new(&frame, width + 2 * WM_EDGE, height + WM_TITLE_H + WM_EDGE);
+    if (rc != 0) { return rc; }
+    wm_damage_win(w, win);
+    if (win.lease[0] > 0) { handle_close(win.lease[0]); }
+    if (win.lease[1] > 0) { handle_close(win.lease[1]); }
+    win.lease[0] = 0; win.lease[1] = 0;
+    win.cur = WM_NONE;
+    wm_restack(w);
+    // the stack no longer names them, so nothing composes from them now
+    ds_surface_free(&win.buf[0]);
+    ds_surface_free(&win.buf[1]);
+    ds_surface_free(&win.frame);
+    win.w = width; win.h = height;
+    win.buf[0] = *s0;
+    win.buf[1] = *s1;
+    win.frame = frame;
+    wm_restack(w);
+    wm_paint_frame(w, i);
+    return 0;
 }
 
 // A ghost's slot back, the first one's: its index, or WM_NONE if there are none.
@@ -969,6 +1077,7 @@ fn wm_ts_paint(w: *wm) -> void {
 fn wm_ts_cover(w: *wm) -> void {
     if (w.ts != WM_TS_NONE) { return; }
     w.drag = WM_NONE;
+    w.sizing = WM_NONE;
     if (w.capture != WM_NONE) {
         wm_pointer_to(w, w.capture, 0);
         w.capture = WM_NONE;

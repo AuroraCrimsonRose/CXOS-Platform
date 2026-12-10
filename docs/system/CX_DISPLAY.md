@@ -153,6 +153,24 @@ clipboard (2.8a2: `DS_OP_CLIP_SET`, `DS_OP_CLIP_GET`; who may use it, and
 when: `system/CX_TOOLKIT.md` §9). `DS_OP_WAKE` (2.8b1) lets another thread
 of a client answer its waiting call with `WM_EV_WAKE` (one, however many
 are asked for before it is read): what a terminal's reader thread uses.
+
+Resizing (2.8b2b): a window opened with `WM_F_RESIZE` can be resized
+from a 12-pixel corner inside its content (`WM_GRIP`, after Haiku's resize
+knob) and from its right and bottom edges, one direction each. The server
+does not stretch anything. It sends the client `WM_EV_RESIZE` with the
+content size asked for, held between `WM_SIZE_MIN_W` x `WM_SIZE_MIN_H`
+(64 x 32) and `WM_DIM_MAX`. An ask the client has not read yet is
+replaced by the newer one, so a long drag queues one event. The client
+answers with `DS_OP_WINDOW_SIZE` and two new buffers of that size
+(`win_resize`). The server then lets the old buffers and their leases go,
+and shows nothing in the window until the client's next commit. A client
+may also ask for a size of its own accord. A window without the flag is
+never resized. The server composes at most one frame per `DSV_FRAME_MS`
+(16 ms). Damage that arrives sooner waits for its frame, and the loop
+wakes when that frame is due. Before this, every batch of input composed,
+and a drag redrew its window several times a frame. Gaps: the grip is not
+drawn, and the left and top edges do not resize.
+
 Clients are started with `GRANT_CONSOLE` alone, except the terminal,
 `/System/Programs/terminal.xsex` by that path only, which is also given
 `GRANT_SPAWN` and `GRANT_DISK` (as far as the server holds them) to start

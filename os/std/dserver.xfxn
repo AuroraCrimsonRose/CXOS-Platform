@@ -42,6 +42,7 @@ struct dsv {
     proc: [16]i32,      // each client's process; WM_CLIENT_MAX
     frames: u32,
     pixels: u64,
+    next_frame: u64,    // no frame is composed before this (ms): one a DSV_FRAME_MS (2.8b2b)
     locale: [16]u8,     // its clients' locale (2.8a4; empty: en): dsv_set_locale
     // 2.8a′4: the user's interface, from /Shared/Config/ui.xuco (dsv_ui_load)
     face: [2]of_face,   // the UI face, regular and bold (mem 0: none)
@@ -325,7 +326,7 @@ fn dsv_map(h: i32, width: u32, height: u32, out: *ds_surface) -> i32 {
 fn dsv_window_new(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep, handles: u32) -> i32 {
     if (handles != 2) { return E_INVALID_ARGS; }
     if (req.w == 0 || req.h == 0 || req.w > WM_DIM_MAX || req.h > WM_DIM_MAX) { return E_INVALID_ARGS; }
-    if ((req.flags & (0 - 1 - WM_F_ALPHA - WM_F_OVERLAY)) != 0) { return E_INVALID_ARGS; }
+    if ((req.flags & (0 - 1 - WM_F_ALPHA - WM_F_OVERLAY - WM_F_RESIZE)) != 0) { return E_INVALID_ARGS; }
     if ((req.flags & WM_F_OVERLAY) != 0 && (s.w.client[c].caps & WM_CAP_OVERLAY) == 0) { return E_ACCESS_DENIED; }
     let a: ds_surface;
     let b: ds_surface;
@@ -339,6 +340,25 @@ fn dsv_window_new(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep, handles: u32) -> 
     dsv_inhandles[0] = 0;
     dsv_inhandles[1] = 0;       // the window's now
     rep.win = id as u32;
+    return 0;
+}
+
+// A resizable window's new size, in two new buffers (2.8b2b): what the
+// client answers a WM_EV_RESIZE with, or asks for itself. wm_resize says
+// which sizes are allowed.
+fn dsv_window_size(s: *dsv, c: u32, req: *ds_req, handles: u32) -> i32 {
+    if (handles != 2 || wm_owns(&s.w, c, req.win) == 0) { return E_INVALID_ARGS; }
+    if (req.w == 0 || req.h == 0 || req.w > WM_DIM_MAX || req.h > WM_DIM_MAX) { return E_INVALID_ARGS; }
+    let a: ds_surface;
+    let b: ds_surface;
+    let rc: i32 = dsv_map(dsv_inhandles[0], req.w, req.h, &a);
+    if (rc != 0) { return rc; }
+    rc = dsv_map(dsv_inhandles[1], req.w, req.h, &b);
+    if (rc != 0) { vm_unmap(a.px, 0); return rc; }
+    rc = wm_resize(&s.w, req.win, req.w, req.h, &a, &b);
+    if (rc != 0) { vm_unmap(a.px, 0); vm_unmap(b.px, 0); return rc; }
+    dsv_inhandles[0] = 0;
+    dsv_inhandles[1] = 0;       // the window's now
     return 0;
 }
 
@@ -443,6 +463,7 @@ fn dsv_receive(s: *dsv) -> void {
         }
         if (req.op == DS_OP_WINDOW_NEW) { rep.status = dsv_window_new(s, c, req, &rep, count); }
         if (req.op == DS_OP_COMMIT) { rep.status = dsv_commit(s, c, req, &rep, count); }
+        if (req.op == DS_OP_WINDOW_SIZE) { rep.status = dsv_window_size(s, c, req, count); }
         if (req.op == DS_OP_WINDOW_CLOSE && count == 0 && wm_owns(&s.w, c, req.win) == 1) {
             wm_window_destroy(&s.w, req.win);
             rep.status = 0;
@@ -502,7 +523,16 @@ fn dsv_settle(s: *dsv) -> void {
         }
         c = c + 1;
     }
-    dsv_compose(s);
+    // At most one frame a DSV_FRAME_MS: input wakes the loop many times a
+    // frame, and a drag composed each time redrew its window as often
+    // (2.8b2b). Damage not yet composed waits, and dsv_step's wait ends
+    // when it is due. The time is taken after composing, so a slow
+    // compose is not followed at once by another.
+    if (s.comp.damage.n == 0) { dsv_compose(s); }
+    else if (time_now_ms() >= s.next_frame) {
+        dsv_compose(s);
+        s.next_frame = time_now_ms() + DSV_FRAME_MS;
+    }
     c = 0;
     while (c < WM_CLIENT_MAX) {
         let cl: *wm_client = &s.w.client[c];
@@ -530,7 +560,13 @@ fn dsv_settle(s: *dsv) -> void {
 // One turn of the loop: wait up to a frame, deal with what came, settle.
 fn dsv_step(s: *dsv) -> void {
     let evs: [16]queue_event;
-    let n: i32 = queue_wait(s.queue, &evs[0], 16, time_deadline_ms(DSV_FRAME_MS));
+    // damage waiting for its frame: wake when it is due
+    let ms: u64 = DSV_FRAME_MS;
+    let now: u64 = time_now_ms();
+    if (s.comp.damage.n != 0) {
+        if (s.next_frame > now) { ms = s.next_frame - now; } else { ms = 0; }
+    }
+    let n: i32 = queue_wait(s.queue, &evs[0], 16, time_deadline_ms(ms));
     let i: i32 = 0;
     while (i < n) {
         let key: u64 = evs[i].key;

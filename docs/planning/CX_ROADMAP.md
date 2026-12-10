@@ -1647,10 +1647,17 @@ language work in `language/CX_X_PLAN.md`.
      lines as output comes and returns to the screen on a key that types
      (`std/term.xfxn` `tm_view`, `tm_view_key`; the toolkit's `tk_grid_row`).
      No wheel (no mouse driver reports one) and no scroll bar yet. **b2b**
-     resize: windows cannot be resized at all yet, so the server needs it
-     first (a frame edge to drag, new buffers, the size to the client), then
-     the grid and `TK_CELLS_MAX`, and the new size to the shell over the
-     control pipe. **b3** the interrupt over the
+     resize, in two: **b2b1 done** (2026-12-10) the server. A
+     `WM_F_RESIZE` window's corner grip and its right and bottom edges ask
+     the client for a size (`WM_EV_RESIZE`, coalesced, at least 64x32), and
+     the client answers with new buffers (`DS_OP_WINDOW_SIZE`,
+     `win_resize`). wdemo is the first client. The server now composes at
+     most one frame per 16 ms (the drag-redraw bug). The grip is not drawn,
+     and the left and top edges don't resize. **b2b2** the terminal: the
+     toolkit passes the size on, the grid follows it (`TK_CELLS_MAX` and
+     its bump allocator), no reflow (rows clipped or padded, as xterm
+     does), and the new size goes to the shell over the control pipe.
+     **b3** the interrupt over the
      control pipe, then history.
    - **2.8c, the default session:** the executive starts displayd and a
      terminal instead of the console shell, and falls back to the console

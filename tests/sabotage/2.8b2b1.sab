@@ -1,0 +1,196 @@
+# Step 2.8b2b1, resizing a window: the corner and the right and bottom
+# edges of a WM_F_RESIZE window ask its client for a size (WM_EV_RESIZE,
+# one per window however long the drag), the client answers with new
+# buffers (DS_OP_WINDOW_SIZE, win_resize), and the server composes at most
+# one frame a DSV_FRAME_MS (std/wm.xfxn, std/dserver.xfxn, std/window.xfxn).
+# Each sabotage removes one rule or one step, and the x test that covers it
+# must fail at the step named.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the pointer (wm.xfxn) ----
+
+[grip-missing]
+# the corner is content: a press there is the client's
+expect = x: windows: a corner or an edge resizes @ step 7902
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if ((win.flags & WM_F_RESIZE) != 0 && fx + WM_GRIP >= fw && fy + WM_GRIP >= fh) { return WM_ZONE_GRIP; }
+===
+>>>
+
+[asks-queued]
+# each size asked for is queued, not the newest kept
+expect = x: windows: a corner or an edge resizes @ step 7904
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+            if (q.kind == WM_EV_RESIZE && q.win == win) { q.a = a; q.b = b; return; }
+===
+>>>
+
+[same-size-asked]
+# a move that changes nothing asks again
+expect = x: windows: a corner or an edge resizes @ step 7906
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if ((nw as u32) == w.size_aw && (nh as u32) == w.size_ah) { return; }
+===
+>>>
+
+[no-least-size]
+# a drag past the corner asks for less than a window may be
+expect = x: windows: a corner or an edge resizes @ step 7907
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (nw < (WM_SIZE_MIN_W as i32)) { nw = WM_SIZE_MIN_W as i32; }
+===
+>>>
+
+[release-kept]
+# letting go does not end the resize
+expect = x: windows: a corner or an edge resizes @ step 7908
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (released == 1) { w.sizing = WM_NONE; return; }
+        wm_size_drag(w);
+===
+        if (released == 1) { return; }
+        wm_size_drag(w);
+>>>
+
+[right-edge-dead]
+# the right edge does not resize the width
+expect = x: windows: a corner or an edge resizes @ step 7910
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (x - win.x >= WM_EDGE + win.w) { axes = axes | 1; }
+===
+>>>
+
+[shown-kept]
+# the old buffer stays the one shown after the swap
+expect = x: windows: a corner or an edge resizes @ step 7918
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    win.lease[0] = 0; win.lease[1] = 0;
+    win.cur = WM_NONE;
+===
+    win.lease[0] = 0; win.lease[1] = 0;
+>>>
+
+[resize-least-unchecked]
+# wm_resize takes a size under the least
+expect = x: windows: a corner or an edge resizes @ step 7914
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (width < WM_SIZE_MIN_W || height < WM_SIZE_MIN_H || width > WM_DIM_MAX || height > WM_DIM_MAX) { return E_INVALID_ARGS; }
+    let frame: ds_surface;
+===
+    if (width > WM_DIM_MAX || height > WM_DIM_MAX) { return E_INVALID_ARGS; }
+    let frame: ds_surface;
+>>>
+
+[pointer-flag-ignored]
+# a window not made resizable resizes from its corner anyway
+expect = x: windows: a corner or an edge resizes @ step 7925
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if ((win.flags & WM_F_RESIZE) == 0) { return 0; }
+    let zone: u32 = wm_zone(win, x, y);
+===
+    let zone: u32 = wm_zone(win, x, y);
+    if (zone == WM_ZONE_CONTENT && x - win.x + WM_GRIP >= wm_frame_w(win) && y - win.y + WM_GRIP >= wm_frame_h(win)) { return 3; }
+>>>
+
+[resize-flag-ignored]
+# wm_resize resizes a window not made resizable
+expect = x: windows: a corner or an edge resizes @ step 7927
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (win.used == 0 || win.ghost == 1 || (win.flags & WM_F_RESIZE) == 0) { return E_INVALID_ARGS; }
+===
+    if (win.used == 0 || win.ghost == 1) { return E_INVALID_ARGS; }
+>>>
+
+# ---- frames (dserver.xfxn) ----
+
+[frames-unpaced]
+# every settle composes, however soon after the last
+expect = x: windows: a frame a tick, damage kept @ step 7955
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    else if (time_now_ms() >= s.next_frame) {
+===
+    else if (1 == 1) {
+>>>
+
+[frame-time-unset]
+# the next frame's time is never set
+expect = x: windows: a frame a tick, damage kept @ step 7953
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        s.next_frame = time_now_ms() + DSV_FRAME_MS;
+===
+>>>
+
+[move-old-undamaged]
+# a move damages where the window is, not where it was
+expect = x: windows: a title bar drags @ step 163
+expect = x: windows: a frame a tick, damage kept @ step 7958
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (win.x == x && win.y == y) { return; }
+    wm_damage_win(w, win);
+===
+    if (win.x == x && win.y == y) { return; }
+>>>
+
+# ---- the protocol (dserver.xfxn, window.xfxn) ----
+
+[flag-refused]
+# the server refuses WM_F_RESIZE as a flag nobody has defined
+expect = x: windows: resized through the protocol @ step 7976
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if ((req.flags & (0 - 1 - WM_F_ALPHA - WM_F_OVERLAY - WM_F_RESIZE)) != 0) { return E_INVALID_ARGS; }
+===
+    if ((req.flags & (0 - 1 - WM_F_ALPHA - WM_F_OVERLAY)) != 0) { return E_INVALID_ARGS; }
+>>>
+
+[size-call-unhandled]
+# the server does not answer DS_OP_WINDOW_SIZE
+expect = x: windows: resized through the protocol @ step 7983
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (req.op == DS_OP_WINDOW_SIZE) { rep.status = dsv_window_size(s, c, req, count); }
+===
+>>>
+
+[client-keeps-old]
+# the client sends the new buffers and goes on drawing into the old
+expect = x: windows: resized through the protocol @ step 7984
+narrow = yes
+edit = os/std/window.xfxn
+<<<
+    win_free(w);
+    w.mem[0] = mem[0]; w.mem[1] = mem[1];
+    w.width = width; w.height = height;
+    w.back = 0;
+    return win_map_back(w);
+===
+    return 0;
+>>>

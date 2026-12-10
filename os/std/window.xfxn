@@ -52,6 +52,7 @@ const DS_OP_CAPTURE: u32 = 9;      // handle: memory for width x height x 4 of t
 const DS_OP_CLIP_SET: u32 = 10;    // w: bytes; handle: memory holding them (WM_CLIP_MAX)
 const DS_OP_CLIP_GET: u32 = 11;    // handle: memory for WM_CLIP_MAX; -> the bytes
 const DS_OP_WAKE: u32 = 12;        // the waiting call (or the next) answered with WM_EV_WAKE: from another thread (2.8b1)
+const DS_OP_WINDOW_SIZE: u32 = 13; // win, w, h; handles: the two new buffers (2.8b2b)
 
 const DS_RECTS_MAX: u32 = 4;
 
@@ -231,6 +232,41 @@ fn win_commit_rects(w: *win, rects: *ds_rect, n: u32) -> i32 {
 }
 
 fn win_commit(w: *win) -> i32 { return win_commit_rects(w, 0 as *ds_rect, 0); }
+
+// The window's content becomes width x height (2.8b2b): what a window opened
+// with WM_F_RESIZE does with a WM_EV_RESIZE. Two new buffers go to the
+// server and the old ones are let go; w.s is the new back buffer, blank,
+// and nothing shows until the next commit. 0, or an error, and the window
+// is as it was.
+fn win_resize(w: *win, width: u32, height: u32) -> i32 {
+    if (width == 0 || height == 0 || width > WM_DIM_MAX || height > WM_DIM_MAX) { return E_INVALID_ARGS; }
+    let bytes: u64 = (width as u64) * (height as u64) * 4;
+    let mem: [2]i32;
+    mem[0] = mem_create(bytes, 0);
+    if (mem[0] <= 0) { return mem[0]; }
+    mem[1] = mem_create(bytes, 0);
+    if (mem[1] <= 0) { let e: i32 = mem[1]; handle_close(mem[0]); return e; }
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_WINDOW_SIZE; req.win = w.id; req.w = width; req.h = height;
+    let hs: [2]ipc_handle;
+    let i: u32 = 0;
+    while (i < 2) {
+        hs[i].handle = mem[i];
+        hs[i].op = IPC_HANDLE_COPY;
+        hs[i].rights = HRIGHT_MAP | HRIGHT_INSPECT;
+        hs[i].reserved = 0;
+        i = i + 1;
+    }
+    let rc: i32 = win_call(w, &req, &rep, &hs[0], 2);
+    if (rc != 0) { handle_close(mem[0]); handle_close(mem[1]); return rc; }
+    win_free(w);
+    w.mem[0] = mem[0]; w.mem[1] = mem[1];
+    w.width = width; w.height = height;
+    w.back = 0;
+    return win_map_back(w);
+}
 
 // The next event, blocking until there is one. 0 or an error (E_PEER_CLOSED:
 // the server has gone).

@@ -1247,6 +1247,206 @@ fn w_drag(arg: u64) -> i32 {
     return 0;
 }
 
+// 7900: a resizable window (2.8b2b): its corner and its right and bottom
+// edges ask the client for a size, one event however far the drag went
+// before it read it, held to WM_SIZE_MIN_*; the new buffers replace the old
+fn w_resize(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 7900; }
+    let c: u32 = wm_client_new(&wx.w);
+    // at (24,24); its content (26,44)-(125,103), its frame to (127,105)
+    let a: u32 = wx_window(c, 100, 60, WM_F_RESIZE, 0xFFAA0000);
+    if (a == WM_NONE) { return 7901; }
+    wx_draw();
+    wx_clear(c);
+    let ev: wm_event;
+    // the corner, inside the content: a resize, not a press for the client
+    wm_pointer(&wx.w, 125, 103, 1);
+    if (wx.w.sizing != a || wx.w.size_axes != 3) { return 7902; }
+    wx_next(c, &ev);
+    if (ev.kind != WM_EV_FOCUS && ev.kind != 0) { return 7903; }
+    wx_clear(c);
+    wm_pointer(&wx.w, 145, 113, 1);
+    wm_pointer(&wx.w, 165, 123, 1);
+    wx_next(c, &ev);
+    if (ev.kind != WM_EV_RESIZE || ev.win != a || ev.a != 140 || ev.b != 80) { return 7904; }
+    wx_next(c, &ev);
+    if (ev.kind != 0) { return 7905; }              // the first ask was replaced, not queued
+    wm_pointer(&wx.w, 165, 123, 1);
+    wx_next(c, &ev);
+    if (ev.kind != 0) { return 7906; }              // the same size is not asked twice
+    wm_pointer(&wx.w, 0, 0, 1);
+    wx_next(c, &ev);
+    if (ev.kind != WM_EV_RESIZE || ev.a != (WM_SIZE_MIN_W as i32) || ev.b != (WM_SIZE_MIN_H as i32)) { return 7907; }
+    wm_pointer(&wx.w, 0, 0, 0);
+    if (wx.w.sizing != WM_NONE) { return 7908; }
+    wm_pointer(&wx.w, 200, 200, 0);
+    wx_next(c, &ev);
+    if (ev.kind != 0) { return 7909; }              // let go: no more asks
+    // the right edge: the width alone
+    wm_pointer(&wx.w, 127, 60, 1);
+    wm_pointer(&wx.w, 137, 90, 1);
+    wm_pointer(&wx.w, 137, 90, 0);
+    wx_next(c, &ev);
+    if (ev.kind != WM_EV_RESIZE || ev.a != 110 || ev.b != 60) { return 7910; }
+    // the bottom edge: the height alone
+    wm_pointer(&wx.w, 70, 105, 1);
+    wm_pointer(&wx.w, 90, 115, 1);
+    wm_pointer(&wx.w, 90, 115, 0);
+    wx_next(c, &ev);
+    if (ev.kind != WM_EV_RESIZE || ev.a != 100 || ev.b != 70) { return 7911; }
+    wx_clear(c);
+    // the answer: new buffers, nothing in them shown until a commit
+    let s0: ds_surface;
+    let s1: ds_surface;
+    if (ds_surface_new(&s0, 140, 80) != 0 || ds_surface_new(&s1, 140, 80) != 0) { return 7912; }
+    ds_fill(&s0, 0, 0, 140, 80, 0xFF0000CC);
+    ds_fill(&s1, 0, 0, 140, 80, 0xFF0000CC);
+    let t0: ds_surface;
+    let t1: ds_surface;
+    if (ds_surface_new(&t0, 63, 80) != 0 || ds_surface_new(&t1, 63, 80) != 0) { return 7913; }
+    if (wm_resize(&wx.w, a, 63, 80, &t0, &t1) != E_INVALID_ARGS) { return 7914; }   // under the least
+    if (wm_resize(&wx.w, a, 140, WM_SIZE_MIN_H - 1, &t0, &t1) != E_INVALID_ARGS) { return 7915; }
+    ds_surface_free(&t0); ds_surface_free(&t1);
+    if (wx.w.win[a].w != 100) { return 7916; }
+    if (wm_resize(&wx.w, a, 140, 80, &s0, &s1) != 0) { return 7917; }
+    let win: *wm_win = &wx.w.win[a];
+    if (win.w != 140 || win.h != 80 || win.cur != WM_NONE) { return 7918; }
+    if (win.frame.width != 144 || win.frame.height != 80 + WM_TITLE_H + WM_EDGE) { return 7919; }
+    wx_draw();
+    if (wx_at(30, 50) != WX_DESK) { return 7920; }      // nothing shown in it yet
+    if (wm_commit(&wx.w, a, 0, 0, 0 as *ds_rect, 0) != WM_NONE) { return 7921; }
+    wx_draw();
+    if (wx_at(30, 50) != 0x0000CC || wx_at(26 + 139, 44 + 79) != 0x0000CC) { return 7922; }
+    if (wx_at(26 + 144, 44 + 84) != WX_DESK) { return 7923; }   // and no further than its frame
+    // a window not made resizable is not resized, by the pointer or the call
+    let cb: u32 = wm_client_new(&wx.w);
+    let b: u32 = wx_window(cb, 100, 60, 0, 0xFF00BB00);     // at (52,52)
+    if (b == WM_NONE) { return 7924; }
+    wx_draw();
+    wx_clear(cb);
+    wm_pointer(&wx.w, 153, 131, 1);
+    if (wx.w.sizing != WM_NONE) { return 7925; }
+    wm_pointer(&wx.w, 153, 131, 0);
+    if (ds_surface_new(&t0, 120, 80) != 0 || ds_surface_new(&t1, 120, 80) != 0) { return 7926; }
+    if (wm_resize(&wx.w, b, 120, 80, &t0, &t1) != E_INVALID_ARGS) { return 7927; }
+    ds_surface_free(&t0); ds_surface_free(&t1);
+    wx_down();
+    return 0;
+}
+
+// 7950: at most one frame a DSV_FRAME_MS, the damage kept for it; and a
+// move damages where the window was and where it is, no more
+fn w_pace(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 7950; }
+    let c: u32 = wm_client_new(&wx.w);
+    let a: u32 = wx_window(c, 100, 60, 0, 0xFFAA0000);      // at (24,24), its frame 104x82
+    if (a == WM_NONE) { return 7951; }
+    wx.next_frame = 0;
+    dsv_settle(&wx);
+    let f0: u32 = wx.frames;
+    if (f0 == 0 || wx.comp.damage.n != 0) { return 7952; }
+    if (wx.next_frame < time_now_ms()) { return 7953; }
+    // moved 3 right and 3 down: the two frames' boxes, which overlap
+    wm_move(&wx.w, a, 27, 27);
+    let area: u64 = 0;
+    let k: u32 = 0;
+    while (k < wx.comp.damage.n) {
+        area = area + (wx.comp.damage.r[k].w as u64) * (wx.comp.damage.r[k].h as u64);
+        k = k + 1;
+    }
+    if (area == 0 || area > (107 * 85) as u64) { return 7954; }
+    // composed just now: this waits for its frame, and is not lost
+    dsv_settle(&wx);
+    if (wx.frames != f0) { return 7955; }
+    if (wx.comp.damage.n == 0) { return 7956; }
+    sleep_ms((DSV_FRAME_MS + 2) as u32);
+    dsv_settle(&wx);
+    if (wx.frames != f0 + 1 || wx.comp.damage.n != 0) { return 7957; }
+    if (wx_at(27 + 2 + 5, 27 + WM_TITLE_H + 5) != 0xAA0000 || wx_at(25, 25) != WX_DESK) { return 7958; }
+    wx_down();
+    return 0;
+}
+
+// 7970: resizing through the protocol, from a client's own thread
+global wx_rs_ep: i32;
+global wx_rs_rc: i32;
+global wx_rs_done: i32;
+global wx_rs_win: win;
+global wx_rs_o: win;
+
+fn wx_rs_body() -> i32 {
+    let w: *win = &wx_rs_win;
+    if (win_open(w, wx_rs_ep, 80, 40, WM_F_RESIZE, "r") != 0) { return 1; }
+    ds_fill(&w.s, 0, 0, 80, 40, 0xFFC0C000);
+    if (win_commit(w) != 0) { return 2; }
+    // a size it may not be, and the window is as it was
+    if (win_resize(w, WM_SIZE_MIN_W - 1, 40) != E_INVALID_ARGS) { return 3; }
+    if (w.width != 80 || w.height != 40 || w.s.width != 80) { return 4; }
+    // the call's shape: one buffer, or buffers too small for the size
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_WINDOW_SIZE; req.win = w.id; req.w = 120; req.h = 50;
+    let hs: [2]ipc_handle;
+    let small: [2]i32;
+    small[0] = mem_create(4096, 0);
+    small[1] = mem_create(4096, 0);
+    if (small[0] <= 0 || small[1] <= 0) { return 5; }
+    let k: u32 = 0;
+    while (k < 2) {
+        hs[k].handle = small[k]; hs[k].op = IPC_HANDLE_COPY;
+        hs[k].rights = HRIGHT_MAP | HRIGHT_INSPECT; hs[k].reserved = 0;
+        k = k + 1;
+    }
+    if (wx_call_raw(wx_rs_ep, (&req) as *u8, sizeof req, &hs[0], 1, &rep) != E_INVALID_ARGS) { return 6; }
+    if (wx_call_raw(wx_rs_ep, (&req) as *u8, sizeof req, &hs[0], 2, &rep) != E_INVALID_ARGS) { return 7; }
+    handle_close(small[0]); handle_close(small[1]);
+    // and a real one
+    if (win_resize(w, 120, 50) != 0) { return 8; }
+    if (w.width != 120 || w.height != 50 || w.s.width != 120 || w.s.height != 50) { return 9; }
+    ds_fill(&w.s, 0, 0, 120, 50, 0xFF00C0C0);
+    if (win_commit(w) != 0) { return 10; }
+    // a window opened without the flag is not resized
+    if (win_open(&wx_rs_o, wx_rs_ep, 80, 40, 0, "o") != 0) { return 11; }
+    if (win_resize(&wx_rs_o, 100, 50) != E_INVALID_ARGS) { return 12; }
+    if (wx_rs_o.width != 80) { return 13; }
+    return 0;
+}
+
+fn wx_rs_thread(arg: u64) -> i32 {
+    wx_rs_rc = wx_rs_body();
+    wx_rs_done = 1;
+    return 0;
+}
+
+fn w_resize_ipc(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 7970; }
+    let c: u32 = wm_client_new(&wx.w);
+    wx_rs_ep = ep_mint(wx.ep, (c + 1) as u64, HRIGHT_SEND);
+    if (wx_rs_ep <= 0) { return 7971; }
+    wx_rs_done = 0;
+    let t: i32 = thread_spawn(wx_rs_thread, 0, 0);
+    if (t <= 0) { return 7972; }
+    let t0: u64 = time_now_ms();
+    while (wx_rs_done == 0 && time_now_ms() - t0 < WX_WAIT_MS) { dsv_step(&wx); }
+    if (wx_rs_done == 0) { return 7973; }
+    let tc: i32 = 0;
+    if (thread_join(t, time_deadline_ms(10000), &tc) != 0) { return 7974; }
+    if (wx_rs_rc != 0) { return 7975 + wx_rs_rc; }      // 7976..7988
+    // the server has the new size, and shows what was committed in it
+    let win: *wm_win = &wx.w.win[wx_rs_win.id];
+    if (win.w != 120 || win.h != 50) { return 7990; }
+    wx_draw();
+    let cx: u32 = win.x + WM_EDGE;
+    let cy: u32 = win.y + WM_TITLE_H;
+    if (wx_at(cx + 119, cy + 49) != 0x00C0C0) { return 7991; }
+    win_free(&wx_rs_win);
+    win_free(&wx_rs_o);
+    handle_close(wx_rs_ep);
+    wx_down();
+    return 0;
+}
+
 // 180: only what a commit says changed is composed, and a rectangle
 // cannot reach outside its window
 fn w_commit(arg: u64) -> i32 {
@@ -1483,7 +1683,7 @@ fn wx_cap_body() -> i32 {
     if (win_capture(w, mem) != E_ACCESS_DENIED) { return 4; }
     if (win_open(&wx_cap_o, wx_cap_ep, 20, 20, WM_F_OVERLAY, "o") != E_ACCESS_DENIED) { return 5; }
     // a flag nobody has defined is not read as one
-    if (win_open(&wx_cap_o, wx_cap_ep, 20, 20, 4, "o") != E_INVALID_ARGS) { return 6; }
+    if (win_open(&wx_cap_o, wx_cap_ep, 20, 20, 8, "o") != E_INVALID_ARGS) { return 6; }
     // the user allows the first and refuses the second
     if (win_consent(w, WM_CAP_CAPTURE) != 0) { return 7; }
     if (win_consent(w, WM_CAP_OVERLAY) != E_ACCESS_DENIED) { return 8; }
@@ -1897,7 +2097,8 @@ fn wx_shown(n: u32) -> u32 {
         let k: u32 = 0;
         let up: u32 = 0;
         while (k < wx.w.zn) { if (wx.w.win[wx.w.z[k]].cur != WM_NONE) { up = up + 1; } k = k + 1; }
-        if (up == n) { return 1; }
+        // shown: committed, and composed (2.8b2b: a frame can wait a tick)
+        if (up == n && wx.comp.damage.n == 0) { return 1; }
     }
     return 0;
 }
@@ -2081,7 +2282,7 @@ fn wx_hostile_body() -> i32 {
     hs[1].handle = mem_create(((WM_DIM_MAX + 1) as u64) * 4, 0);
     req.w = WM_DIM_MAX + 1; req.h = 1;
     if (wx_call_raw(wx_hostile_ep, (&req) as *u8, sizeof req, &hs[0], 2, &rep) != E_INVALID_ARGS) { return 5; }
-    req.w = 1; req.flags = 4;           // the first bit nothing has defined
+    req.w = 1; req.flags = 8;           // the first bit nothing has defined
     if (wx_call_raw(wx_hostile_ep, (&req) as *u8, sizeof req, &hs[0], 2, &rep) != E_INVALID_ARGS) { return 6; }
     // a lease on some other object, offered as the window's buffer
     let other: i32 = mem_create(40 * 30 * 4, 0);
@@ -3821,6 +4022,9 @@ fn all() -> void {
     test_run("windows: the clipboard needs a press",   w_clipboard,                30000);
     test_run("windows: the pointer, held by a press",  w_pointer,                  30000);
     test_run("windows: a title bar drags",             w_drag,                     30000);
+    test_run("windows: a corner or an edge resizes",   w_resize,                   30000);
+    test_run("windows: a frame a tick, damage kept",   w_pace,                     30000);
+    test_run("windows: resized through the protocol",  w_resize_ipc,               120000);
     test_run("windows: a commit's damage, bounded",    w_commit,                   30000);
     test_run("windows: transparency",                  w_alpha,                    30000);
     test_run("windows: not answering, grey and ended", w_hung,                     30000);
