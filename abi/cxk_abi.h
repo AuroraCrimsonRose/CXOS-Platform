@@ -1974,7 +1974,7 @@ struct mouse_state {
 
 struct log_entry {
     uint32_t seq;
-    uint32_t sev;                               /* 0 INFO, 1 OK, 2 WARN, 3 ERR, 4 FAIL */
+    uint32_t sev;                               /* 0 INFO, 1 OK, 2 WARN, 3 ERR, 4 FAIL, 5 EXP (an error the self-tests caused on purpose) */
     char system[LOG_SYSTEM_W];                  /* the tag: EXEC, KTEST, or the pid as "pid 3" */
     char subsystem[LOG_SYSTEM_W];
     char event[LOG_EVENT_W];

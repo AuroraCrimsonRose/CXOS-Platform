@@ -333,6 +333,24 @@ public class BootVerdictTests
 
     [Fact]
     [Trait(Categories.Key, Categories.Unit)]
+    public void An_image_with_its_self_tests_off_fails_at_once()
+    {
+        // kmain's line when kernel.xkco says self_tests = false: the boot is
+        // refused by name, not left waiting for a summary that never comes.
+        const string log = "[KTEST   ] - [INFO] - self-tests off: self_tests = false in kernel.xkco\n" +
+                           "[EXEC    ] - [INFO] - executive launched, pid 1\n";
+        foreach (bool full in new[] { false, true })
+        {
+            var v = BootVerdict.Classify(log, full);
+            Assert.Equal(BootOutcome.Fail, v.Outcome);
+            Assert.Contains("self-tests are off", v.Reason);
+        }
+        // even with a summary from somewhere else in the log
+        Assert.Equal(BootOutcome.Fail, BootVerdict.Classify(Summary + log, full: false).Outcome);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
     public void Verification_boots_never_write_to_the_image()
     {
         // Booting a release image without -snapshot once broke its SHA256SUMS.

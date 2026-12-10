@@ -29,7 +29,12 @@ void kconfig_defaults(struct kconfig *out) {
     out->memory_quota = VM_DEFAULT_QUOTA;
     out->chaos_permille = 0;
     out->chaos_seed   = 0;
+    out->self_tests   = 1;
 }
+
+/* What kconfig_load applied: the built-in value until it applies a file. */
+static int self_tests_on = 1;
+int kconfig_self_tests(void) { return self_tests_on; }
 
 /* One integer setting: read it, range-check it, or say why not. */
 static int setting(const char *s, struct xd_val *v, uint32_t lo, uint32_t hi,
@@ -77,6 +82,9 @@ int kconfig_parse(const char *s, uint32_t len, struct kconfig *out,
         } else if (xd_sym_is(s, &k, "chaos_seed")) {
             if (setting(s, &v, 0, 0xFFFFFFFFu, &n, why, "chaos_seed must fit 32 bits") < 0) return -1;
             c.chaos_seed = n;
+        } else if (xd_sym_is(s, &k, "self_tests")) {
+            if (xd_bool(s, &v, &n) != XD_OK) { *why = "self_tests must be true or false"; return -1; }
+            c.self_tests = n;
         } else {
             *err_at = k.at;
             *why = "unknown key";
@@ -137,12 +145,14 @@ void kconfig_load(void) {
     }
     vm_set_default_quota(c.memory_quota);
     proc_set_handle_limit(c.max_handles);
+    self_tests_on = (int)c.self_tests;
 
     klog("KCONFIG", SEV_OK, KCONFIG_PATH " applied");
     klog_child_u32("kernel stack KiB: ", c.kernel_stack / KIB, LOG_COLOR_VALUE, "");
     klog_child_u32("max threads: ", c.max_threads, LOG_COLOR_VALUE, "");
     klog_child_u32("max handles: ", c.max_handles, LOG_COLOR_VALUE, "");
     klog_child_u32("memory quota MiB: ", c.memory_quota / MIB, LOG_COLOR_VALUE, "");
+    klog_child(c.self_tests ? "self-tests: on" : "self-tests: off");
     chaos_boot(&c);
 }
 

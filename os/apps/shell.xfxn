@@ -575,13 +575,13 @@ fn cmd_log(arg: *u8) -> void {
 
     let first: u32 = 0;
     if (want != 0 && want < total) { first = total - want; }
-    let sev: [5]*u8;
-    sev[0] = "INFO"; sev[1] = "OK  "; sev[2] = "WARN"; sev[3] = "ERR "; sev[4] = "FAIL";
+    let sev: [6]*u8;
+    sev[0] = "INFO"; sev[1] = "OK  "; sev[2] = "WARN"; sev[3] = "ERR "; sev[4] = "FAIL"; sev[5] = "EXP ";
 
     let k: u32 = first;
     while (k < total && log_read(k, &e) == 1) {
         puts("[");
-        if (e.sev < 5) { puts(sev[e.sev]); } else { puts("?   "); }
+        if (e.sev < 6) { puts(sev[e.sev]); } else { puts("?   "); }
         puts("] ");
         put_fixed(&e.system[0], LOG_SYSTEM_W);
         if (e.subsystem[0] != 0) { puts("/"); put_fixed(&e.subsystem[0], LOG_SYSTEM_W); }

@@ -387,7 +387,7 @@ static void put_bl(uint32_t *len, const char *s) {
     while (s && *s && *len < XCRL_BOOTLOG_MAX) bootlog[(*len)++] = *s++;
 }
 
-static const char *const sev_name[] = { "INFO", "OK  ", "WARN", "ERR ", "FAIL" };
+static const char *const sev_name[] = { "INFO", "OK  ", "WARN", "ERR ", "FAIL", "EXP " };
 
 void crashlog_bootlog_note(uint32_t n, const char *what) {
     storage_lock();
@@ -420,7 +420,7 @@ int crashlog_save_bootlog(void) {
         if (!e) break;
         if (len + SLOG_SYS_W + SLOG_SUB_W + SLOG_EVT_W + 16 > cap) break;
         put_bl(&len, "[");
-        put_bl(&len, e->sev < 5 ? sev_name[e->sev] : "?   ");
+        put_bl(&len, e->sev < 6 ? sev_name[e->sev] : "?   ");
         put_bl(&len, "] ");
         put_bl(&len, e->system);
         if (e->subsystem[0]) { put_bl(&len, "/"); put_bl(&len, e->subsystem); }

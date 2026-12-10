@@ -463,8 +463,16 @@ void kmain_late(void) {
     platform_hw_report();
 
     /* run the kernel self-tests (ktest.c) first - they create + reap their own
-       ring-3 threads, so let them finish before starting the executive. */
-    ktest_run();
+       ring-3 threads, so let them finish before starting the executive. Their
+       errors are deliberate, and logged as such (klog_expect). Off when
+       kernel.xkco says self_tests = false; verify-boot refuses such an image. */
+    if (kconfig_self_tests()) {
+        klog_expect(1);
+        ktest_run();
+        klog_expect(0);
+    } else {
+        klog("KTEST", SEV_INFO, "self-tests off: self_tests = false in kernel.xkco");
+    }
 
     /* `cxk verify-crashlog` armed the crash area: panic now, through the same
        path any panic takes, for the next boot to recover. After the

@@ -45,6 +45,7 @@ endforeach()
 # committed switched on. And it admits only UNSIGNED - a tampered image, a
 # forged signature or a file that is not a program is refused as always.
 option(DEV_UNSIGNED "development kernel: run unsigned images - never ship one" OFF)
+option(SELF_TESTS "the disk's kernel.xkco runs the self-tests at boot (cxk os build --no-self-tests)" ON)
 if(DEV_UNSIGNED)
     list(APPEND CXK_DEFS -DCXK_DEV_UNSIGNED=1)
     message(WARNING "DEV_UNSIGNED=ON: this kernel runs UNSIGNED images. "
@@ -807,12 +808,24 @@ execute_process(COMMAND ${CXK} check-xdata --help
                 RESULT_VARIABLE CXK_HAS_XDATA OUTPUT_QUIET ERROR_QUIET)
 if(CXK_HAS_XDATA EQUAL 0)
     set(XDCHECK COMMAND ${CXK} check-xdata --quiet --keys exec,args,start,every,grants ${SERVICE_XOSV}
-                COMMAND ${CXK} check-xdata --quiet --keys kernel_stack_kib,max_threads,max_handles,memory_quota_mib,chaos_permille,chaos_seed ${KERNEL_XKCO})
+                COMMAND ${CXK} check-xdata --quiet --keys kernel_stack_kib,max_threads,max_handles,memory_quota_mib,chaos_permille,chaos_seed,self_tests ${KERNEL_XKCO})
 else()
     message(WARNING "this cxk predates check-xdata - service descriptors will not be checked "
                     "at build time. Republish cxk from the DevKit to enable it.")
     set(XDCHECK COMMAND ${CMAKE_COMMAND} -E echo "  service descriptors and kernel.xkco NOT checked - cxk predates check-xdata")
 endif()
+
+# The disk's copy, with the self-tests off when SELF_TESTS is (xkco_stage.cmake).
+# The flag file changes only when the option does, so flipping it restages.
+set(KERNEL_XKCO_STAGED ${BUILD_DIR}/kernel.xkco)
+file(CONFIGURE OUTPUT ${BUILD_DIR}/self_tests.flag CONTENT "${SELF_TESTS}")
+add_custom_command(
+    OUTPUT ${KERNEL_XKCO_STAGED}
+    COMMAND ${CMAKE_COMMAND} -DIN=${KERNEL_XKCO} -DOUT=${KERNEL_XKCO_STAGED}
+            -DSELF_TESTS=${SELF_TESTS} -P ${SRC_DIR}/tools/cmake/xkco_stage.cmake
+    DEPENDS ${KERNEL_XKCO} ${BUILD_DIR}/self_tests.flag ${SRC_DIR}/tools/cmake/xkco_stage.cmake
+    COMMENT "kernel.xkco for the disk (self-tests ${SELF_TESTS})"
+)
 
 # A narrowed boot's list of self-tests (kernel/ktest.h): written by `cxk test
 # sabotage --narrow` and emptied after it, outside the tree so that the tree
@@ -878,7 +891,7 @@ set(CXK_STAGED_SHARED
     --stage System/Services/setcheck.xosv=${SRC_DIR}/os/services/setcheck.xosv
     --stage System/Services/disabled.xosv=${SRC_DIR}/os/services/disabled.xosv
     --stage System/Services/heartbeat.xosv=${SRC_DIR}/os/services/heartbeat.xosv
-    --stage System/Config/kernel.xkco=${KERNEL_XKCO}
+    --stage System/Config/kernel.xkco=${KERNEL_XKCO_STAGED}
     --stage System/Config/ktest.only=${KTEST_ONLY}
 )
 
@@ -893,7 +906,7 @@ add_custom_command(
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
             ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
-            ${SERVICE_XOSV} ${KERNEL_XKCO} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
+            ${SERVICE_XOSV} ${KERNEL_XKCO} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )
 add_custom_target(cxk_disk ALL DEPENDS ${CXK_DISK})

@@ -1,0 +1,82 @@
+# The boot log tells the self-tests' deliberate errors from real ones
+# (Aurora, 2026-11-18). While kmain runs the self-tests, klog_expect is on
+# and an error not tagged KTEST is logged as EXP (kernel/lib/string/logging.c
+# klog_as_logged), on screen, serial, the ring and the saved boot log; a
+# KTEST error is a self-test failing and stays ERR. kernel.xkco's self_tests
+# (kernel/kconfig.c) turns the self-tests off; kmain obeying it, and
+# verify-boot refusing such an image, are checked by a --no-self-tests boot.
+# Tests: ktest.c test_log_expected 1-8, test_kconfig (kc_self_tests).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[never-expected]
+# klog_expect changes nothing: the self-tests' faults log as ERR again
+expect = the self-tests' errors are logged as expected @ failed at step 1
+narrow = yes
+edit = kernel/lib/string/logging.c
+<<<
+void klog_expect(int on) { expecting = on; }
+===
+void klog_expect(int on) { expecting = on * 0; }
+>>>
+
+[offscreen-unmapped]
+# a line kept off the screen keeps its ERR
+expect = the self-tests' errors are logged as expected @ failed at step 2
+narrow = yes
+edit = kernel/lib/string/logging.c
+<<<
+    LOG_LOCKED();
+    sev = klog_as_logged(tag, sev);
+    prefix(tag, sev, 0);
+===
+    LOG_LOCKED();
+    prefix(tag, sev, 0);
+>>>
+
+[u32-unmapped]
+# a line with a value keeps its ERR
+expect = the self-tests' errors are logged as expected @ failed at step 3
+narrow = yes
+edit = kernel/lib/string/logging.c
+<<<
+    sev = klog_as_logged(tag, sev);
+    prefix(tag, sev, !quiet || loud(sev));
+    if (label)
+===
+    prefix(tag, sev, !quiet || loud(sev));
+    if (label)
+>>>
+
+[ktest-hidden]
+# a self-test's own failure is logged as expected too (its report line is
+# then EXP, so no reason text is required)
+expect = the self-tests' errors are logged as expected
+narrow = yes
+edit = kernel/lib/string/logging.c
+<<<
+    if (tag && !tag[i] && !k[i]) return sev;
+===
+    if (tag && !tag[i] && !k[i] && 0) return sev;
+>>>
+
+[prefix-is-ktest]
+# any tag starting KTEST counts as a self-test's report
+expect = the self-tests' errors are logged as expected @ failed at step 5
+narrow = yes
+edit = kernel/lib/string/logging.c
+<<<
+    if (tag && !tag[i] && !k[i]) return sev;
+===
+    if (tag && !k[i]) return sev;
+>>>
+
+[self-tests-key-ignored]
+# self_tests = false parses but changes nothing
+expect = kernel config (X Data, linked X)
+narrow = yes
+edit = kernel/kconfig.c
+<<<
+            c.self_tests = n;
+===
+            c.self_tests = n | 1;
+>>>

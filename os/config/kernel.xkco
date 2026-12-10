@@ -36,3 +36,8 @@ memory_quota_mib = 64
 // a kernel built with test hooks.
 chaos_permille = 0
 chaos_seed = 0
+
+// Run the kernel's self-tests at boot: true or false. They take minutes and
+// fault on purpose (logged as EXP, not ERR); `cxk verify-boot` needs them, so
+// it refuses an image with them off. `cxk os build --no-self-tests` writes false.
+self_tests = true

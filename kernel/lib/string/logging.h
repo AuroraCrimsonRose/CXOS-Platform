@@ -16,7 +16,12 @@
  * Severity presets (name / color):
  *     SEV_INFO  INFO  light blue     SEV_OK    OK    green
  *     SEV_WARN  WARN  yellow         SEV_ERR   ERR   red
- *     SEV_FAIL  FAIL  red
+ *     SEV_FAIL  FAIL  red            SEV_EXP   EXP   grey
+ *
+ * SEV_EXP is never asked for: it is how an SEV_ERR line is logged while
+ * klog_expect is on (the self-tests, whose faults are deliberate). A line
+ * tagged KTEST keeps SEV_ERR, since that is a self-test saying it failed. So
+ * an [ERR ] line in a boot log is always a real error.
  *
  * NOTE: not pure - drives the console. Lives in lib/string as the text/log
  * layer; relocate beside console.c if that coupling ever matters.
@@ -41,7 +46,8 @@ typedef enum {
     SEV_OK,
     SEV_WARN,
     SEV_ERR,
-    SEV_FAIL
+    SEV_FAIL,
+    SEV_EXP          /* an error the self-tests caused on purpose: klog_expect */
 } log_sev_t;
 
 /* "[ tag ] - [ SEV ] - msg" */
@@ -66,5 +72,12 @@ void klog_offscreen(const char *tag, log_sev_t sev, const char *msg);
    console; there is no way back. */
 void klog_quiet(void);
 int  klog_is_quiet(void);
+
+/* While on, an SEV_ERR line not tagged KTEST is logged as SEV_EXP: kmain
+   turns it on for the self-tests and off after them. */
+void klog_expect(int on);
+
+/* The severity a line tagged `tag` asked for as `sev` is logged with now. */
+log_sev_t klog_as_logged(const char *tag, log_sev_t sev);
 
 #endif

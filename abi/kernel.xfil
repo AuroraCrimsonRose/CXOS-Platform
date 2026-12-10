@@ -1543,7 +1543,7 @@ const LOG_SYSTEM_W: u32 = 12
 const LOG_EVENT_W: u32 = 48
 struct log_entry {
     seq: u32
-    sev: u32                        /// 0 INFO, 1 OK, 2 WARN, 3 ERR, 4 FAIL
+    sev: u32                        /// 0 INFO, 1 OK, 2 WARN, 3 ERR, 4 FAIL, 5 EXP (an error the self-tests caused on purpose)
     system: char[LOG_SYSTEM_W]      /// the tag: EXEC, KTEST, or the pid as "pid 3"
     subsystem: char[LOG_SYSTEM_W]
     event: char[LOG_EVENT_W]

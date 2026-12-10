@@ -22,6 +22,7 @@ static const struct { const char *name; uint8_t attr; } sev_tbl[] = {
     { "WARN", VGA_ATTR(VGA_YELLOW,      VGA_BLACK) },  /* SEV_WARN */
     { "ERR",  VGA_ATTR(VGA_LIGHT_RED,   VGA_BLACK) },  /* SEV_ERR  */
     { "FAIL", VGA_ATTR(VGA_LIGHT_RED,   VGA_BLACK) },  /* SEV_FAIL */
+    { "EXP",  VGA_ATTR(VGA_DARK_GREY,   VGA_BLACK) },  /* SEV_EXP  */
 };
 #define SEV_COUNT (int)(sizeof(sev_tbl) / sizeof(sev_tbl[0]))
 
@@ -40,6 +41,23 @@ static int screen = 1;
 
 void klog_quiet(void) { quiet = 1; }
 int  klog_is_quiet(void) { return quiet; }
+
+/* The self-tests' errors are deliberate (logging.h): while they run, an
+   error is logged as expected, unless it is a self-test's own report. */
+static int expecting;
+void klog_expect(int on) { expecting = on; }
+
+log_sev_t klog_as_logged(const char *tag, log_sev_t sev) {
+    if (!expecting || sev != SEV_ERR) return sev;
+    const char *k = "KTEST";
+    int i = 0;
+    while (tag && tag[i] && k[i] && tag[i] == k[i]) i++;
+    if (tag && !tag[i] && !k[i]) return sev;
+    return SEV_EXP;
+}
+
+/* Whether a line reaches the screen once the console is quiet: an error. */
+static int loud(log_sev_t sev) { return sev == SEV_ERR || sev == SEV_FAIL; }
 
 static void out_s(const char *s, uint8_t attr) {
     if (screen) console_puts_color(s, attr);
@@ -90,7 +108,8 @@ static void prefix(const char *tag, log_sev_t sev, int on_screen) {
 
 void klog(const char *tag, log_sev_t sev, const char *msg) {
     LOG_LOCKED();
-    prefix(tag, sev, !quiet || sev >= SEV_ERR);
+    sev = klog_as_logged(tag, sev);
+    prefix(tag, sev, !quiet || loud(sev));
     if (msg) out_s(msg, LOG_MSG_COL);
     out_nl();
     if (!slog_in_progress) slog_record(tag, "", sev, msg);
@@ -100,6 +119,7 @@ void klog(const char *tag, log_sev_t sev, const char *msg) {
    line, which was never meant to be seen there. */
 void klog_offscreen(const char *tag, log_sev_t sev, const char *msg) {
     LOG_LOCKED();
+    sev = klog_as_logged(tag, sev);
     prefix(tag, sev, 0);
     if (msg) out_s(msg, LOG_MSG_COL);
     out_nl();
@@ -110,7 +130,8 @@ void klog_u32(const char *tag, log_sev_t sev,
               const char *label, uint32_t value, uint8_t value_attr,
               const char *suffix) {
     LOG_LOCKED();
-    prefix(tag, sev, !quiet || sev >= SEV_ERR);
+    sev = klog_as_logged(tag, sev);
+    prefix(tag, sev, !quiet || loud(sev));
     if (label)  out_s(label, LOG_MSG_COL);
     out_u32(value, value_attr);
     if (suffix) out_s(suffix, LOG_MSG_COL);

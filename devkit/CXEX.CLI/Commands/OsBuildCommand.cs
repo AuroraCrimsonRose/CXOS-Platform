@@ -45,6 +45,10 @@ public class OsBuildCommand : Command<OsBuildCommand.Settings>
         [Description("Build directory. Default: <root>/build.")]
         public string? BuildDir { get; set; }
 
+        [CommandOption("--no-self-tests")]
+        [Description("The disk's kernel.xkco says self_tests = false: the boot skips the kernel's self-tests. verify-boot refuses such an image.")]
+        public bool NoSelfTests { get; set; }
+
         [CommandOption("--clean")]
         [Description("Delete the build directory first, forcing a full rebuild.")]
         public bool Clean { get; set; }
@@ -142,6 +146,8 @@ public class OsBuildCommand : Command<OsBuildCommand.Settings>
         defines.Add(sign ? "-DSIGN=ON" : "-DSIGN=OFF");
         if (s.Dev) defines.Add("-DDEV_UNSIGNED=ON");
         defines.Add($"-DCXK_KEY={keyName}");
+        // Always said, so a cached OFF never outlives the build that asked for it.
+        defines.Add(s.NoSelfTests ? "-DSELF_TESTS=OFF" : "-DSELF_TESTS=ON");
 
         // The public half is needed whether or not anything is signed: it is what
         // the kernel's root of trust is generated from. Named here rather than
@@ -172,6 +178,8 @@ public class OsBuildCommand : Command<OsBuildCommand.Settings>
         else
             AnsiConsole.MarkupLine($"[yellow]no signing key[/] - building UNSIGNED (run: cxk keygen tools/{keyName})");
         AnsiConsole.MarkupLine($"[grey]trusted key:[/] tools/{keyName}.xkpk, compiled into the kernel");
+        if (s.NoSelfTests)
+            AnsiConsole.MarkupLine("[yellow]self-tests off[/] - the boot skips them; verify-boot will refuse this image");
 
         // ---- [4/5] configure ----
         if (s.Clean && Directory.Exists(buildDir))

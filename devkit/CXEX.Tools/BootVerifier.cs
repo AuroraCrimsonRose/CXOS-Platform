@@ -21,6 +21,8 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
     /// <summary>The kernel's own summary line.</summary>
     private static readonly Regex Summary = new(@"self-tests?:\s*all\s+(\d+)\s+passed(?:,\s*(\d+)\s+skipped)?", RegexOptions.IgnoreCase);
     private static readonly Regex TestsFailed = new(@"self-tests failed", RegexOptions.IgnoreCase);
+    /// <summary>kmain's line when kernel.xkco turns the self-tests off (cxk os build --no-self-tests).</summary>
+    private static readonly Regex TestsOff = new(@"self-tests off: self_tests = false");
 
     /// <summary>
     /// The kernel's panic banner. Matched exactly, not as the word "panic": the
@@ -75,6 +77,8 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
             string tail = log.Substring(panic.Index, (end < 0 ? log.Length : Math.Min(log.Length, end + 200)) - panic.Index);
             return new BootVerdict(BootOutcome.Fail, "kernel panic: " + tail.Replace("\r", "").Trim(), null);
         }
+        if (TestsOff.IsMatch(log))
+            return new BootVerdict(BootOutcome.Fail, "the self-tests are off in this image (kernel.xkco self_tests = false, cxk os build --no-self-tests): no boot it makes is judged", null);
         int n;
         string head;
         if (TestsFailed.IsMatch(log))

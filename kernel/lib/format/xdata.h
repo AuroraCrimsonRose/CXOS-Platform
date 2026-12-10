@@ -63,6 +63,7 @@ int32_t     xd_get(const char *s, struct xd_val *rec, const char *key, struct xd
 int32_t     xd_entry_at(const char *s, struct xd_val *rec, uint32_t index,
                         struct xd_val *key, struct xd_val *val);
 int32_t     xd_u32(const char *s, struct xd_val *v, uint32_t *out);
+int32_t     xd_bool(const char *s, struct xd_val *v, uint32_t *out);
 int32_t     xd_sym_is(const char *s, struct xd_val *v, const char *name);
 
 #endif

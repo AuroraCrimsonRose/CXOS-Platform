@@ -61,6 +61,7 @@
 #include "exec.h"
 #include "kstack.h"
 #include "kconfig.h"
+#include "syslog.h"
 #include "arch/cpu.h"          /* arch_kernel_stack_current / _default */
 #include "arch/cpu_ops.h"
 #include "arch/usermode.h"     /* enter_usermode */
@@ -3749,6 +3750,57 @@ static int kc_refused(const char *doc, uint32_t want_at) {
     return c.max_threads == 999 && at == want_at && why && why[0];
 }
 
+/* self_tests: on unless the file says false (kmain skips ktest_run then). */
+static int kc_self_tests(void) {
+    struct kconfig c;
+    uint32_t at;
+    const char *why;
+    kconfig_defaults(&c);
+    if (c.self_tests != 1) return 0;
+    if (kconfig_parse("max_threads = 8\n", 16, &c, &at, &why) != 0 || c.self_tests != 1) return 0;
+    if (kconfig_parse("self_tests = false\n", 19, &c, &at, &why) != 0 || c.self_tests != 0) return 0;
+    if (kconfig_parse("self_tests = true\n", 18, &c, &at, &why) != 0 || c.self_tests != 1) return 0;
+    return 1;
+}
+
+/* The self-tests' errors are logged as expected (logging.h): every way a line
+   is logged records SEV_EXP in the ring for an error while klog_expect is on,
+   except a KTEST line, which is a self-test saying it failed. Each line here
+   is itself logged as expected, so a passing boot shows no [ERR ] for it. */
+static int le_recorded(const char *event, log_sev_t want) {
+    uint32_t n = slog_count();
+    for (uint32_t back = 0; back < 16 && back < n; back++) {     /* other CPUs may log too */
+        const struct slog_entry *e = slog_get(n - 1 - back);
+        if (!e) return 0;
+        uint32_t i = 0;
+        while (event[i] && e->event[i] == event[i]) i++;
+        if (!event[i] && (i == SLOG_EVT_W || !e->event[i])) return e->sev == (uint8_t)want;
+    }
+    return 0;
+}
+
+static int test_log_expected(void) {
+    int step = 0;
+    klog_expect(1);
+    klog("PROC", SEV_ERR, "deliberate: klog under klog_expect");
+    if (!le_recorded("deliberate: klog under klog_expect", SEV_EXP)) { step = 1; goto out; }
+    klog_offscreen("PROC", SEV_ERR, "deliberate: offscreen under klog_expect");
+    if (!le_recorded("deliberate: offscreen under klog_expect", SEV_EXP)) { step = 2; goto out; }
+    klog_u32("USERMODE", SEV_ERR, "deliberate: klog_u32 under klog_expect ", 7, LOG_COLOR_VALUE, "");
+    if (!le_recorded("deliberate: klog_u32 under klog_expect 7", SEV_EXP)) { step = 3; goto out; }
+    /* only an error changes, and a KTEST error never does; KTESTX is not KTEST */
+    if (klog_as_logged("KTEST", SEV_ERR) != SEV_ERR)  { step = 4; goto out; }
+    if (klog_as_logged("KTESTX", SEV_ERR) != SEV_EXP) { step = 5; goto out; }
+    if (klog_as_logged("KTES", SEV_ERR) != SEV_EXP)   { step = 6; goto out; }
+    if (klog_as_logged("PROC", SEV_FAIL) != SEV_FAIL || klog_as_logged("PROC", SEV_WARN) != SEV_WARN) { step = 7; goto out; }
+    klog_expect(0);
+    if (klog_as_logged("PROC", SEV_ERR) != SEV_ERR)   { step = 8; goto out; }
+out:
+    klog_expect(1);     /* as kmain left it: the self-tests are running */
+    if (step) klog_u32("KTEST", SEV_ERR, "expected-error logging failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    return step == 0;
+}
+
 static int test_kconfig(void) {
     struct kconfig c;
     uint32_t at;
@@ -3785,7 +3837,11 @@ static int test_kconfig(void) {
         && kc_refused("memory_quota_mib = -1\n", 19)
         && kc_refused("max_threads = 8 kernel_stack_kib = 8\n", 16)        /* no separator */
         && kc_refused("max_threads = 8\nmax_threads = 9\n", 16)            /* given twice */
-        && kc_refused("max_threads = 12\nkernel_stack_kib = 12\nbogus = 1\n", 39);  /* valid, then not */
+        && kc_refused("max_threads = 12\nkernel_stack_kib = 12\nbogus = 1\n", 39)  /* valid, then not */
+        && kc_self_tests()
+        && kc_refused("self_tests = 1\n", 13)                              /* a number, not a bool */
+        && kc_refused("self_tests = \"false\"\n", 13)
+        && kc_refused("self_tests = no\n", 13);
 }
 
 /* ---- the thread limit, and the stack size, are live settings ---- */
@@ -4074,6 +4130,7 @@ void ktest_run(void) {
     KT("double fault on its own stack",     ktest_arch_double_fault_stack());
     KT("thread 0 on a guarded stack",       test_main_stack());
     KT("kernel config (X Data, linked X)",  test_kconfig());
+    KT("the self-tests' errors are logged as expected", test_log_expected());
     KT("thread limit + stack size",         test_thread_limit());
     KT("thread and pid tables grow past 64", test_thread_table_grows());
     KT("a handle table grows to its limit and is freed", test_handle_table_grows());
