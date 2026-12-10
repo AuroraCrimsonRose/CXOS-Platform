@@ -21,6 +21,7 @@
 // coverage laid over in the widget's colour, and nothing else changed.
 
 import "toolkit_tests.xfxn";
+import "toolkit_ax.xfxn";     // tk_au_clipped (2.8a′5c)
 import "fontfile.xfxn";
 
 global ih_face: of_face;
