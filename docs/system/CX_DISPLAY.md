@@ -100,7 +100,14 @@ client's side), `os/apps/displayd.xfxn`, `os/apps/wdemo.xfxn`.
   sees them, pressed, held or let go.
 - *Not answering.* A client with an event unread and no call waiting for two
   seconds goes grey, can still be moved, and its close box ends it. Any other
-  client's close box only asks.
+  client's close box only asks. The server shows it so, and no client can
+  fake or hide it (2.8c4a, as Serenity does): the window's content and its
+  layers drawn grey and darker by the compositor (`ds_grey`, a layer's
+  `grey`, set in `wm_emit`), the client's own pixels unchanged; the frame
+  grey with " (Not responding)" after the title, which a long title gives
+  way to; the busy pointer (an hourglass the server draws) over its
+  content. All of it goes the moment the client waits for its events again
+  (`wm_hung_set`). Not yet: the Wait / End sheet (2.8c4b).
 - *Not built:* frame pacing beyond one frame event per commit, surviving a
   compositor crash, renderers other than software.
 

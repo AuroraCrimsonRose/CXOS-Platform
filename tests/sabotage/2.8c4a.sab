@@ -1,0 +1,139 @@
+# 2.8c4a: not responding, as the server shows it. The content greyed by the
+# compositor (display.xfxn ds_grey, ds_draw; scene.xfxn sc_world.grey; set in
+# wm.xfxn wm_emit, flipped by wm_hung_set), "(Not responding)" after the
+# title (wm_paint_frame), the busy pointer (wm_busy_want, wm_restack,
+# wm_pointer). Tests: xtest.xfxn's w_hung_shown, and w_hung for the frame.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[grey-not-set]
+# a hung client's content is drawn as it is
+expect = x: windows: not answering, as the server shows it @ step 2307
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (win.client < WM_CLIENT_MAX) { wo.grey = w.client[win.client].hung; }
+===
+    wo.grey = 0;
+>>>
+
+[grey-not-drawn]
+# the layer is marked grey and the compositor ignores it
+expect = x: windows: not answering, as the server shows it @ step 2307
+narrow = yes
+edit = os/std/display.xfxn
+<<<
+        if (l.grey == 1) {
+            while (i < r.w) {
+===
+        if (l.grey == 9) {
+            while (i < r.w) {
+>>>
+
+[frame-greyed]
+# the frame is greyed with the content, so its bar is not the server's grey
+expect = x: windows: not answering, grey and ended @ step 226
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (wm_panel(win) == 0) { sc_put(w.comp, &win.frame, &wo, 0, 0, opaque, 0 as *ds_rect); }
+    // a client not answering: its content and its layers grey, drawn so by
+    // the server, so the app can neither fake it nor hide it (2.8c4a); a
+    // window closing is nobody's
+    if (win.client < WM_CLIENT_MAX) { wo.grey = w.client[win.client].hung; }
+===
+    if (win.client < WM_CLIENT_MAX) { wo.grey = w.client[win.client].hung; }
+    if (wm_panel(win) == 0) { sc_put(w.comp, &win.frame, &wo, 0, 0, opaque, 0 as *ds_rect); }
+>>>
+
+[grey-not-restacked]
+# a hang marks the client and leaves the layers as they were
+expect = x: windows: not answering, as the server shows it @ step 2307
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    w.client[c].hung = hung;
+    wm_restack(w);
+===
+    w.client[c].hung = hung;
+>>>
+
+[words-not-drawn]
+# the title of a hung window is its title alone
+expect = x: windows: not answering, as the server shows it @ step 2308
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (room > used && cl.hung == 1) {
+===
+        if (room > used && cl.hung == 9) {
+>>>
+
+[words-pushed-away]
+# a long title is drawn whole and the words after it are cut
+expect = x: windows: not answering, as the server shows it @ step 2308
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+            if (left > words) { tw = ds_min(tw, left - words); } else { tw = 0; }
+===
+            tw = ds_min(tw, left);
+>>>
+
+[busy-not-shown]
+# the busy pointer is chosen and the plain one drawn
+expect = x: windows: not answering, as the server shows it @ step 2309
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (w.busy_on == 1) { p = w.busy; }
+===
+    if (w.busy_on == 9) { p = w.busy; }
+>>>
+
+[busy-over-any]
+# the busy pointer over any window, answering or not
+expect = x: windows: not answering, as the server shows it @ step 2305
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (w.client[w.win[top].client].hung == 0) { return 0; }
+===
+>>>
+
+[busy-not-followed]
+# the pointer moving does not change which one is drawn
+expect = x: windows: not answering, as the server shows it @ step 2309
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (wm_busy_want(w) != w.busy_on) { wm_restack(w); }
+===
+>>>
+
+[stays-grey]
+# waiting for events again does not end the hang
+expect = x: windows: not answering, as the server shows it @ step 2310
+expect = x: windows: not answering, grey and ended @ step 230
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (ms > 0) { cl.wake_at = w.now + (ms as u64); }
+    cl.since = w.now;
+    wm_hung_set(w, c, 0);
+===
+    if (ms > 0) { cl.wake_at = w.now + (ms as u64); }
+    cl.since = w.now;
+>>>
+
+[ghost-client-read]
+# a window closing is nobody's (client WM_NONE): asking its client whether it
+# answers reads past the clients, and the server faults
+expect = x: animation: open and close
+expect = x tests: the runner ran cleanly @ step 3
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (win.client < WM_CLIENT_MAX) { wo.grey = w.client[win.client].hung; }
+===
+    wo.grey = w.client[win.client].hung;
+>>>

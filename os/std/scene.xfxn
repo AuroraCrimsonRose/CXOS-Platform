@@ -118,7 +118,8 @@ struct sc_world {
     c: i64,
     d: i64,
     alpha: u32,
-    anim: u32           // something above or at this node is moving
+    anim: u32,          // something above or at this node is moving
+    grey: u32           // drawn grey: a client not answering (2.8c4a)
 }
 
 const SC_POS_SAT: i64 = 2147418112;     // DS_POS_MAX in Q16.16
@@ -131,7 +132,7 @@ fn sc_round(v: i64) -> i32 { return (sc_sat(v + 32768, SC_POS_SAT) >> 16) as i32
 fn sc_world_root(p: *sc_world) -> void {
     p.x = 0; p.y = 0;
     p.a = DS_FX_ONE as i64; p.b = 0; p.c = 0; p.d = DS_FX_ONE as i64;
-    p.alpha = 255; p.anim = 0;
+    p.alpha = 255; p.anim = 0; p.grey = 0;
 }
 
 // A child at (px, py) in its parent's space, transformed about its anchor
@@ -151,6 +152,7 @@ fn sc_world_child(out: *sc_world, p: *sc_world, px: i64, py: i64, ax: i64, ay: i
     out.d = sc_sat(sc_mul(p.c, lb) + sc_mul(p.d, ld), DS_M_MAX);
     out.alpha = (p.alpha * alpha + 127) / 255;
     out.anim = p.anim | anim;
+    out.grey = p.grey;
 }
 
 // A surface as a layer, at (ox, oy) in world space wo. clip 0: only the screen.
@@ -167,6 +169,7 @@ fn sc_put(c: *ds_comp, s: *ds_surface, wo: *sc_world, ox: i64, oy: i64, opaque: 
     if (wo.a == (DS_FX_ONE as i64) && wo.d == (DS_FX_ONE as i64) && wo.b == 0 && wo.c == 0) { l.plain = 1; }
     l.alpha = wo.alpha;
     l.anim = wo.anim;
+    l.grey = wo.grey;
     if (clip != (0 as *ds_rect)) { ds_rect_set(&l.clip, clip.x, clip.y, clip.w, clip.h); }
 }
 
@@ -178,7 +181,7 @@ fn sc_box(wo: *sc_world, width: u32, height: u32, sw: u32, sh: u32, r: *ds_rect)
     l.s = &s;
     l.x = sc_round(wo.x); l.y = sc_round(wo.y);
     l.a = wo.a as i32; l.b = wo.b as i32; l.c = wo.c as i32; l.d = wo.d as i32;
-    l.plain = 0;
+    l.plain = 0; l.grey = 0;
     ds_rect_set(&l.clip, 0, 0, sw, sh);
     ds_extent(&l, sw, sh, r);
 }

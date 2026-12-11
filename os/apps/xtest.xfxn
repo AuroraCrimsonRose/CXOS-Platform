@@ -963,6 +963,7 @@ fn wx_down() -> void {
     ds_surface_free(&wx.cursor);
     ds_surface_free(&wx.trusted);
     ds_surface_free(&wx.mark);
+    ds_surface_free(&wx.busy);
 }
 
 fn wx_draw() -> void { ds_compose(&wx.comp); ds_present(&wx.comp, &wx.screen); wm_frames_done(&wx.w); }
@@ -1392,6 +1393,10 @@ fn w_pace(arg: u64) -> i32 {
     let c: u32 = wm_client_new(&wx.w);
     let a: u32 = wx_window(c, 100, 60, 0, 0xFFAA0000);      // at (24,24), its frame 104x82
     if (a == WM_NONE) { return 7951; }
+    // its events read: the server's clock starts at the first real tick, so
+    // one left from before reads as unread for seconds, a client not
+    // answering, and its content is drawn grey (2.8c4a)
+    wx_clear(c);
     wx.next_frame = 0;
     dsv_settle(&wx);
     let f0: u32 = wx.frames;
@@ -1479,7 +1484,9 @@ fn w_resize_ipc(arg: u64) -> i32 {
     let t: i32 = thread_spawn(wx_rs_thread, 0, 0);
     if (t <= 0) { return 7972; }
     let t0: u64 = time_now_ms();
-    while (wx_rs_done == 0 && time_now_ms() - t0 < WX_WAIT_MS) { dsv_step(&wx); }
+    // its client makes calls and never waits for events: busy, not hung
+    // (ay_answering), or its content would be drawn grey (2.8c4a)
+    while (wx_rs_done == 0 && time_now_ms() - t0 < WX_WAIT_MS) { ay_answering(); dsv_step(&wx); }
     if (wx_rs_done == 0) { return 7973; }
     let tc: i32 = 0;
     if (thread_join(t, time_deadline_ms(10000), &tc) != 0) { return 7974; }
@@ -1598,6 +1605,115 @@ fn w_hung(arg: u64) -> i32 {
     wm_wait(&wx.w, cb, 0, 0);
     if (wx.w.client[cb].hung != 0) { return 230; }
     wx_down();
+    return 0;
+}
+
+// How many of a w x h box's pixels at (x0, y0) in s are the title's white.
+fn wx_ink(s: *ds_surface, x0: u32, y0: u32, w: u32, h: u32) -> u32 {
+    let n: u32 = 0;
+    let y: u32 = 0;
+    while (y < h) {
+        let x: u32 = 0;
+        while (x < w) {
+            if (ds_pixel(s, x0 + x, y0 + y) == WM_COL_TEXT) { n = n + 1; }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return n;
+}
+
+// 1 if the w x h box at (xa, y0) in a is the one at (xb, y0) in b.
+fn wx_same(a: *ds_surface, xa: u32, b: *ds_surface, xb: u32, y0: u32, w: u32, h: u32) -> u32 {
+    let y: u32 = 0;
+    while (y < h) {
+        let x: u32 = 0;
+        while (x < w) {
+            if (ds_pixel(a, xa + x, y0 + y) != ds_pixel(b, xb + x, y0 + y)) { return 0; }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return 1;
+}
+
+// 2301: a client not answering, as the server shows it (2.8c4a): its content
+// grey and darker, its own pixels unchanged; "(Not responding)" after the
+// title, whole however long the title is; the busy pointer over its content
+// alone. All of it undone the moment it waits for its events again.
+fn w_hung_shown(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 2301; }
+    if (ds_font_load(&wx.font, "/System/Fonts/console_16.xfnt") != 0) { wx_down(); return 2301; }
+    wx.w.font = &wx.font;
+    let rc: i32 = w_hung_shown_body();
+    wx.w.font = 0 as *ds_font;
+    handle_close(wx.font.mem);
+    wx.font.mem = 0;
+    wx.font.bits = 0 as *u8;
+    wx_down();
+    return rc;
+}
+
+fn w_hung_shown_body() -> i32 {
+    let c: u32 = wm_client_new(&wx.w);
+    let a0: ds_surface; let a1: ds_surface; let b0: ds_surface; let b1: ds_surface;
+    if (ds_surface_new(&a0, 280, 60) != 0 || ds_surface_new(&a1, 280, 60) != 0) { return 2302; }
+    if (ds_surface_new(&b0, 280, 60) != 0 || ds_surface_new(&b1, 280, 60) != 0) { return 2302; }
+    ds_fill(&a0, 0, 0, 280, 60, 0xFF00BB00); ds_fill(&a1, 0, 0, 280, 60, 0xFF00BB00);
+    ds_fill(&b0, 0, 0, 280, 60, 0xFF00BB00); ds_fill(&b1, 0, 0, 280, 60, 0xFF00BB00);
+    let si: i32 = wm_window_new(&wx.w, c, 280, 60, 0, "t", &a0, &a1);
+    let li: i32 = wm_window_new(&wx.w, c, 280, 60, 0, "a title as long as a title goes", &b0, &b1);
+    if (si < 0 || li < 0) { return 2302; }
+    if (wm_commit(&wx.w, si as u32, 0, 0, 0 as *ds_rect, 0) != WM_NONE) { return 2302; }
+    if (wm_commit(&wx.w, li as u32, 0, 0, 0 as *ds_rect, 0) != WM_NONE) { return 2302; }
+    let sw: *wm_win = &wx.w.win[si as u32];
+    let lw: *wm_win = &wx.w.win[li as u32];
+    wx_draw();
+    wx_clear(c);
+    // where the words go: after "t" in the one, after as much of the long
+    // title as leaves room for them in the other
+    let fw: u32 = wx.font.width;
+    let used: u32 = (strlen(&wx.w.client[c].signer[0]) + 1) * fw;
+    let room: u32 = wm_frame_w(sw) - WM_CLOSE_W - WM_PIN_W - 12;
+    let words: u32 = WM_HUNG_WORDS * fw;
+    if (room < used + words + fw) { return 2303; }      // the test's own geometry
+    let xs: u32 = 6 + used + fw;
+    let xl: u32 = 6 + used + ((room - used - words) / fw) * fw;
+    let px: u32 = lw.x + WM_EDGE + 5;
+    let py: u32 = lw.y + WM_TITLE_H + 5;
+    // answering: none of it, the plain pointer on its content
+    wm_pointer(&wx.w, px as i32, py as i32, 0);
+    wx_draw();
+    wx_clear(c);
+    if (wx_ink(&sw.frame, xs, 2, words, wx.font.height) != 0) { return 2304; }
+    if (wx_same(&sw.frame, xs, &lw.frame, xl, 2, words, wx.font.height) == 1) { return 2304; }
+    if (wx_at(px, py) != 0x00BB00 || wx_at(px + 5, py) != 0x00BB00) { return 2305; }
+    wm_tick(&wx.w, 1000);
+    wm_press(&wx.w, 97, 0);                 // the long one is focused: something to read
+    wm_tick(&wx.w, 1000 + WM_HANG_MS);
+    wx_draw();
+    if (wx.w.client[c].hung != 1) { return 2306; }
+    // the content grey at once, nothing else moved; the client's own pixels
+    // as they were
+    let grey: u32 = ds_grey(0xFF00BB00) & 0xFFFFFF;
+    if (grey == 0x00BB00 || wx_at(px + 1, py + WM_BUSY_H + 1) != grey) { return 2307; }
+    if (ds_pixel(&lw.buf[lw.cur], 5, 5) != 0xFF00BB00) { return 2307; }
+    // the words, whole, in both
+    if (wx_ink(&sw.frame, xs, 2, words, wx.font.height) == 0) { return 2308; }
+    if (wx_same(&sw.frame, xs, &lw.frame, xl, 2, words, wx.font.height) != 1) { return 2308; }
+    // the busy pointer on the content, the plain one anywhere else
+    if (wx_at(px + 5, py) != (WM_COL_BUSY_EDGE & 0xFFFFFF)) { return 2309; }
+    wm_pointer(&wx.w, 300, 230, 0);
+    wx_draw();
+    if (wx_at(305, 230) != WX_DESK) { return 2309; }
+    wm_pointer(&wx.w, px as i32, py as i32, 0);
+    wx_draw();
+    if (wx_at(px + 5, py) != (WM_COL_BUSY_EDGE & 0xFFFFFF)) { return 2309; }
+    // waiting again: all of it gone, the pointer where it was
+    wm_wait(&wx.w, c, 0, 0);
+    wx_draw();
+    if (wx_at(px + 1, py + WM_BUSY_H + 1) != 0x00BB00 || wx_at(px + 5, py) != 0x00BB00) { return 2310; }
+    if (wx_ink(&sw.frame, xs, 2, words, wx.font.height) != 0) { return 2310; }
     return 0;
 }
 
@@ -1799,6 +1915,9 @@ fn wx_cap_run() -> i32 {
     if (wx_cap_t <= 0) { return 522; }
     let t0: u64 = time_now_ms();
     while (wx_cap_done == 0 && time_now_ms() - t0 < WX_WAIT_MS) {
+        // its client makes calls and never waits for events: busy, not hung
+        // (ay_answering), or what it captures of itself is grey (2.8c4a)
+        ay_answering();
         dsv_step(&wx);
         if (wx.w.ts == WM_TS_CONSENT && wx.w.ts_armed == 1) {
             if (wx.w.client[c].ask == WM_CAP_CAPTURE) { wm_press(&wx.w, 121, 0); } else { wm_press(&wx.w, 110, 0); }
@@ -2672,10 +2791,22 @@ fn ay_layer(w: u32, parent: u32, width: u32, height: u32, argb: u32) -> i32 {
     return id;
 }
 
+// The test's clients read their events as they come, so seconds on the
+// server's clock do not make them a client not answering, drawn grey
+// (2.8c4a): what they were sent stays for the test to look at.
+fn ay_answering() -> void {
+    let c: u32 = 0;
+    while (c < WM_CLIENT_MAX) {
+        if (wx.w.client[c].used == 1) { wx.w.client[c].since = wx.w.now; }
+        c = c + 1;
+    }
+}
+
 // Everything on the springs, one frame at a time, until it has all arrived.
 fn ay_settle() -> u32 {
     let n: u32 = 0;
     while (wm_any_active(&wx.w) == 1 && n < 500) {
+        ay_answering();
         wm_tick(&wx.w, wx.w.now + 16);
         // each frame in software is minutes of a test under emulation; every
         // fourth still shows what a frame leaves behind for the next to clean
@@ -3090,7 +3221,8 @@ fn a_loop_body() -> i32 {
     let w: u32 = wx_window(c, 100, 60, 0, AY_C);
     if (w == WM_NONE) { return 581; }
     let t0: u64 = time_now_ms();
-    while (wm_any_active(&wx.w) == 1 && time_now_ms() - t0 < WX_WAIT_MS) { dsv_step(&wx); }
+    wx.w.now = t0;                      // the server's clock from here, not from 0
+    while (wm_any_active(&wx.w) == 1 && time_now_ms() - t0 < WX_WAIT_MS) { ay_answering(); dsv_step(&wx); }
     if (wm_any_active(&wx.w) == 1) { return 582; }
     if (wx.frames < 2) { return 583; }
     dsv_step(&wx);                      // whatever the last one left
@@ -4762,6 +4894,7 @@ fn all() -> void {
     test_run("windows: a commit's damage, bounded",    w_commit,                   30000);
     test_run("windows: transparency",                  w_alpha,                    30000);
     test_run("windows: not answering, grey and ended", w_hung,                     30000);
+    test_run("windows: not answering, as the server shows it", w_hung_shown,       30000);
     test_run("windows: a client gone takes its own",   w_gone,                     30000);
     test_run("windows: a timed wait runs out once",     w_timed,                    30000);
     test_run("windows: a wake, however many asked",    w_wake,                     30000);

@@ -135,5 +135,6 @@ fn ln_super(arg: u64) -> i32 {
     ds_surface_free(&lx_wm.cursor);
     ds_surface_free(&lx_wm.trusted);
     ds_surface_free(&lx_wm.mark);
+    ds_surface_free(&lx_wm.busy);
     return rc;
 }

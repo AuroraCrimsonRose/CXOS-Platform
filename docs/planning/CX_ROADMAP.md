@@ -1720,6 +1720,12 @@ language work in `language/CX_X_PLAN.md`.
      (`DS_OP_ON_TOP`), any other is refused (`system/CX_DISPLAY.md` §6).
      Left for later: the Process Manager's option (it has no window yet),
      the frame's menu, the Settings Apps page that shows the list.
+     **c4a done** (2026-12-10) not responding, shown: the content greyed
+     and darkened by the compositor (the client's pixels unchanged), the
+     title with " (Not responding)" after it, kept whole against a long
+     title, and the busy pointer over the content; all undone when it
+     reads its events again (`system/CX_DISPLAY.md` §4). Left for c4b:
+     the sheet (Wait / End it), the close box no longer ending it unasked.
      **The desktop** (Aurora, 2026-11-11): a launcher opened by Super that
      searches first (apps, files, settings and every app's registered
      commands, so it is also the system command palette), with pinned apps

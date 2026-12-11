@@ -34,6 +34,7 @@ struct dsv {
     cursor: ds_surface,
     trusted: ds_surface,    // the system's own screen
     mark: ds_surface,       // that the screen is being read
+    busy: ds_surface,       // the pointer over a window not answering (2.8c4a)
     font: ds_font,
     ep: i32,
     input: i32,         // 0: a virtual screen, driven by wm_key and wm_pointer
@@ -94,6 +95,7 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     if (rc == 0) { rc = ds_surface_new(&s.cursor, cursor_w, cursor_h); }
     if (rc == 0) { rc = ds_surface_new(&s.trusted, s.screen.width, s.screen.height); }
     if (rc == 0) { rc = ds_surface_new(&s.mark, WM_MARK_SIZE, WM_MARK_SIZE); }
+    if (rc == 0) { rc = ds_surface_new(&s.busy, WM_BUSY_W, WM_BUSY_H); }
     if (rc != 0) { return rc; }
     s.ep = ep_create();
     if (s.ep <= 0) { return s.ep; }
@@ -106,7 +108,7 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     let f: *ds_font = 0 as *ds_font;
     if ((width == 0 || width == DSV_VIRTIO_GPU) && (ds_font_load(&s.font, "/System/Fonts/console_16.xfnt") == 0)) { f = &s.font; }
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_ui_load(s); }
-    wm_init(&s.w, &s.comp, &s.desktop, &s.cursor, f, &s.trusted, &s.mark);
+    wm_init(&s.w, &s.comp, &s.desktop, &s.cursor, f, &s.trusted, &s.mark, &s.busy);
     // a virtual screen remembers nothing until a test names its own domain
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_top_load(s, "apps"); }
     return 0;

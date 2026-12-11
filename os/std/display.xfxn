@@ -278,6 +278,19 @@ fn ds_over(src: u32, dst: u32) -> u32 {
 }
 
 // A premultiplied pixel at an opacity of alpha/255.
+// A premultiplied pixel in grey and darkened, its alpha kept: how a window
+// whose client is not answering is shown (2.8c4a; Serenity's Compositor.cpp
+// does the same to the backing store). The luma is never above the alpha, so
+// the result is still premultiplied.
+const DS_GREY_DIM: u32 = 192;       // 256ths of the grey kept
+fn ds_grey(p: u32) -> u32 {
+    let r: u32 = (p >> 16) & 255;
+    let g: u32 = (p >> 8) & 255;
+    let b: u32 = p & 255;
+    let y: u32 = (((r * 77 + g * 150 + b * 29) >> 8) * DS_GREY_DIM) >> 8;
+    return (p & 0xFF000000) | (y << 16) | (y << 8) | y;
+}
+
 fn ds_fade(p: u32, alpha: u32) -> u32 {
     if (alpha == 255) { return p; }
     return ds_scale(p, alpha);
@@ -378,6 +391,7 @@ struct ds_layer {
     alpha: u32,     // 0-255: the whole layer's opacity
     plain: u32,     // 1: the matrix is the identity
     anim: u32,      // 1: moving now, so each frame damages where it is
+    grey: u32,      // 1: drawn grey and darkened (a client not answering, 2.8c4a); its own pixels unchanged
     a: i32,         // screen = (x, y) + [a b; c d] * surface, Q16.16
     b: i32,
     c: i32,
@@ -477,6 +491,7 @@ fn ds_draw_xf(dst: *ds_surface, l: *ds_layer, r: *ds_rect) -> void {
             if (su >= 0 && su < sw && sv >= 0 && sv < sh) {
                 let from: *u32 = ds_row(l.s, sv as u32);
                 let p: u32 = from[su as u32];
+                if (l.grey == 1) { p = ds_grey(p); }
                 if (copy == 1) { row[r.x + i] = p; }
                 else { row[r.x + i] = ds_over(ds_fade(p, l.alpha), row[r.x + i]); }
             }
@@ -505,7 +520,13 @@ fn ds_draw(dst: *ds_surface, l: *ds_layer, clip: *ds_rect) -> void {
         let d: *u32 = ds_row(dst, r.y + j);
         let s: *u32 = ds_row(l.s, oy + j);
         let i: u32 = 0;
-        if (copy == 1) {
+        if (l.grey == 1) {
+            while (i < r.w) {
+                let p: u32 = ds_fade(ds_grey(s[ox + i]), l.alpha);
+                if (copy == 1) { d[r.x + i] = p; } else { d[r.x + i] = ds_over(p, d[r.x + i]); }
+                i = i + 1;
+            }
+        } else if (copy == 1) {
             memcpy((&d[r.x]) as *u8, (&s[ox]) as *u8, r.w * 4);
         } else if (l.alpha == 255) {
             while (i < r.w) { d[r.x + i] = ds_over(s[ox + i], d[r.x + i]); i = i + 1; }
@@ -527,7 +548,7 @@ fn ds_layer_put(c: *ds_comp, s: *ds_surface, x: i32, y: i32, opaque: u32) -> u32
     let i: u32 = c.n;
     let l: *ds_layer = &c.l[i];
     l.s = s; l.x = x; l.y = y; l.visible = 1; l.opaque = opaque;
-    l.alpha = 255; l.plain = 1; l.anim = 0;
+    l.alpha = 255; l.plain = 1; l.anim = 0; l.grey = 0;
     l.a = DS_FX_ONE; l.b = 0; l.c = 0; l.d = DS_FX_ONE;
     ds_rect_set(&l.clip, 0, 0, c.damage.width, c.damage.height);
     c.n = c.n + 1;

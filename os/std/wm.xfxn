@@ -147,6 +147,13 @@ const WM_COL_SIGNER_OTHER: u32 = 0xFFF0D060;
 const WM_COL_FOCUS: u32 = 0xFF2F5F9F;
 const WM_COL_IDLE: u32 = 0xFF4A5058;
 const WM_COL_HUNG: u32 = 0xFF8C8C8C;
+// 2.8c4a: the pointer over a window whose client is not answering, the
+// server's own (Serenity's set_unresponsive swaps the cursor too)
+const WM_BUSY_W: u32 = 12;
+const WM_BUSY_H: u32 = 16;
+const WM_COL_BUSY_EDGE: u32 = 0xFF202020;
+const WM_COL_BUSY_SAND: u32 = 0xFFE8C860;
+const WM_HUNG_WORDS: u32 = 17;      // strlen(wm_hung_words())
 const WM_COL_CLOSE: u32 = 0xFFB83A3A;
 const WM_COL_PIN_ON: u32 = 0xFFE0B040;
 const WM_COL_PIN_OFF: u32 = 0xFF6A7480;
@@ -236,6 +243,8 @@ struct wm {
     comp: *ds_comp,
     desktop: *ds_surface,
     cursor: *ds_surface,
+    busy: *ds_surface,  // the pointer over a window not answering (2.8c4a)
+    busy_on: u32,       // that is the pointer now
     font: *ds_font,     // 0: titles are not drawn
     trusted: *ds_surface,   // the screen only the system draws
     mark: *ds_surface,      // that the screen is being read
@@ -327,7 +336,56 @@ fn wm_restack(w: *wm) -> void {
     let k: u32 = 0;
     while (k < w.zn) { wm_emit(w, &w.win[w.z[k]]); k = k + 1; }
     if (w.marked == 1) { ds_layer_put(w.comp, w.mark, (w.sw - WM_MARK_SIZE - 8) as i32, 4, 1); }
-    w.cursor_layer = ds_layer_put(w.comp, w.cursor, w.px as i32, w.py as i32, 0);
+    let want: u32 = wm_busy_want(w);
+    if (want != w.busy_on) { wm_damage_pointer(w); w.busy_on = want; }
+    let p: *ds_surface = w.cursor;
+    if (w.busy_on == 1) { p = w.busy; }
+    w.cursor_layer = ds_layer_put(w.comp, p, w.px as i32, w.py as i32, 0);
+}
+
+// ---- not answering (2.8c4a) ----
+
+fn wm_hung_words() -> *u8 { return " (Not responding)"; }
+
+// The busy pointer is wanted: the pointer is on the content of a window
+// whose client is not answering, and nothing of the system's is up.
+fn wm_busy_want(w: *wm) -> u32 {
+    if (w.ts != WM_TS_NONE) { return 0; }
+    let top: u32 = wm_top_at(w, w.px, w.py);
+    if (top == WM_NONE) { return 0; }
+    if (w.client[w.win[top].client].hung == 0) { return 0; }
+    if (wm_zone(&w.win[top], w.px, w.py) != WM_ZONE_CONTENT) { return 0; }
+    return 1;
+}
+
+// Where either pointer is drawn now.
+fn wm_damage_pointer(w: *wm) -> void {
+    ds_damage_add(&w.comp.damage, w.px, w.py, ds_max(w.cursor.width, w.busy.width), ds_max(w.cursor.height, w.busy.height));
+}
+
+// Client c answers again (0) or has stopped (1): its windows' frames, their
+// content and the pointer over them follow.
+fn wm_hung_set(w: *wm, c: u32, hung: u32) -> void {
+    if (w.client[c].hung == hung) { return; }
+    w.client[c].hung = hung;
+    wm_restack(w);
+    wm_repaint_client(w, c);
+}
+
+// An hourglass, the server's own: drawn once, at wm_init.
+fn wm_busy_paint(s: *ds_surface) -> void {
+    ds_fill(s, 0, 0, s.width, s.height, 0);
+    ds_fill(s, 0, 0, WM_BUSY_W, 2, WM_COL_BUSY_EDGE);
+    ds_fill(s, 0, WM_BUSY_H - 2, WM_BUSY_W, 2, WM_COL_BUSY_EDGE);
+    let y: u32 = 2;
+    while (y < WM_BUSY_H - 2) {
+        let k: u32 = y - 2;                             // the top bulb narrows
+        if (y >= WM_BUSY_H / 2) { k = WM_BUSY_H - 3 - y; }   // the bottom one widens
+        ds_fill(s, k + 1, y, WM_BUSY_W - 2 * k - 2, 1, WM_COL_BUSY_SAND);
+        ds_fill(s, k, y, 1, 1, WM_COL_BUSY_EDGE);
+        ds_fill(s, WM_BUSY_W - 1 - k, y, 1, 1, WM_COL_BUSY_EDGE);
+        y = y + 1;
+    }
 }
 
 fn wm_win_moving(w: *wm, win: *wm_win) -> u32 {
@@ -364,6 +422,10 @@ fn wm_emit(w: *wm, win: *wm_win) -> void {
         if (win.buf[win.cur].width >= win.w && win.buf[win.cur].height >= win.h) { opaque = 1; }
     }
     if (wm_panel(win) == 0) { sc_put(w.comp, &win.frame, &wo, 0, 0, opaque, 0 as *ds_rect); }
+    // a client not answering: its content and its layers grey, drawn so by
+    // the server, so the app can neither fake it nor hide it (2.8c4a); a
+    // window closing is nobody's
+    if (win.client < WM_CLIENT_MAX) { wo.grey = w.client[win.client].hung; }
     let cx: i64 = (wm_cx(win) as i64) << 16;
     let cy: i64 = (wm_cy(win) as i64) << 16;
     if (win.cur != WM_NONE) {
@@ -411,7 +473,17 @@ fn wm_paint_frame(w: *wm, i: u32) -> void {
         let room: u32 = fw - WM_CLOSE_W - WM_PIN_W - 12;
         let used: u32 = (strlen(&cl.signer[0]) + 1) * w.font.width;
         ds_text(&win.frame, w.font, 6, 2, room, &cl.signer[0], cl.signer_col);
-        if (room > used) { ds_text(&win.frame, w.font, 6 + used, 2, room - used, &win.title[0], WM_COL_TEXT); }
+        if (room > used && cl.hung == 1) {
+            // "(Not responding)" after the title, the server's words: however
+            // long the title, it gives way to them (2.8c4a)
+            let left: u32 = room - used;
+            let tw: u32 = strlen(&win.title[0]) * w.font.width;
+            let words: u32 = WM_HUNG_WORDS * w.font.width;
+            if (left > words) { tw = ds_min(tw, left - words); } else { tw = 0; }
+            tw = (tw / w.font.width) * w.font.width;
+            if (tw > 0) { ds_text(&win.frame, w.font, 6 + used, 2, tw, &win.title[0], WM_COL_TEXT); }
+            ds_text(&win.frame, w.font, 6 + used + tw, 2, left - tw, wm_hung_words(), WM_COL_TEXT);
+        } else if (room > used) { ds_text(&win.frame, w.font, 6 + used, 2, room - used, &win.title[0], WM_COL_TEXT); }
     }
     wm_damage_win(w, win);
 }
@@ -900,6 +972,7 @@ fn wm_pointer(w: *wm, x: i32, y: i32, buttons: u32) -> void {
     w.py = wm_clamp(y, w.sh);
     if (w.ts != WM_TS_NONE) { return; }     // no client is told, and it is keys only
     ds_layer_move(w.comp, w.cursor_layer, w.px as i32, w.py as i32);
+    if (wm_busy_want(w) != w.busy_on) { wm_restack(w); }
     let pressed: u32 = 0;
     let released: u32 = 0;
     if ((buttons & 1) == 1 && (was & 1) == 0) { pressed = 1; }
@@ -962,11 +1035,12 @@ fn wm_pointer(w: *wm, x: i32, y: i32, buttons: u32) -> void {
 // ---- clients and windows ----
 
 fn wm_init(w: *wm, comp: *ds_comp, desktop: *ds_surface, cursor: *ds_surface, font: *ds_font,
-           trusted: *ds_surface, mark: *ds_surface) -> void {
+           trusted: *ds_surface, mark: *ds_surface, busy: *ds_surface) -> void {
     memzero(w as *u8, sizeof *w);
     w.comp = comp; w.desktop = desktop; w.cursor = cursor; w.font = font;
-    w.trusted = trusted; w.mark = mark;
+    w.trusted = trusted; w.mark = mark; w.busy = busy;
     ds_fill(mark, 0, 0, mark.width, mark.height, WM_COL_MARK);
+    wm_busy_paint(busy);
     w.sw = comp.back.width; w.sh = comp.back.height;
     w.focus = WM_NONE; w.capture = WM_NONE; w.drag = WM_NONE; w.sizing = WM_NONE;
     w.px = w.sw / 2; w.py = w.sh / 2;
@@ -1411,7 +1485,7 @@ fn wm_wait(w: *wm, c: u32, token: i32, ms: u32) -> void {
     cl.wake_at = 0;
     if (ms > 0) { cl.wake_at = w.now + (ms as u64); }
     cl.since = w.now;
-    if (cl.hung == 1) { cl.hung = 0; wm_repaint_client(w, c); }
+    wm_hung_set(w, c, 0);
 }
 
 // ---- animation ----
@@ -1578,8 +1652,7 @@ fn wm_tick(w: *wm, now: u64) -> void {
         let cl: *wm_client = &w.client[c];
         // waiting on the user is not the same as not answering
         if (cl.used == 1 && cl.hung == 0 && cl.n > 0 && cl.waiter == 0 && cl.ask == 0 && now - cl.since >= WM_HANG_MS) {
-            cl.hung = 1;
-            wm_repaint_client(w, c);
+            wm_hung_set(w, c, 1);
         }
         // a timed wait that has run out is answered with nothing
         if (cl.used == 1 && cl.waiter > 0 && cl.n == 0 && cl.wake_at != 0 && now >= cl.wake_at) {
