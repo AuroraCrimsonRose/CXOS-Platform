@@ -15,7 +15,8 @@
 //     or to the window a press landed in until the button comes up.
 //   - A press focuses and raises. The title bar drags, the close box asks.
 //   - The server draws the frames, so a client that has stopped answering can
-//     still be moved and closed: its frame goes grey, and its close box ends it.
+//     still be moved and closed: its frame goes grey, and its close box asks
+//     the user, on a sheet only the server draws, whether to wait or end it.
 //
 // As Serenity's WindowServer: a stack bottom first, server-drawn frames, and
 // the client's buffer composed as it was committed.
@@ -154,6 +155,24 @@ const WM_BUSY_H: u32 = 16;
 const WM_COL_BUSY_EDGE: u32 = 0xFF202020;
 const WM_COL_BUSY_SAND: u32 = 0xFFE8C860;
 const WM_HUNG_WORDS: u32 = 17;      // strlen(wm_hung_words())
+// 2.8c4b: the sheet on a window whose client is not answering, the server's
+// own, across the top of its content: "<title> is not responding", the
+// signer, Wait (the default) and End it
+const WM_SHEET_W: u32 = 216;
+const WM_SHEET_H: u32 = 72;
+const WM_SHEET_BTN_W: u32 = 72;
+const WM_SHEET_BTN_H: u32 = 18;
+const WM_SHEET_WAIT_X: u32 = 60;    // WM_SHEET_W - 2 * WM_SHEET_BTN_W - 12
+const WM_SHEET_END_X: u32 = 138;    // WM_SHEET_W - WM_SHEET_BTN_W - 6
+const WM_SHEET_BTN_Y: u32 = 50;     // WM_SHEET_H - WM_SHEET_BTN_H - 4
+const WM_SHEET_OFF: u32 = 0;        // wm_sheet_hit: not on it
+const WM_SHEET_BODY: u32 = 1;
+const WM_SHEET_WAIT: u32 = 2;
+const WM_SHEET_END: u32 = 3;
+const WM_COL_SHEET: u32 = 0xFF262A30;
+const WM_COL_SHEET_EDGE: u32 = 0xFF8C8C8C;
+const WM_COL_SHEET_BTN: u32 = 0xFF4A5058;
+const WM_COL_SHEET_SEL: u32 = 0xFF2F5F9F;
 const WM_COL_CLOSE: u32 = 0xFFB83A3A;
 const WM_COL_PIN_ON: u32 = 0xFFE0B040;
 const WM_COL_PIN_OFF: u32 = 0xFF6A7480;
@@ -187,6 +206,7 @@ struct wm_client {
     n: u32,
     since: u64,         // when the oldest event still unread became that
     hung: u32,
+    sheet_at: u64,      // hung: when the sheet comes up of itself (2.8c4b)
     kill: u32,          // the server is to end it
     caps: u32,          // WM_CAP_*, as the user has allowed
     denied: u32,        // WM_CAP_*, as the user has refused; not asked again
@@ -245,6 +265,9 @@ struct wm {
     cursor: *ds_surface,
     busy: *ds_surface,  // the pointer over a window not answering (2.8c4a)
     busy_on: u32,       // that is the pointer now
+    sheet: *ds_surface, // the not-responding sheet (2.8c4b)
+    sheet_win: u32,     // the window it is on, or WM_NONE: one at a time
+    sheet_sel: u32,     // its chosen button: 0 Wait, 1 End it
     font: *ds_font,     // 0: titles are not drawn
     trusted: *ds_surface,   // the screen only the system draws
     mark: *ds_surface,      // that the screen is being read
@@ -355,6 +378,7 @@ fn wm_busy_want(w: *wm) -> u32 {
     if (top == WM_NONE) { return 0; }
     if (w.client[w.win[top].client].hung == 0) { return 0; }
     if (wm_zone(&w.win[top], w.px, w.py) != WM_ZONE_CONTENT) { return 0; }
+    if (top == w.sheet_win && wm_sheet_hit(w, w.px, w.py) != WM_SHEET_OFF) { return 0; }  // the server's own
     return 1;
 }
 
@@ -365,11 +389,131 @@ fn wm_damage_pointer(w: *wm) -> void {
 
 // Client c answers again (0) or has stopped (1): its windows' frames, their
 // content and the pointer over them follow.
+// Stopped, the sheet comes up of itself once the hang has lasted as long
+// again; answering, the sheet on its window goes (2.8c4b).
 fn wm_hung_set(w: *wm, c: u32, hung: u32) -> void {
     if (w.client[c].hung == hung) { return; }
     w.client[c].hung = hung;
+    if (hung == 1) { w.client[c].sheet_at = w.now + WM_HANG_MS; }
+    if (hung == 0 && w.sheet_win != WM_NONE && w.win[w.sheet_win].client == c) { wm_sheet_close(w); }
     wm_restack(w);
     wm_repaint_client(w, c);
+}
+
+// ---- the sheet (2.8c4b) ----
+//
+// On the window of a client not answering, opened by a press on its content,
+// by its close box (or Alt+F4) or by the hang lasting: "<title> is not
+// responding", who signed it, and Wait (the default; it asks again only
+// after another full hang period) or End it. The server draws it and alone
+// takes its input: while it is up nothing of the pointer over that window's
+// content, nor any key while that window has the focus, reaches the client.
+// It goes the moment the client reads its events again, so an app that
+// answers before End is pressed is not ended. One at a time, as the trusted
+// screen: the next comes up once this one is answered.
+
+// Where the sheet is in window i's frame: across the top of its content,
+// in the middle.
+fn wm_sheet_x(win: *wm_win) -> u32 {
+    if (win.w > WM_SHEET_W) { return wm_cx(win) + (win.w - WM_SHEET_W) / 2; }
+    return wm_cx(win);
+}
+
+// What of the sheet is at screen (x, y): WM_SHEET_OFF, _BODY, _WAIT, _END.
+// Only what shows of it, inside the window's content.
+fn wm_sheet_hit(w: *wm, x: u32, y: u32) -> u32 {
+    if (w.sheet_win == WM_NONE) { return WM_SHEET_OFF; }
+    let win: *wm_win = &w.win[w.sheet_win];
+    if (wm_zone(win, x, y) != WM_ZONE_CONTENT) { return WM_SHEET_OFF; }
+    let sx: u32 = win.x + wm_sheet_x(win);
+    let sy: u32 = win.y + wm_cy(win);
+    if (x < sx || y < sy || x - sx >= WM_SHEET_W || y - sy >= WM_SHEET_H) { return WM_SHEET_OFF; }
+    let fx: u32 = x - sx;
+    let fy: u32 = y - sy;
+    if (fy >= WM_SHEET_BTN_Y && fy < WM_SHEET_BTN_Y + WM_SHEET_BTN_H) {
+        if (fx >= WM_SHEET_WAIT_X && fx < WM_SHEET_WAIT_X + WM_SHEET_BTN_W) { return WM_SHEET_WAIT; }
+        if (fx >= WM_SHEET_END_X && fx < WM_SHEET_END_X + WM_SHEET_BTN_W) { return WM_SHEET_END; }
+    }
+    return WM_SHEET_BODY;
+}
+
+fn wm_sheet_button(w: *wm, x: u32, which: u32, text: *u8) -> void {
+    let col: u32 = WM_COL_SHEET_BTN;
+    if (w.sheet_sel == which) { col = WM_COL_SHEET_SEL; }
+    ds_fill(w.sheet, x, WM_SHEET_BTN_Y, WM_SHEET_BTN_W, WM_SHEET_BTN_H, col);
+    if (w.font != (0 as *ds_font)) { ds_text(w.sheet, w.font, x + 6, WM_SHEET_BTN_Y + 1, WM_SHEET_BTN_W - 8, text, WM_COL_TEXT); }
+}
+
+fn wm_sheet_paint(w: *wm) -> void {
+    let win: *wm_win = &w.win[w.sheet_win];
+    ds_fill(w.sheet, 0, 0, WM_SHEET_W, WM_SHEET_H, WM_COL_SHEET_EDGE);
+    ds_fill(w.sheet, 1, 0, WM_SHEET_W - 2, WM_SHEET_H - 1, WM_COL_SHEET);
+    if (w.font != (0 as *ds_font)) {
+        let line: [64]u8;
+        let n: u32 = strcopy(&line[0], &win.title[0], WM_TITLE_LEN);
+        strcopy(&line[n], " is not responding", 64 - n);
+        ds_text(w.sheet, w.font, 6, 4, WM_SHEET_W - 12, &line[0], WM_COL_TEXT);
+        let cl: *wm_client = &w.client[win.client];
+        ds_text(w.sheet, w.font, 6, 24, WM_SHEET_W - 12, &cl.signer[0], cl.signer_col);
+    }
+    wm_sheet_button(w, WM_SHEET_WAIT_X, 0, "Wait");
+    wm_sheet_button(w, WM_SHEET_END_X, 1, "End it");
+    wm_damage_win(w, win);
+}
+
+// The sheet comes up on window i, if its client is not answering: Wait
+// chosen. Nothing goes on being pressed in it.
+fn wm_sheet_open(w: *wm, i: u32) -> void {
+    let c: u32 = w.win[i].client;
+    if (c >= WM_CLIENT_MAX || w.client[c].hung == 0 || w.sheet_win == i) { return; }
+    if (w.sheet_win != WM_NONE) { wm_sheet_close(w); }
+    if (w.capture == i) { wm_pointer_to(w, i, 0); w.capture = WM_NONE; }
+    w.sheet_win = i;
+    w.sheet_sel = 0;
+    wm_sheet_paint(w);
+    wm_restack(w);
+}
+
+fn wm_sheet_close(w: *wm) -> void {
+    if (w.sheet_win == WM_NONE) { return; }
+    let i: u32 = w.sheet_win;
+    w.sheet_win = WM_NONE;
+    wm_damage_win(w, &w.win[i]);
+    wm_restack(w);
+}
+
+// The user's answer: End it (1) ends the client; Wait (0) leaves it, and
+// the sheet comes back only after another hang period. The sheet is up only
+// while the client is not answering (wm_hung_set takes it down), so an
+// answer always finds it so.
+fn wm_sheet_answer(w: *wm, end: u32) -> void {
+    let c: u32 = w.win[w.sheet_win].client;
+    wm_sheet_close(w);
+    if (end == 1) { w.client[c].kill = 1; return; }
+    w.client[c].sheet_at = w.now + WM_HANG_MS;
+}
+
+// A key while the sheet's window has the focus: the sheet's alone.
+fn wm_sheet_key(w: *wm, code: u32, mods: u32) -> void {
+    if ((mods & (KEYEV_RELEASE | KEYEV_REPEAT)) != 0) { return; }
+    if (code == KC_TAB || code == KC_LEFT || code == KC_RIGHT) {
+        w.sheet_sel = 1 - w.sheet_sel;
+        wm_sheet_paint(w);
+        return;
+    }
+    if (code == KC_ENTER || code == KC_KP_ENTER || code == KC_SPACE) { wm_sheet_answer(w, w.sheet_sel); return; }
+    if (code == KC_ESC) { wm_sheet_answer(w, 0); }
+}
+
+// Client c's topmost window input can reach, for its sheet, or WM_NONE.
+fn wm_sheet_place(w: *wm, c: u32) -> u32 {
+    let k: u32 = w.zn;
+    while (k > 0) {
+        k = k - 1;
+        let i: u32 = w.z[k];
+        if (w.win[i].client == c && wm_shown(w, &w.win[i]) == 1 && wm_kind(&w.win[i]) == 0) { return i; }
+    }
+    return WM_NONE;
 }
 
 // An hourglass, the server's own: drawn once, at wm_init.
@@ -433,7 +577,9 @@ fn wm_emit(w: *wm, win: *wm_win) -> void {
         if ((win.flags & WM_F_ALPHA) != 0) { opaque = 0; }
         sc_put(w.comp, &win.buf[win.cur], &wo, cx, cy, opaque, 0 as *ds_rect);
     }
-    if (win.head == SC_NONE) { return; }
+    let sheet: u32 = 0;
+    if (w.sheet_win != WM_NONE && (&w.win[w.sheet_win]) == win) { sheet = 1; }
+    if (win.head == SC_NONE && sheet == 0) { return; }
     // a client's layers are clipped to its own content: nothing it asks for
     // can reach the frame or another window
     let content: sc_world;
@@ -444,6 +590,11 @@ fn wm_emit(w: *wm, win: *wm_win) -> void {
     while (k != SC_NONE) {
         sc_emit(w.comp, &w.sc, k, &content, &clip);
         k = w.sc.n[k].next;
+    }
+    // the sheet over all of the client's, in the server's own colours (2.8c4b)
+    if (sheet == 1) {
+        wo.grey = 0;
+        sc_put(w.comp, w.sheet, &wo, (wm_sheet_x(win) as i64) << 16, cy, 1, &clip);
     }
 }
 
@@ -664,10 +815,11 @@ fn wm_focus_set(w: *wm, i: u32) -> void {
     }
 }
 
-// The close box: asked of a client that answers, done to one that does not.
+// The close box: asked of a client that answers; of one that does not, the
+// user is asked, on its sheet (2.8c4b), and nothing is ended unasked.
 fn wm_request_close(w: *wm, i: u32) -> void {
     let c: u32 = w.win[i].client;
-    if (w.client[c].hung == 1) { w.client[c].kill = 1; return; }
+    if (w.client[c].hung == 1) { wm_sheet_open(w, i); return; }
     wm_push(w, c, WM_EV_CLOSE, i, 0, 0, 0);
 }
 
@@ -773,6 +925,7 @@ fn wm_key(w: *wm, code: u32, ch: u32, mods: u32) -> void {
     }
     if (wm_system_key(w, code, mods) == 1) { return; }
     if (w.focus == WM_NONE) { return; }
+    if (w.focus == w.sheet_win) { wm_sheet_key(w, code, mods); return; }
     wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, ch as i32, mods as i32);
 }
 
@@ -881,6 +1034,7 @@ fn wm_top_shown(w: *wm) -> u32 {
 
 // Nothing may go on pointing at a window input can no longer reach.
 fn wm_let_go(w: *wm, i: u32) -> void {
+    if (w.sheet_win == i) { wm_sheet_close(w); }   // it comes back by time if still wanted
     if (w.drag == i) { w.drag = WM_NONE; }
     if (w.sizing == i) { w.sizing = WM_NONE; }
     if (w.capture == i) { w.capture = WM_NONE; }
@@ -1002,6 +1156,15 @@ fn wm_pointer(w: *wm, x: i32, y: i32, buttons: u32) -> void {
         let axes: u32 = wm_size_axes(&w.win[top], w.px, w.py);
         wm_raise(w, top);
         wm_focus_set(w, top);
+        // the content of one not answering: its sheet, which is the
+        // server's, takes the press, and nothing reaches the client (2.8c4b)
+        if (zone == WM_ZONE_CONTENT && w.client[w.win[top].client].hung == 1) {
+            if (top != w.sheet_win) { wm_sheet_open(w, top); return; }
+            let hit: u32 = wm_sheet_hit(w, w.px, w.py);
+            if (hit == WM_SHEET_WAIT) { wm_sheet_answer(w, 0); }
+            else if (hit == WM_SHEET_END) { wm_sheet_answer(w, 1); }
+            return;
+        }
         if (zone == WM_ZONE_CLOSE) { wm_request_close(w, top); return; }
         if (zone == WM_ZONE_PIN) { wm_pin(w, top, 1 - w.win[top].pinned); return; }
         if (axes != 0) {
@@ -1027,7 +1190,7 @@ fn wm_pointer(w: *wm, x: i32, y: i32, buttons: u32) -> void {
         if (released == 1) { w.capture = WM_NONE; }
         return;
     }
-    if (top != WM_NONE && wm_zone(&w.win[top], w.px, w.py) == WM_ZONE_CONTENT) {
+    if (top != WM_NONE && top != w.sheet_win && wm_zone(&w.win[top], w.px, w.py) == WM_ZONE_CONTENT) {
         wm_pointer_to(w, top, buttons);
     }
 }
@@ -1035,10 +1198,11 @@ fn wm_pointer(w: *wm, x: i32, y: i32, buttons: u32) -> void {
 // ---- clients and windows ----
 
 fn wm_init(w: *wm, comp: *ds_comp, desktop: *ds_surface, cursor: *ds_surface, font: *ds_font,
-           trusted: *ds_surface, mark: *ds_surface, busy: *ds_surface) -> void {
+           trusted: *ds_surface, mark: *ds_surface, busy: *ds_surface, sheet: *ds_surface) -> void {
     memzero(w as *u8, sizeof *w);
     w.comp = comp; w.desktop = desktop; w.cursor = cursor; w.font = font;
-    w.trusted = trusted; w.mark = mark; w.busy = busy;
+    w.trusted = trusted; w.mark = mark; w.busy = busy; w.sheet = sheet;
+    w.sheet_win = WM_NONE;
     ds_fill(mark, 0, 0, mark.width, mark.height, WM_COL_MARK);
     wm_busy_paint(busy);
     w.sw = comp.back.width; w.sh = comp.back.height;
@@ -1653,6 +1817,13 @@ fn wm_tick(w: *wm, now: u64) -> void {
         // waiting on the user is not the same as not answering
         if (cl.used == 1 && cl.hung == 0 && cl.n > 0 && cl.waiter == 0 && cl.ask == 0 && now - cl.since >= WM_HANG_MS) {
             wm_hung_set(w, c, 1);
+        }
+        // a hang that has lasted another period asks the user of itself, on
+        // the client's topmost window, when no sheet and nothing of the
+        // system's is up (2.8c4b)
+        if (cl.used == 1 && cl.hung == 1 && now >= cl.sheet_at && w.sheet_win == WM_NONE && w.ts == WM_TS_NONE) {
+            let at: u32 = wm_sheet_place(w, c);
+            if (at != WM_NONE) { wm_sheet_open(w, at); }
         }
         // a timed wait that has run out is answered with nothing
         if (cl.used == 1 && cl.waiter > 0 && cl.n == 0 && cl.wake_at != 0 && now >= cl.wake_at) {

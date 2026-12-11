@@ -964,6 +964,7 @@ fn wx_down() -> void {
     ds_surface_free(&wx.trusted);
     ds_surface_free(&wx.mark);
     ds_surface_free(&wx.busy);
+    ds_surface_free(&wx.sheet);
 }
 
 fn wx_draw() -> void { ds_compose(&wx.comp); ds_present(&wx.comp, &wx.screen); wm_frames_done(&wx.w); }
@@ -1596,10 +1597,14 @@ fn w_hung(arg: u64) -> i32 {
     wm_pointer(&wx.w, 70, 60, 1);
     wm_pointer(&wx.w, 70, 60, 0);
     if (wx.w.win[b].x != 62) { return 228; }
-    // and its close box ends it
+    // and its close box asks, on its sheet, and ends it only when told to
+    // (2.8c4b: never unasked)
     wm_pointer(&wx.w, 154, 64, 1);      // moved 10 right, 8 down... the box follows
     wm_pointer(&wx.w, 154, 64, 0);
-    if (wx.w.client[cb].kill != 1) { return 229; }
+    if (wx.w.client[cb].kill != 0 || wx.w.sheet_win != b) { return 229; }
+    wm_key(&wx.w, KC_TAB, 0, 0);        // End it
+    wm_key(&wx.w, KC_ENTER, 0, 0);
+    if (wx.w.client[cb].kill != 1 || wx.w.sheet_win != WM_NONE) { return 229; }
     // waiting for an event again is answering
     wx.w.client[cb].kill = 0;
     wm_wait(&wx.w, cb, 0, 0);
@@ -1714,6 +1719,124 @@ fn w_hung_shown_body() -> i32 {
     wx_draw();
     if (wx_at(px + 1, py + WM_BUSY_H + 1) != 0x00BB00 || wx_at(px + 5, py) != 0x00BB00) { return 2310; }
     if (wx_ink(&sw.frame, xs, 2, words, wx.font.height) != 0) { return 2310; }
+    return 0;
+}
+
+// 2311: the not-responding sheet (2.8c4b), the server's: up of itself once
+// a hang has lasted another period, or at a press on the content or the
+// close box; Wait the default, asking again only a full period later; End
+// it ends only a client still not answering; its input reaches nobody
+// else; and a client waiting on the user is not hung at all.
+fn w_hung_sheet(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 2311; }
+    let rc: i32 = w_hung_sheet_body();
+    wx_down();
+    return rc;
+}
+
+// a press and its release at (x, y)
+fn wx_tap(x: u32, y: u32) -> void { wx_click(x as i32, y as i32); }
+
+// c reads nothing, from t: hung at t + WM_HANG_MS
+fn wx_hang(c: u32, t: u64) -> u32 {
+    wm_tick(&wx.w, t);
+    wm_press(&wx.w, 97, 0);
+    wm_tick(&wx.w, t + WM_HANG_MS);
+    return wx.w.client[c].hung;
+}
+
+fn w_hung_sheet_body() -> i32 {
+    let c: u32 = wm_client_new(&wx.w);
+    let i: u32 = wx_window(c, 240, 100, 0, 0xFF00BB00);
+    if (i == WM_NONE) { return 2311; }
+    wm_move(&wx.w, i, 10, 10);
+    wm_focus_set(&wx.w, i);
+    let win: *wm_win = &wx.w.win[i];
+    // the sheet, the buttons and the content below it, on the screen
+    let sx: u32 = win.x + wm_sheet_x(win);
+    let sy: u32 = win.y + wm_cy(win);
+    let wait_x: u32 = sx + WM_SHEET_WAIT_X + 4;
+    let end_x: u32 = sx + WM_SHEET_END_X + 4;
+    let btn_y: u32 = sy + WM_SHEET_BTN_Y + 4;
+    let below_y: u32 = sy + WM_SHEET_H + 6;
+    let close_x: u32 = win.x + wm_frame_w(win) - WM_EDGE - 4;
+    let close_y: u32 = win.y + 6;
+    if (below_y >= win.y + wm_frame_h(win) || sx + WM_SHEET_W > win.x + WM_EDGE + win.w) { return 2311; }
+    wx_draw();
+    wx_clear(c);
+    // hung, and for a period no sheet: then it comes of itself
+    if (wx_hang(c, 1000) != 1) { return 2312; }
+    let t: u64 = 1000 + WM_HANG_MS;
+    wm_tick(&wx.w, t + WM_HANG_MS - 1);
+    if (wx.w.sheet_win != WM_NONE) { return 2312; }
+    wm_tick(&wx.w, t + WM_HANG_MS);
+    if (wx.w.sheet_win != i) { return 2313; }
+    t = t + WM_HANG_MS;
+    wx_draw();
+    // in the server's colours, not greyed; Wait chosen; the client's content
+    // grey around it
+    if (wx_at(sx + 4, sy + 40) != (WM_COL_SHEET & 0xFFFFFF)) { return 2314; }
+    if (wx_at(wait_x, btn_y) != (WM_COL_SHEET_SEL & 0xFFFFFF)) { return 2314; }
+    if (wx_at(end_x, btn_y) != (WM_COL_SHEET_BTN & 0xFFFFFF)) { return 2314; }
+    if (wx_at(sx + 4, below_y) != (ds_grey(0xFF00BB00) & 0xFFFFFF)) { return 2315; }
+    // the busy pointer over the client's content, never over the sheet
+    wm_pointer(&wx.w, (sx + 4) as i32, (sy + 30) as i32, 0);
+    wx_draw();
+    if (wx_at(sx + 9, sy + 30) != (WM_COL_SHEET & 0xFFFFFF)) { return 2315; }
+    wm_pointer(&wx.w, (sx + 4) as i32, below_y as i32, 0);
+    wx_draw();
+    if (wx_at(sx + 9, below_y) != (WM_COL_BUSY_EDGE & 0xFFFFFF)) { return 2315; }
+    // its input reaches only the server: keys, the pointer over the
+    // content, a press on the sheet
+    wx_clear(c);
+    wm_press(&wx.w, 97, 0);
+    wm_pointer(&wx.w, (sx + 4) as i32, below_y as i32, 0);
+    wx_tap(sx + 4, sy + 40);
+    wx_tap(sx + 4, below_y);
+    if (wx_no_events(c) == 0 || wx.w.sheet_win != i) { return 2316; }
+    // Wait: gone, nothing ended, and back only a full period later
+    wx_tap(wait_x, btn_y);
+    if (wx.w.sheet_win != WM_NONE || wx.w.client[c].kill != 0) { return 2317; }
+    wm_tick(&wx.w, t + WM_HANG_MS - 1);
+    if (wx.w.sheet_win != WM_NONE) { return 2318; }
+    wm_tick(&wx.w, t + WM_HANG_MS);
+    if (wx.w.sheet_win != i) { return 2318; }
+    t = t + WM_HANG_MS;
+    // End chosen, and the client answers first: the sheet goes, nothing is
+    // ended, and the key is the client's again
+    wm_key(&wx.w, KC_TAB, 0, 0);
+    wx_draw();
+    if (wx_at(end_x, btn_y) != (WM_COL_SHEET_SEL & 0xFFFFFF)) { return 2319; }
+    wm_wait(&wx.w, c, 0, 0);
+    if (wx.w.sheet_win != WM_NONE || wx.w.client[c].hung != 0) { return 2319; }
+    wx_clear(c);
+    wm_key(&wx.w, KC_ENTER, 0, 0);
+    if (wx.w.client[c].kill != 0 || wx_no_events(c) == 1) { return 2320; }
+    wx_draw();
+    if (wx_at(sx + 4, sy + 40) != 0x00BB00) { return 2320; }
+    // hung again: the close box asks and ends nothing; Esc is Wait
+    t = t + 1000;
+    if (wx_hang(c, t) != 1) { return 2321; }
+    t = t + WM_HANG_MS;
+    wx_tap(close_x, close_y);
+    if (wx.w.sheet_win != i || wx.w.client[c].kill != 0) { return 2321; }
+    wm_key(&wx.w, KC_ESC, 0, 0);
+    if (wx.w.sheet_win != WM_NONE || wx.w.client[c].kill != 0) { return 2322; }
+    // a press on the content asks too; End it ends it
+    wx_tap(sx + 4, below_y);
+    if (wx.w.sheet_win != i || wx.w.client[c].kill != 0) { return 2323; }
+    wx_tap(end_x, btn_y);
+    if (wx.w.client[c].kill != 1 || wx.w.sheet_win != WM_NONE) { return 2324; }
+    wx.w.client[c].kill = 0;
+    // waiting on the user is not a hang: no grey, no sheet, however long
+    wm_wait(&wx.w, c, 0, 0);
+    wx_clear(c);
+    t = t + 1000;
+    wm_tick(&wx.w, t);
+    wm_press(&wx.w, 97, 0);
+    if (wm_ask(&wx.w, c, WM_CAP_CAPTURE, 0) != 1) { return 2325; }
+    wm_tick(&wx.w, t + 3 * WM_HANG_MS);
+    if (wx.w.client[c].hung != 0 || wx.w.sheet_win != WM_NONE) { return 2325; }
     return 0;
 }
 
@@ -2364,13 +2487,16 @@ fn wx_real_body() -> i32 {
     while (wx.w.client[hc].hung == 0 && time_now_ms() - t0 < WX_WAIT_MS) { dsv_step(&wx); }
     if (wx.w.client[hc].hung != 1) { return 316; }
     if (wx_until(wx.w.win[left].x + 10, wx.w.win[left].y + 3, WM_COL_HUNG & 0xFFFFFF) == 0) { return 317; }
-    // its close box ends it, asking nothing
+    // its close box asks, on the sheet (2.8c4b), and End it ends it
     x = wx.w.win[left].x + wm_frame_w(&wx.w.win[left]) - WM_EDGE - 4;
     y = wx.w.win[left].y + 5;
     wx_real_ph = handle_duplicate(wx.proc[hc], HRIGHT_WAIT | HRIGHT_INSPECT | HRIGHT_KILL);
     ph = wx_real_ph;
     if (ph <= 0) { return 318; }
     wx_click(x as i32, y as i32);
+    if (wx.w.sheet_win != left || wx.w.client[hc].kill != 0) { return 319; }
+    wm_key(&wx.w, KC_TAB, 0, 0);
+    wm_key(&wx.w, KC_ENTER, 0, 0);
     if (wx_gone(0) == 0) { return 319; }
     if (object_wait(ph, SIGNAL_PROCESS_ENDED, time_deadline_ms(30000), 0 as *u32) != 0) { return 320; }
     memzero((&oi) as *u8, sizeof oi);
@@ -3700,12 +3826,15 @@ fn gx_window() -> u32 {
 }
 
 // Turn the loop until the gallery's window holds exactly what the headless
-// ui drew: 1, or 0 after ms.
+// ui drew, and it is answering again: 1, or 0 after ms. (A gallery slow
+// enough under emulation to be hung has its sheet up, 2.8c4b, and a key
+// sent then is the sheet's, not the gallery's.)
 fn gx_matches(ms: u64) -> u32 {
     // a window is looked at once per commit, and compared until the first
     // pixel that differs: looking more takes the CPU the gallery draws with
     let seen_win: u32 = WM_NONE;
     let seen_commits: u32 = 0;
+    let matched: u32 = 0;
     let t0: u64 = time_now_ms();
     while (time_now_ms() - t0 < ms) {
         dsv_step(&wx);
@@ -3714,10 +3843,12 @@ fn gx_matches(ms: u64) -> u32 {
             let win: *wm_win = &wx.w.win[i];
             if (i != seen_win || win.commits != seen_commits) {
                 seen_win = i; seen_commits = win.commits;
+                matched = 0;
                 // (nothing shown just after a resize, 2.8b2b)
                 if (win.cur != WM_NONE && win.w == gx_ui.canvas.width && win.h == gx_ui.canvas.height
-                    && gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { return 1; }
+                    && gx_same(&win.buf[win.cur], &gx_ui.canvas) == 1) { matched = 1; }
             }
+            if (matched == 1 && win.client < WM_CLIENT_MAX && wx.w.client[win.client].hung == 0) { return 1; }
         }
     }
     return 0;
@@ -4895,6 +5026,7 @@ fn all() -> void {
     test_run("windows: transparency",                  w_alpha,                    30000);
     test_run("windows: not answering, grey and ended", w_hung,                     30000);
     test_run("windows: not answering, as the server shows it", w_hung_shown,       30000);
+    test_run("windows: not answering, the sheet asks", w_hung_sheet,               30000);
     test_run("windows: a client gone takes its own",   w_gone,                     30000);
     test_run("windows: a timed wait runs out once",     w_timed,                    30000);
     test_run("windows: a wake, however many asked",    w_wake,                     30000);

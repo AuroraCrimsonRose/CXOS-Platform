@@ -99,15 +99,26 @@ client's side), `os/apps/displayd.xfxn`, `os/apps/wdemo.xfxn`.
   Super+Ctrl+Enter; `system/CX_TOOLKIT.md` §7) are the server's and no client
   sees them, pressed, held or let go.
 - *Not answering.* A client with an event unread and no call waiting for two
-  seconds goes grey, can still be moved, and its close box ends it. Any other
-  client's close box only asks. The server shows it so, and no client can
+  seconds goes grey and can still be moved; nothing ends it unasked. The
+  server shows it so, and no client can
   fake or hide it (2.8c4a, as Serenity does): the window's content and its
   layers drawn grey and darker by the compositor (`ds_grey`, a layer's
   `grey`, set in `wm_emit`), the client's own pixels unchanged; the frame
   grey with " (Not responding)" after the title, which a long title gives
   way to; the busy pointer (an hourglass the server draws) over its
   content. All of it goes the moment the client waits for its events again
-  (`wm_hung_set`). Not yet: the Wait / End sheet (2.8c4b).
+  (`wm_hung_set`). The *sheet* (2.8c4b, `wm_sheet_*`) asks the user: the
+  server's own, across the top of the window's content, "<title> is not
+  responding", the signer, **Wait** (the default) and **End it**. It comes
+  up at a press on the content, at the close box or Alt+F4, or of itself
+  once the hang has lasted another two seconds, on the client's topmost
+  window; Wait asks again only a full period later. While it is up, the
+  pointer over that window's content and every key while it has the focus
+  are the server's (Tab or the arrows choose, Enter or Space answers, Esc
+  waits). It goes the moment the client answers, so an app that answers
+  first is never ended. One at a time; a client waiting on the user's
+  consent is not hung at all. Not yet: the app's name in place of its
+  title, a sheet wider than a narrow window shows.
 - *Not built:* frame pacing beyond one frame event per commit, surviving a
   compositor crash, renderers other than software.
 

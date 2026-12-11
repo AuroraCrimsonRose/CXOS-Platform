@@ -27,6 +27,7 @@ fn tx_down() -> void {
     ds_surface_free(&tx.trusted);
     ds_surface_free(&tx.mark);
     ds_surface_free(&tx.busy);
+    ds_surface_free(&tx.sheet);
 }
 
 // A window of client c, committed: its index, or WM_NONE.

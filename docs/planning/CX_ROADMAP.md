@@ -1726,6 +1726,13 @@ language work in `language/CX_X_PLAN.md`.
      title, and the busy pointer over the content; all undone when it
      reads its events again (`system/CX_DISPLAY.md` §4). Left for c4b:
      the sheet (Wait / End it), the close box no longer ending it unasked.
+     **c4b done** (2026-12-10) the not-responding sheet: the server's, on
+     the window, opened by a press on its content, its close box (which
+     ends nothing unasked now) or the hang lasting another period; Wait
+     the default and asking again a period later, End it; its input the
+     server's alone; gone the moment the app answers
+     (`system/CX_DISPLAY.md` §4). Left for later: the app's name rather
+     than the title, a sheet that fits a window narrower than it.
      **The desktop** (Aurora, 2026-11-11): a launcher opened by Super that
      searches first (apps, files, settings and every app's registered
      commands, so it is also the system command palette), with pinned apps

@@ -1,0 +1,167 @@
+# 2.8c4b: the not-responding sheet. On the window of a client not answering
+# (wm.xfxn wm_sheet_*), up of itself once the hang has lasted another period
+# (wm_hung_set's sheet_at, wm_tick), at a press on the content (wm_pointer)
+# or the close box (wm_request_close); drawn by the server over the content
+# (wm_emit), ungreyed, without the busy pointer (wm_busy_want); its keys
+# (wm_key) and pointer (wm_pointer) the server's alone; Wait asks again a
+# period later, End ends; down the moment the client answers (wm_hung_set).
+# Tests: xtest.xfxn's w_hung_sheet, and w_hung for the close box.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[never-of-itself]
+# the hang lasting never brings the sheet up
+expect = x: windows: not answering, the sheet asks @ step 2313
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (cl.used == 1 && cl.hung == 1 && now >= cl.sheet_at && w.sheet_win == WM_NONE && w.ts == WM_TS_NONE) {
+===
+        if (cl.used == 1 && cl.hung == 1 && now >= cl.sheet_at + 1000000 && w.sheet_win == WM_NONE && w.ts == WM_TS_NONE) {
+>>>
+
+[at-once]
+# it comes up the moment the client is hung, not a period later
+expect = x: windows: not answering, the sheet asks @ step 2312
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (hung == 1) { w.client[c].sheet_at = w.now + WM_HANG_MS; }
+===
+    if (hung == 1) { w.client[c].sheet_at = w.now; }
+>>>
+
+[sheet-greyed]
+# the sheet drawn grey with the client's content
+expect = x: windows: not answering, the sheet asks @ step 2314
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        wo.grey = 0;
+        sc_put(w.comp, w.sheet, &wo,
+===
+        sc_put(w.comp, w.sheet, &wo,
+>>>
+
+[sheet-not-drawn]
+# up, and nothing of it on the screen
+expect = x: windows: not answering, the sheet asks @ step 2314
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        sc_put(w.comp, w.sheet, &wo, (wm_sheet_x(win) as i64) << 16, cy, 1, &clip);
+===
+>>>
+
+[end-default]
+# End it chosen when it comes up
+expect = x: windows: not answering, the sheet asks @ step 2314
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    w.sheet_win = i;
+    w.sheet_sel = 0;
+===
+    w.sheet_win = i;
+    w.sheet_sel = 1;
+>>>
+
+[busy-over-sheet]
+# the busy pointer drawn over the server's own sheet
+expect = x: windows: not answering, the sheet asks @ step 2315
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (top == w.sheet_win && wm_sheet_hit(w, w.px, w.py) != WM_SHEET_OFF) { return 0; }  // the server's own
+===
+>>>
+
+[keys-leak]
+# a key with the sheet's window focused reaches the client
+expect = x: windows: not answering, the sheet asks @ step 2316
+expect = x: windows: not answering, grey and ended @ step 229
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (w.focus == w.sheet_win) { wm_sheet_key(w, code, mods); return; }
+===
+>>>
+
+[pointer-leaks]
+# the pointer moving over the sheet's window reaches the client
+expect = x: windows: not answering, the sheet asks @ step 2316
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (top != WM_NONE && top != w.sheet_win && wm_zone(&w.win[top], w.px, w.py) == WM_ZONE_CONTENT) {
+===
+    if (top != WM_NONE && wm_zone(&w.win[top], w.px, w.py) == WM_ZONE_CONTENT) {
+>>>
+
+[press-leaks]
+# a press on the content of one not answering goes to it, as to any other
+expect = x: windows: not answering, the sheet asks @ step 2316
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (zone == WM_ZONE_CONTENT && w.client[w.win[top].client].hung == 1) {
+===
+        if (zone == WM_ZONE_CONTENT && w.client[w.win[top].client].hung == 9) {
+>>>
+
+[wait-asks-soon]
+# Wait, and it comes straight back
+expect = x: windows: not answering, the sheet asks @ step 2318
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    w.client[c].sheet_at = w.now + WM_HANG_MS;
+}
+===
+    w.client[c].sheet_at = w.now;
+}
+>>>
+
+[stays-on-answer]
+# the client answers and the sheet stays: End would end an answering app
+expect = x: windows: not answering, the sheet asks @ step 2319
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (hung == 0 && w.sheet_win != WM_NONE && w.win[w.sheet_win].client == c) { wm_sheet_close(w); }
+===
+>>>
+
+[close-box-ends]
+# the close box ends one not answering unasked, as before 2.8c4b
+expect = x: windows: not answering, the sheet asks @ step 2321
+expect = x: windows: not answering, grey and ended @ step 229
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (w.client[c].hung == 1) { wm_sheet_open(w, i); return; }
+===
+    if (w.client[c].hung == 1) { w.client[c].kill = 1; return; }
+>>>
+
+[end-ends-nothing]
+# End it pressed, and the client goes on
+expect = x: windows: not answering, the sheet asks @ step 2324
+expect = x: windows: not answering, grey and ended @ step 229
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (end == 1) { w.client[c].kill = 1; return; }
+===
+    if (end == 1) { return; }
+>>>
+
+[consent-is-a-hang]
+# a client waiting on the user's answer counted as not answering
+expect = x: windows: not answering, the sheet asks @ step 2325
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (cl.used == 1 && cl.hung == 0 && cl.n > 0 && cl.waiter == 0 && cl.ask == 0 && now - cl.since >= WM_HANG_MS) {
+===
+        if (cl.used == 1 && cl.hung == 0 && cl.n > 0 && cl.waiter == 0 && now - cl.since >= WM_HANG_MS) {
+>>>
