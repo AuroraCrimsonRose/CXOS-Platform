@@ -62,6 +62,11 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
     // printed its prompt, was refused the keyboard and prompted again, for
     // good, and the prompt alone passed (1.7a).
     private static readonly Regex GrantDenied = new(@"(\w+) DENIED for pid (\d+)");
+    // sched.c, a thread refused at the system's limit. The self-tests reach
+    // it on purpose; after the executive started it is the system short of
+    // threads, which the default session met at a limit of 8 (2.8c1) and
+    // a boot passed anyway when the services happened to be gone first.
+    private static readonly Regex ThreadRefused = new(@"refused: max_threads \(kernel\.xkco\) is (\d+)");
 
     /// <summary>
     /// Reads a serial log. A panic beats everything, including a summary
@@ -139,6 +144,8 @@ public sealed record BootVerdict(BootOutcome Outcome, string Reason, int? TestsP
         if (full && GrantDenied.Match(log, ExecutiveUp.Match(log).Index) is { Success: true } denied)
             return new BootVerdict(BootOutcome.Fail, $"{head}, but after the executive started, {denied.Groups[1].Value} was refused to pid {denied.Groups[2].Value}", n);
         int after = full ? ExecutiveUp.Match(log).Index : 0;
+        if (full && ThreadRefused.Match(log, after) is { Success: true } tr)
+            return new BootVerdict(BootOutcome.Fail, $"{head}, but after the executive started, a thread was refused: max_threads is {tr.Groups[1].Value}", n);
         if (full && SessionNoShell.IsMatch(log, after))
             return new BootVerdict(BootOutcome.Fail, $"{head}, but the session's terminal has no shell", n);
         if (full && SessionEnded.IsMatch(log, after))

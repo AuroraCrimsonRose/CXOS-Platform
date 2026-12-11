@@ -58,3 +58,27 @@ edit = os/apps/terminal.xfxn
 ===
     if (fail == 0 && te_session == 1) { puts("terminal: the session has no shell\n"); }
 >>>
+
+[threads-short-after-tests]
+# Once the self-tests are over (klog_expect off), the limit is 6, which
+# the session alone (seven threads) cannot fit: a thread is refused after
+# the executive however the boot is timed, and the kernel's refusal line
+# (sched.c) and verify-boot's ThreadRefused must say so. A plain
+# max_threads = 6 fails the self-tests first. The old 8 itself is a race
+# with the supervisor's services: a cxk run boot (one CPU, no -icount)
+# lost the terminal to it, while the gate boot and --stress both passed
+# it (2026-12-10: the services were gone first).
+expect = full @ a thread was refused
+edit = kernel/lib/string/logging.c
+<<<
+static int expecting;
+===
+int expecting;
+>>>
+edit = kernel/cpu/sched.c
+<<<
+    if (threads_allocated() >= thread_limit) {
+===
+    extern int expecting;
+    if (threads_allocated() >= (expecting ? thread_limit : 6u)) {
+>>>

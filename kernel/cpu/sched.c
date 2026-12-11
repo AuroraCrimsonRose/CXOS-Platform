@@ -24,6 +24,7 @@
 #include "memman/physmap.h"  /* nor a mapped frame */
 #include "percpu.h"          /* the running thread is the CPU's */
 #include "arch/smp.h"        /* 1.9e2: the IPI that hands a CPU a thread */
+#include "logging.h"          /* a thread refused at the limit is said */
 
 
 static void sched_reap(void);   /* forward decl: used by yield, defined below */
@@ -367,7 +368,12 @@ void thread_discard(int id) {
 static int thread_create_in(const char *name, void (*entry)(void), int held, struct proc *into,
                             struct job *job) {
     if (!initialized) return -1;
-    if (threads_allocated() >= thread_limit) return -1;
+    if (threads_allocated() >= thread_limit) {
+        /* Said: its callers turn -1 into "no memory" (spawn), which hid
+           this cause when the default session met a limit of 8 (2.8c1). */
+        klog_u32("THREAD", SEV_ERR, "refused: max_threads (kernel.xkco) is ", thread_limit, LOG_COLOR_VALUE, ", all in use");
+        return -1;
+    }
 
     /* Zeroed, and UNUSED until the end: the timer interrupt can see it in the
        table from here on, and must not run it half-built. An EXITED thread

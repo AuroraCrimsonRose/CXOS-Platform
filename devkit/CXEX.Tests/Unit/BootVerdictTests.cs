@@ -310,6 +310,23 @@ public class BootVerdictTests
 
     [Fact]
     [Trait(Categories.Key, Categories.Unit)]
+    public void A_thread_refused_after_the_executive_started_fails_a_full_boot()
+    {
+        // 2.8c1: max_threads 8 refused the session's terminal while the
+        // services ran; spawn said only "no memory".
+        const string refused = "[THREAD  ] - [ERR ] - refused: max_threads (kernel.xkco) is 8, all in use\n";
+        var v = BootVerdict.Classify(Summary + Executive + Banner + refused + Prompt, full: true);
+        Assert.Equal(BootOutcome.Fail, v.Outcome);
+        Assert.Contains("a thread was refused: max_threads is 8", v.Reason);
+
+        // the self-tests' own, before the executive, are theirs
+        string tests = Hw + Results(45, failAt: -1) + refused.Replace("[ERR ]", "[EXP ]") + SummaryLine;
+        Assert.Equal(BootOutcome.Pass, BootVerdict.Classify(tests + Executive + Banner + Prompt, full: true).Outcome);
+        Assert.Equal(BootOutcome.Pass, BootVerdict.Classify(Summary + Executive + refused, full: false).Outcome);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
     public void A_grant_refused_after_the_executive_started_fails_a_full_boot()
     {
         // 1.7a: a shell built against an old baseline printed its prompt,

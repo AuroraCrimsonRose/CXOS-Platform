@@ -17,8 +17,10 @@
 kernel_stack_kib = 8
 
 // How many threads may be alive at once: 4 to 256. The executive, shell,
-// supervisor and each running service or program is one.
-max_threads = 8
+// supervisor and each running service or program is one or more (the
+// default session alone is seven: displayd, the terminal and its reader,
+// its shell, beside the executive, console shell and supervisor).
+max_threads = 64
 
 // How many handles one process may have open at once: 16 to 4096. Open
 // files, endpoints and every other object a program holds each take one.

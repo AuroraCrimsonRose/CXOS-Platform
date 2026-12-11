@@ -31,7 +31,11 @@ struct ipc_call;
    thread also holds a guarded kernel stack and a ring-3 one an esp0 stack
    (memman/kstack.h, KSTACK_SLOTS of them), so asking for more than the
    stacks allow is refused at creation, not at configuration. */
-#define THREAD_LIMIT_DEFAULT  8
+/* 64 (2.8c1): the default session alone is seven threads (executive,
+   console shell, supervisor, displayd, the terminal and its reader, its
+   shell), the supervisor's services run beside it at boot, and 8 refused
+   the terminal. An 8 KiB stack each: half a megabyte at the limit. */
+#define THREAD_LIMIT_DEFAULT  64
 #define THREAD_LIMIT_MIN      4
 #define THREAD_LIMIT_MAX      256
 
