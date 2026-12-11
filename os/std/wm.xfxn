@@ -66,6 +66,7 @@ const WM_KEY_WORKSPACE: u32 = 0x1A; // Super+W: the next workspace
 const WM_KEY_SEND: u32 = 0x08;      // Super+E: this window to the next workspace
 const WM_KEY_MOTION: u32 = 0x15;    // Super+R: reduce motion, on and off
 const WM_KEY_PIN: u32 = 0x17;       // Super+Ctrl+T (KC_T, PowerToys' key): the focused window always on top, on and off
+const WM_KEY_SETTINGS: u32 = 0x36;  // Super+, (KC_COMMA): Settings, as Windows' Super+I and macOS' Cmd+, (2.8c5a1)
 
 // The clipboard (roadmap goal 7): text, held by the server. Written by the
 // focused window's client, and read by it only within WM_GESTURE_MS of its
@@ -188,6 +189,7 @@ const WM_EV_TIMER: u32 = 6;         // a timed wait ran out with nothing else to
 const WM_EV_WAKE: u32 = 7;          // the client asked to be woken (DS_OP_WAKE, from another of its threads; 2.8b1)
 const WM_EV_RESIZE: u32 = 8;        // a, b: the content size the user asks for; answered with DS_OP_WINDOW_SIZE (2.8b2b)
 const WM_EV_WINDOWS: u32 = 9;       // the window list changed: ask for it (DS_OP_WINDOW_LIST; the taskbar's, 2.8c2b)
+const WM_EV_OPEN: u32 = 10;         // the server was asked to open one of this app's commands: ask which (DS_OP_OPENED; 2.8c5a1)
 
 struct wm_event {
     kind: u32,
@@ -302,6 +304,7 @@ struct wm {
     quit: u32,
     reader_asked: u32,  // Super+Ctrl+Enter, pressed this many times
     launcher_asked: u32, // Super pressed and let go alone, this many times (2.8c2a)
+    settings_asked: u32, // Super+, pressed this many times (2.8c5a1)
     top_changes: u32,   // an app's always on top changed, this many times (2.8c3b): client.top_set
     super_alone: u32,   // a Super is down and nothing else was pressed since
     reduce: u32,        // reduce motion, for everybody
@@ -839,6 +842,17 @@ fn wm_activate(w: *wm, i: u32) -> i32 {
     return 0;
 }
 
+// Window i's title, now t (2.8c5a1; at most WM_TITLE_LEN - 1 bytes kept):
+// its frame drawn again, and the taskbar's list told as any change is. 0,
+// or E_INVALID_ARGS for no window there.
+fn wm_title_set(w: *wm, i: u32, t: *u8) -> i32 {
+    if (i >= WM_WIN_MAX || w.win[i].used == 0) { return E_INVALID_ARGS; }
+    strcopy(&w.win[i].title[0], t, WM_TITLE_LEN);
+    w.win[i].title[WM_TITLE_LEN - 1] = 0;
+    wm_paint_frame(w, i);
+    return 0;
+}
+
 // Always on top for window i, on or off (2.8c3a): the user's, from the pin
 // on its frame or Super+Ctrl+T, or a platform-signed app's own option
 // (DS_OP_ON_TOP, 2.8c3b); never any other client's. Pinned, it is on top
@@ -899,6 +913,7 @@ fn wm_system_key(w: *wm, code: u32, mods: u32) -> u32 {
     if ((held & KEYMOD_SUPER) != 0) {
         if (press == 0 || held != KEYMOD_SUPER) { return 1; }
         if (code == WM_KEY_MOTION) { w.reduce = 1 - w.reduce; }
+        if (code == WM_KEY_SETTINGS) { w.settings_asked = w.settings_asked + 1; }
         if (code == WM_KEY_WORKSPACE) { wm_workspace(w, (w.ws + 1) % WM_WORKSPACES); }
         if (w.focus != WM_NONE && code == WM_KEY_MINIMISE) { wm_minimise(w, w.focus); }
         if (w.focus != WM_NONE && code == WM_KEY_SEND) { wm_send(w, w.focus); }
