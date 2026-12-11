@@ -787,6 +787,27 @@ fn tk_set_text(ui: *tk_ui, id: u32, text: *u8) -> i32 {
     return 0;
 }
 
+// Text kept once, for widgets that show it in turn (2.8c2a: the launcher's
+// rows, rewritten at every key, would fill the arena through tk_set_text):
+// its handle for tk_show_text, or TK_NONE with the arena full. A handle
+// lasts until tk_set_locale, which rebuilds the arena: keep after it.
+fn tk_keep_text(ui: *tk_ui, text: *u8) -> u32 {
+    if (text == (0 as *u8)) { return TK_NONE; }
+    return tk_store(ui, text);
+}
+
+// Widget id shows kept text t (tk_keep_text), storing nothing: 0, or
+// E_INVALID_ARGS (a stale widget, or t not a handle the arena holds).
+fn tk_show_text(ui: *tk_ui, id: u32, t: u32) -> i32 {
+    let i: u32 = tk_index(ui, id);
+    if (i == TK_NONE || t == 0 || t >= ui.arena_used) { return E_INVALID_ARGS; }
+    if (ui.node[i].text != t) {
+        ui.node[i].text = t;
+        ui.relayout = 1;
+    }
+    return 0;
+}
+
 // ---- message keys (2.8a4, CX_TOOLKIT.md §10) ----
 //
 // A widget made with a key keeps it and shows what the ui's tables say for

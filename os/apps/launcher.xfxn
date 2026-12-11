@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/launcher.xfxn - the launcher, opened by Super (roadmap 2.8c2a).
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+//
+// Started by the display server when Super is pressed and let go alone, and
+// asked to close by the next such press (dserver.xfxn dsv_launcher_toggle).
+// A search field over the apps that answer it, best first (std/launch.xfxn,
+// from the manifests in /System/Apps). Typing searches; Up and Down choose
+// a row (it shows the focus ring, the keys staying in the field); Enter, or
+// a click on a row, asks the server to start that app (DS_OP_LAUNCH, which
+// only this launcher may send) and closes. Esc closes.
+//
+// Searches first, as the roadmap asks; pinned apps and recent files beneath,
+// and the other providers (commands, settings, files), come later in 2.8c.
+//
+// `launcher --now <program>` asks for that program at once and ends: 0 if
+// the server started it, 10 + the error's number if not (xtest's check that
+// a launcher the server did not start on Super is refused).
+
+import "toolkit_window.xfxn";
+import "launch.xfxn";
+
+const LA_ROWS: u32 = 8;
+const LA_W: i32 = 320;      // the field's and rows' least width, in pixels at 100 %
+
+global la_ui: tk_ui;
+global la_win: tk_win;
+global la_apps: ln_list;
+global la_field: u32;
+global la_row: [8]u32;      // LA_ROWS: the buttons
+global la_kept: [32]u32;    // LN_MAX: each app's name, kept (tk_keep_text)
+global la_hit: [8]u32;      // LA_ROWS: the app each row shows
+global la_n: u32;           // rows shown
+global la_cur: u32;         // the row Enter starts
+global la_note: u32;        // a line beneath: no apps, nothing found, or a failure
+global la_none: u32;        // its texts, kept
+global la_empty: u32;
+global la_failed: u32;
+
+fn la_ring() -> void {
+    let k: u32 = 0;
+    while (k < LA_ROWS) {
+        if (k == la_cur && k < la_n) { tk_set_flags(&la_ui, la_row[k], TK_F_SHOW_RING, 0); }
+        else { tk_set_flags(&la_ui, la_row[k], 0, TK_F_SHOW_RING); }
+        k = k + 1;
+    }
+}
+
+fn la_say(t: u32) -> void {
+    if (t == TK_NONE) { tk_set_flags(&la_ui, la_note, TK_F_HIDDEN, 0); return; }
+    tk_show_text(&la_ui, la_note, t);
+    tk_set_flags(&la_ui, la_note, 0, TK_F_HIDDEN);
+}
+
+// The rows for what the field holds now.
+fn la_query() -> void {
+    la_n = ln_query(&la_apps, tk_field_text(&la_ui, la_field), &la_hit[0], LA_ROWS);
+    let k: u32 = 0;
+    while (k < LA_ROWS) {
+        if (k < la_n) {
+            tk_show_text(&la_ui, la_row[k], la_kept[la_hit[k]]);
+            tk_set_flags(&la_ui, la_row[k], 0, TK_F_HIDDEN);
+        } else {
+            tk_set_flags(&la_ui, la_row[k], TK_F_HIDDEN, 0);
+        }
+        k = k + 1;
+    }
+    la_cur = 0;
+    la_ring();
+    if (la_apps.n == 0) { la_say(la_none); }
+    else if (la_n == 0) { la_say(la_empty); }
+    else { la_say(TK_NONE); }
+}
+
+// Row k's app started, and the launcher gone; or the note says it would not.
+fn la_go(k: u32) -> void {
+    if (k >= la_n) { return; }
+    if (win_launch(&la_win.w, &la_apps.app[la_hit[k]].program[0]) == 0) {
+        tk_win_close(&la_win);
+        exit(0);
+    }
+    la_say(la_failed);
+}
+
+fn la_build() -> u32 {
+    let root: u32 = tk_root(&la_ui);
+    tk_set_spacing(&la_ui, root, 2, 6);
+    la_field = tk_add(&la_ui, root, TK_TEXTFIELD, "Search");
+    if (la_field == 0) { return 1; }
+    tk_set_min(&la_ui, la_field, LA_W, 0);
+    tk_set_flags(&la_ui, la_field, TK_F_FILL, 0);
+    let k: u32 = 0;
+    while (k < LA_ROWS) {
+        la_row[k] = tk_add(&la_ui, root, TK_BUTTON, 0 as *u8);
+        if (la_row[k] == 0) { return 1; }
+        tk_set_flags(&la_ui, la_row[k], TK_F_FILL | TK_F_HIDDEN, 0);
+        k = k + 1;
+    }
+    la_note = tk_add(&la_ui, root, TK_LABEL, 0 as *u8);
+    if (la_note == 0) { return 1; }
+    tk_set_flags(&la_ui, la_note, TK_F_MUTED | TK_F_HIDDEN, 0);
+    la_none = tk_keep_text(&la_ui, "No apps are installed.");
+    la_empty = tk_keep_text(&la_ui, "Nothing found.");
+    la_failed = tk_keep_text(&la_ui, "That app would not start.");
+    if (la_none == TK_NONE || la_empty == TK_NONE || la_failed == TK_NONE) { return 1; }
+    let i: u32 = 0;
+    while (i < la_apps.n) {
+        la_kept[i] = tk_keep_text(&la_ui, &la_apps.app[i].name[0]);
+        if (la_kept[i] == TK_NONE) { return 1; }
+        i = i + 1;
+    }
+    tk_focus(&la_ui, la_field);
+    la_query();
+    return 0;
+}
+
+// --now <program>: asked at once, the answer the exit code.
+fn la_now(ep: i32, name: *u8) -> void {
+    let w: win;
+    memzero((&w) as *u8, sizeof w);
+    w.ep = ep;
+    let rc: i32 = win_launch(&w, name);
+    if (rc == 0) { exit(0); }
+    exit(10 - rc);
+}
+
+fn _start() -> void {
+    let ep: i32 = win_connection();
+    if (ep <= 0) { exit(2); }
+    let ai: args_info;
+    if (args_read(&ai) == 0 && ai.count == 3) {
+        let page: *u32 = ai.base as *u32;
+        if (streq((ai.base + (page[2] as u64)) as *u8, "--now") == 1) { la_now(ep, (ai.base + (page[3] as u64)) as *u8); }
+    }
+    ln_load(&la_apps, "/System/Apps");
+    let font: *ds_font = 0 as *ds_font;
+    if (tk_win_font(&la_win) == 1) { font = &la_win.font; }
+    tk_init(&la_ui, tk_win_scale(), font);
+    tk_win_fonts(&la_win, &la_ui);
+    tk_win_icons(&la_win, &la_ui);
+    tk_win_locale(&la_win, &la_ui);     // before any text is kept: it rebuilds the arena
+    if (la_build() != 0) { exit(3); }
+    if (tk_win_open(&la_win, &la_ui, ep, "Launcher", 0) != 0) { exit(4); }
+    let ev: tk_event;
+    while (1 == 1) {
+        tk_win_next(&la_win, &ev);
+        if (ev.kind == TK_EV_CLOSE) { tk_win_close(&la_win); exit(0); }
+        if (ev.kind == TK_EV_GONE) { exit(5); }
+        if (ev.kind == TK_EV_CHANGE && ev.id == la_field) { la_query(); }
+        if (ev.kind == TK_EV_ACTIVATE) {
+            let k: u32 = 0;
+            while (k < LA_ROWS) { if (ev.id == la_row[k]) { la_go(k); } k = k + 1; }
+        }
+        if (ev.kind == TK_EV_KEY && (ev.mods & KEYMOD_HELD) == 0) {
+            if (ev.code == KC_ESC) { tk_win_close(&la_win); exit(0); }
+            if (ev.code == KC_ENTER || ev.code == KC_KP_ENTER) { la_go(la_cur); }
+            if (ev.code == KC_DOWN && la_cur + 1 < la_n) { la_cur = la_cur + 1; la_ring(); }
+            if (ev.code == KC_UP && la_cur > 0) { la_cur = la_cur - 1; la_ring(); }
+        }
+    }
+}

@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// std/launch.xfxn - what the launcher offers, and in what order (roadmap
+// 2.8c2a).
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+//
+//   import "launch.xfxn";
+//
+// An app is a manifest, /System/Apps/<name>.xomf (OS + Manifest, as
+// CX_EXTENSION_NAMING.md builds a name), in X Data:
+//
+//   name     = "Terminal"                    shown; required
+//   program  = "terminal"                    what DS_OP_LAUNCH names; required
+//   icon     = "terminal"                    a cxicons name; optional
+//   keywords = ["shell", "console"]          found by these too; optional
+//
+// As Serenity's /res/apps/*.af: a program is an app because something says
+// so, not because it is in a folder (most of /Shared/Programs is for the
+// shell). A manifest with an unknown key, a missing one or a value too long
+// is refused whole, as kernel.xkco is; the rest still load.
+//
+// A search is the query against each app's name, its program and its
+// keywords, ASCII letters folded. A name starting with it ranks first, then
+// a word of the name, the program, a keyword, and the name holding it
+// anywhere; equal ranks go by name. An empty query is every app by name.
+// Serenity's Assistant asks providers (apps, files, a calculator) and ranks
+// what they answer: apps are the first provider here; commands, settings and
+// files follow as they come (roadmap 2.8c).
+
+import "file.xfxn";
+import "xdata.xfxn";
+import "string.xfxn";
+
+const LN_MAX: u32 = 32;         // apps
+const LN_NAME: u32 = 32;        // a name, program or icon with its NUL (WM_TITLE_LEN)
+const LN_WORDS: u32 = 96;       // the keywords, folded, each followed by a space
+const LN_FILE: u32 = 1024;      // the largest manifest
+
+struct ln_app {
+    name: [32]u8,
+    program: [32]u8,
+    icon: [32]u8,
+    words: [96]u8
+}
+
+struct ln_list {
+    app: [32]ln_app,
+    n: u32
+}
+
+global ln_text: [1024]u8;
+global ln_path: [128]u8;
+
+fn ln_fold(c: u8) -> u8 {
+    if (c >= 65 && c <= 90) { return c + 32; }
+    return c;
+}
+
+// A string value of key into out (cap bytes with its NUL): 1, 0 if absent,
+// -1 if it is there and not a string or too long.
+fn ln_str(s: *u8, rec: *xd_val, key: *u8, out: *u8, cap: u32) -> i32 {
+    let v: xd_val;
+    if (xd_get(s, rec, key, &v) == 0) { return 0; }
+    if (v.kind != XD_STR || v.len > cap) { return 0 - 1; }   // quotes and all: a bound
+    if (xd_str(s, &v, out, cap) < 0) { return 0 - 1; }
+    return 1;
+}
+
+// One manifest's text (len bytes) added to l: 0, or E_INVALID_ARGS for one
+// refused, E_NO_RESOURCES with no room.
+fn ln_parse(l: *ln_list, s: *u8, len: u32) -> i32 {
+    if (l.n >= LN_MAX) { return E_NO_RESOURCES; }
+    if (xd_check(s, len) != XD_OK) { return E_INVALID_ARGS; }
+    let root: xd_val;
+    xd_root(s, len, &root);
+    // every key known: a misspelt one is not quietly left out
+    let k: xd_val;
+    let v: xd_val;
+    let i: u32 = 0;
+    while (xd_entry_at(s, &root, i, &k, &v) == 1) {
+        if (!xd_spells(s, k.at, k.len, "name") && !xd_spells(s, k.at, k.len, "program")
+            && !xd_spells(s, k.at, k.len, "icon") && !xd_spells(s, k.at, k.len, "keywords")) { return E_INVALID_ARGS; }
+        i = i + 1;
+    }
+    let a: *ln_app = &l.app[l.n];
+    memzero(a as *u8, sizeof *a);
+    if (ln_str(s, &root, "name", &a.name[0], LN_NAME) != 1) { return E_INVALID_ARGS; }
+    if (ln_str(s, &root, "program", &a.program[0], LN_NAME) != 1) { return E_INVALID_ARGS; }
+    if (strlen(&a.name[0]) == 0 || strlen(&a.program[0]) == 0) { return E_INVALID_ARGS; }
+    if (ln_str(s, &root, "icon", &a.icon[0], LN_NAME) < 0) { return E_INVALID_ARGS; }
+    if (xd_get(s, &root, "keywords", &v) == 1) {
+        if (v.kind != XD_LIST) { return E_INVALID_ARGS; }
+        let w: u32 = 0;
+        let j: u32 = 0;
+        let item: xd_val;
+        let one: [32]u8;
+        while (xd_item(s, &v, j, &item) == 1) {
+            if (item.kind != XD_STR || item.len > LN_NAME || xd_str(s, &item, &one[0], LN_NAME) < 0) { return E_INVALID_ARGS; }
+            let m: u32 = strlen(&one[0]);
+            if (w + m + 2 > LN_WORDS) { return E_INVALID_ARGS; }
+            let c: u32 = 0;
+            while (c < m) { a.words[w] = ln_fold(one[c]); w = w + 1; c = c + 1; }
+            a.words[w] = 32;
+            w = w + 1;
+            j = j + 1;
+        }
+        a.words[w] = 0;
+    }
+    l.n = l.n + 1;
+    return 0;
+}
+
+// 1 if dir/name ends in .xomf.
+fn ln_is_manifest(name: *u8) -> u32 {
+    let n: u32 = strlen(name);
+    if (n < 6) { return 0; }
+    if (streq(&name[n - 5], ".xomf") == 1) { return 1; }
+    return 0;
+}
+
+// Every manifest in dir added to l: how many were refused (a missing dir is
+// none, and no apps).
+fn ln_load(l: *ln_list, dir: *u8) -> u32 {
+    let st: file_stat;
+    let bad: u32 = 0;
+    let i: u32 = 0;
+    while (1 == 1) {
+        let rc: i32 = dir_entry(dir, i, &st);
+        if (rc <= 0) { break; }
+        i = i + 1;
+        if (st.kind == FTYPE_DIR || ln_is_manifest(&st.name[0]) == 0) { continue; }
+        let k: u32 = strcopy(&ln_path[0], dir, 128);
+        k = k + strcopy(&ln_path[k], "/", 128 - k);
+        strcopy(&ln_path[k], &st.name[0], 128 - k);
+        let n: i32 = file_slurp(&ln_path[0], &ln_text[0], LN_FILE);
+        if (n <= 0 || (n as u32) == LN_FILE || ln_parse(l, &ln_text[0], n as u32) != 0) { bad = bad + 1; }
+    }
+    return bad;
+}
+
+// 1 if s at `at` starts with q (folded).
+fn ln_starts(s: *u8, at: u32, q: *u8) -> u32 {
+    let i: u32 = 0;
+    while (q[i] != 0) {
+        if (s[at + i] == 0 || ln_fold(s[at + i]) != ln_fold(q[i])) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// 1 if a word of s (one after a space, or the first) starts with q; with
+// from 1, the first word is skipped.
+fn ln_word_starts(s: *u8, q: *u8, from: u32) -> u32 {
+    let i: u32 = 0;
+    while (s[i] != 0) {
+        let at_word: u32 = 0;
+        if (i == 0 && from == 0) { at_word = 1; }
+        if (i > 0 && s[i - 1] == 32 && s[i] != 32) { at_word = 1; }
+        if (at_word == 1 && ln_starts(s, i, q) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 if s holds q anywhere (folded).
+fn ln_holds(s: *u8, q: *u8) -> u32 {
+    let i: u32 = 0;
+    while (s[i] != 0) {
+        if (ln_starts(s, i, q) == 1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+const LN_BY_NAME: u32 = 50;     // the name starts with it
+const LN_BY_WORD: u32 = 40;     // a later word of the name does
+const LN_BY_PROGRAM: u32 = 30;
+const LN_BY_KEYWORD: u32 = 20;
+const LN_BY_INSIDE: u32 = 10;   // the name holds it
+const LN_ALL: u32 = 1;          // the empty query
+
+// How well app a answers q: 0 not at all, else a LN_BY_ rank.
+fn ln_score(a: *ln_app, q: *u8) -> u32 {
+    if (q[0] == 0) { return LN_ALL; }
+    if (ln_starts(&a.name[0], 0, q) == 1) { return LN_BY_NAME; }
+    if (ln_word_starts(&a.name[0], q, 1) == 1) { return LN_BY_WORD; }
+    if (ln_starts(&a.program[0], 0, q) == 1) { return LN_BY_PROGRAM; }
+    if (ln_word_starts(&a.words[0], q, 0) == 1) { return LN_BY_KEYWORD; }
+    if (ln_holds(&a.name[0], q) == 1) { return LN_BY_INSIDE; }
+    return 0;
+}
+
+// -1, 0 or 1: a's name before, as or after b's, folded.
+fn ln_cmp_name(a: *u8, b: *u8) -> i32 {
+    let i: u32 = 0;
+    while (1 == 1) {
+        let x: u8 = ln_fold(a[i]);
+        let y: u8 = ln_fold(b[i]);
+        if (x < y) { return 0 - 1; }
+        if (x > y) { return 1; }
+        if (x == 0) { return 0; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// 1 if app x goes before app y for scores sx and sy.
+fn ln_before(l: *ln_list, x: u32, sx: u32, y: u32, sy: u32) -> u32 {
+    if (sx != sy) { if (sx > sy) { return 1; } return 0; }
+    if (ln_cmp_name(&l.app[x].name[0], &l.app[y].name[0]) < 0) { return 1; }
+    return 0;
+}
+
+// The apps that answer q, best first, as indexes into l.app in out (at
+// most cap): how many.
+fn ln_query(l: *ln_list, q: *u8, out: *u32, cap: u32) -> u32 {
+    let sc: [32]u32;    // LN_MAX: each kept one's score
+    let room: u32 = cap;
+    if (room > LN_MAX) { room = LN_MAX; }
+    let n: u32 = 0;
+    let i: u32 = 0;
+    while (i < l.n) {
+        let s: u32 = ln_score(&l.app[i], q);
+        if (s != 0) {
+            // insert in order; past cap, only one that beats the last
+            let at: u32 = n;
+            while (at > 0 && ln_before(l, i, s, out[at - 1], sc[at - 1]) == 1) { at = at - 1; }
+            if (at < room) {
+                let k: u32 = n;
+                if (k == room) { k = room - 1; }
+                while (k > at) { out[k] = out[k - 1]; sc[k] = sc[k - 1]; k = k - 1; }
+                out[at] = i;
+                sc[at] = s;
+                if (n < room) { n = n + 1; }
+            }
+        }
+        i = i + 1;
+    }
+    return n;
+}

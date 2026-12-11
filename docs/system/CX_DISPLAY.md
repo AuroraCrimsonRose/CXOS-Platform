@@ -221,7 +221,8 @@ than its row is not redrawn rightly when edited in the middle.
 Clients are started with `GRANT_CONSOLE` alone, except the terminal,
 `/System/Programs/terminal.xsex` by that path only, which is also given
 `GRANT_SPAWN` and `GRANT_DISK` (as far as the server holds them) to start
-the shell (`dsv_terminal`; until 2.8c settles the session's grants).
+the shell (`dsv_terminal`; until 2.8c settles the session's grants), and the
+launcher, given `GRANT_DISK` to read the apps' manifests (2.8c2a, below).
 
 **The default session** (2.8c1). The executive starts the console shell
 with `--session` (`executive.c`), and the shell starts the session as its
@@ -238,6 +239,35 @@ copy (`fb.c`), so that line is the boot's witness: `cxk verify-boot --full`
 wants it after `executive started` (the x tests start terminals before
 it), and fails on the shell's `session: ended` or the terminal's `no
 shell`. The console shell's own `cxk> ` no longer shows on a full boot.
+
+**The launcher** (2.8c2a). Super pressed and let go with no other key or
+button between (Windows' Start key) counts `wm.launcher_asked`; a key or a
+click while it is down makes it a modifier (`wm_system_key`,
+`wm_pointer`). The server answers each count once: it starts
+`/System/Programs/launcher.xsex` if none is running, which it gives
+`GRANT_DISK` beside the console, and otherwise sends the launcher's
+windows their close box's event, ending one that has no window or does
+not answer (`dsv_launcher_toggle`). The launcher (`apps/launcher.xfxn`) is
+a search field over the apps that answer it, best first, as Serenity's
+Assistant ranks its providers' results; apps are the first provider. An
+app is a manifest, `/System/Apps/<name>.xomf` in X Data (`name`, `program`,
+`icon`, `keywords`), as Serenity's `/res/apps/*.af`: most programs are the
+shell's, so being in a folder does not make one an app. A manifest with an
+unknown key, a value too long or a missing name or program is refused
+whole; the build checks them (`cxk check-xdata`). The ranking
+(`std/launch.xfxn ln_score`): the name's start, a later word of it, the
+program's start, a keyword's, the name holding the query anywhere; equal
+ranks by name, ASCII letters folded. Up and Down move the focus ring over
+the rows while the keys stay in the field; Enter, or a click on a row,
+sends `DS_OP_LAUNCH` with the app's program name and the launcher closes;
+Esc closes it. The server takes `DS_OP_LAUNCH` from the launcher it started
+on Super alone (`E_ACCESS_DENIED` for any other client, so an app cannot
+start others behind the user's back), and for a name only: lowercase
+letters, digits, `-` and `_`, never a path (`dsv_app_path`). `terminal` is
+the system's copy; any other name is `/Shared/Programs/<name>.xuex`, started
+as any client is. Not yet: pinned apps and recent files beneath, the other
+providers (commands, settings, files), icons on the rows, names in the
+user's language, closing when the launcher loses the focus.
 
 ## 7. Input and trusted UI
 

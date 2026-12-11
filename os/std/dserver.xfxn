@@ -48,7 +48,11 @@ struct dsv {
     face: [2]of_face,   // the UI face, regular and bold (mem 0: none)
     icons: of_face,     // the symbolic icons, cxicons (2.8a′5b; mem 0: none)
     ui_mem: i32,        // the page its clients read the scale from (window.xfxn WIN_UI_SLOT)
-    scale: u32          // quarters
+    scale: u32,         // quarters
+    // 2.8c2a: the launcher Super starts (its slot + 1, 0: none running), and
+    // how many of the window manager's asks for it have been answered
+    launcher: u32,
+    launcher_seen: u32
 }
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
@@ -194,6 +198,31 @@ fn dsv_locale_mem(s: *dsv, path: *u8) -> i32 {
 // The terminal (2.8b1), the one client given more than the console.
 fn dsv_terminal() -> *u8 { return "/System/Programs/terminal.xsex"; }
 
+// The launcher (2.8c2a), started and ended by Super alone; it reads the
+// apps' manifests off the disk and asks the server to start one.
+fn dsv_launcher() -> *u8 { return "/System/Programs/launcher.xsex"; }
+
+// The program for an app's name, as DS_OP_LAUNCH gives it, into out (128
+// bytes): 0, or E_INVALID_ARGS for a name that is not one. A name is
+// lowercase letters, digits, '-' and '_', NUL within WM_TITLE_LEN: never a
+// path, so nothing outside the two program folders is reachable. The
+// system's own display apps (the terminal, so far) are its copies; any
+// other is /Shared/Programs/<name>.xuex.
+fn dsv_app_path(name: *u8, out: *u8) -> i32 {
+    let n: u32 = 0;
+    while (n < WM_TITLE_LEN && name[n] != 0) {
+        let c: u8 = name[n];
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95)) { return E_INVALID_ARGS; }
+        n = n + 1;
+    }
+    if (n == 0 || n == WM_TITLE_LEN) { return E_INVALID_ARGS; }
+    if (streq(name, "terminal") == 1) { strcopy(out, dsv_terminal(), 128); return 0; }
+    let k: u32 = strcopy(out, "/Shared/Programs/", 128);
+    k = k + strcopy(&out[k], name, 128 - k);
+    strcopy(&out[k], ".xuex", 128 - k);
+    return 0;
+}
+
 // Start `path` as a client: its process handle's slot, or an error. args and
 // args_len are the argument blob, as spawn_args takes it.
 fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
@@ -248,6 +277,9 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
     // disk: as much as the server holds of both (2.8b1). The system's own
     // copy only, never a same-named program elsewhere.
     if (streq(path, dsv_terminal()) == 1) { a.caps = a.caps | GRANT_SPAWN | GRANT_DISK; }
+    // The launcher reads the apps' manifests; it starts nothing itself
+    // (DS_OP_LAUNCH asks the server, which is how a client is connected).
+    if (streq(path, dsv_launcher()) == 1) { a.caps = a.caps | GRANT_DISK; }
     a.args = args as u64;
     a.args_len = args_len as u64;
     a.handles = (&sh[0]) as u64;
@@ -275,6 +307,7 @@ fn dsv_drop_client(s: *dsv, c: u32) -> void {
         handle_close(s.proc[c]);
         s.proc[c] = 0;
     }
+    if (s.launcher == c + 1) { s.launcher = 0; }
     wm_client_gone(&s.w, c);
 }
 
@@ -436,6 +469,46 @@ fn dsv_clip(s: *dsv, c: u32, req: *ds_req, handles: u32) -> i32 {
 }
 
 // One message off the endpoint.
+// DS_OP_LAUNCH from client c: 0 once the app has started, or an error. The
+// launcher Super started may ask; no other client may (E_ACCESS_DENIED), so
+// an app cannot start others behind the user's back. Its title must hold
+// a NUL, and the name be an app's (dsv_app_path).
+fn dsv_launch_for(s: *dsv, c: u32, req: *ds_req) -> i32 {
+    if (s.launcher != c + 1) { return E_ACCESS_DENIED; }
+    let name: [32]u8;   // WM_TITLE_LEN
+    memcpy(&name[0], &req.title[0], WM_TITLE_LEN);
+    let path: [128]u8;
+    if (dsv_app_path(&name[0], &path[0]) != 0) { return E_INVALID_ARGS; }
+    let n: u32 = strlen(&name[0]) + 1;
+    let rc: i32 = dsv_launch(s, &path[0], &name[0], n);
+    if (rc < 0) { return rc; }
+    return 0;
+}
+
+// Super alone (wm.launcher_asked, 2.8c2a): the launcher starts if it is not
+// running, and is asked to close (its close box's event) if it is. One
+// with no window yet, or that does not answer, is ended.
+fn dsv_launcher_toggle(s: *dsv) -> void {
+    if (s.launcher == 0) {
+        let blob: [16]u8;
+        let n: u32 = strcopy(&blob[0], "launcher", 16) + 1;
+        let c: i32 = dsv_launch(s, dsv_launcher(), &blob[0], n);
+        if (c >= 0) { s.launcher = (c as u32) + 1; }
+        return;
+    }
+    let c: u32 = s.launcher - 1;
+    let i: u32 = 0;
+    let any: u32 = 0;
+    while (i < WM_WIN_MAX) {
+        if (s.w.win[i].used == 1 && s.w.win[i].client == c) {
+            wm_request_close(&s.w, i);
+            any = 1;
+        }
+        i = i + 1;
+    }
+    if (any == 0) { s.w.client[c].kill = 1; }
+}
+
 fn dsv_receive(s: *dsv) -> void {
     let info: ipc_msg_info;
     let a: ipc_recv_args;
@@ -483,6 +556,7 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_WAKE && count == 0) { wm_wake(&s.w, c); rep.status = 0; }
         if (req.op == DS_OP_CAPTURE) { rep.status = dsv_capture(s, c, count); }
         if (req.op == DS_OP_CLIP_SET || req.op == DS_OP_CLIP_GET) { rep.status = dsv_clip(s, c, req, count); }
+        if (req.op == DS_OP_LAUNCH && count == 0) { rep.status = dsv_launch_for(s, c, req); }
     }
     // whatever a refused request carried, and anything it should not have
     dsv_close_handles(count, 0);
@@ -515,6 +589,11 @@ fn dsv_compose(s: *dsv) -> void {
 // Compose what changed and answer whoever is waiting for an event.
 fn dsv_settle(s: *dsv) -> void {
     wm_tick(&s.w, time_now_ms());
+    if (s.w.launcher_asked != s.launcher_seen) {
+        // presses that came together are one: an even count is not a no-op
+        s.launcher_seen = s.w.launcher_asked;
+        dsv_launcher_toggle(s);
+    }
     let c: u32 = 0;
     while (c < WM_CLIENT_MAX) {
         if (s.w.client[c].used == 1 && s.w.client[c].kill == 1) {

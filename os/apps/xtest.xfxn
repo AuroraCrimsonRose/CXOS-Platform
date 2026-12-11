@@ -33,6 +33,7 @@ import "ai_tests.xfxn";
 import "font_tests.xfxn";
 import "icon_tests.xfxn";
 import "term_tests.xfxn";
+import "launch_tests.xfxn";
 
 const MS: u64 = 1000000;
 
@@ -4319,6 +4320,95 @@ fn tr_window(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- the launcher (2.8c2a) ----
+
+// Super pressed and let go alone, on the server's keyboard
+fn lw_super() -> void {
+    wm_key(&wx.w, KC_LSUPER, 0, KEYMOD_SUPER);
+    wm_key(&wx.w, KC_LSUPER, 0, KEYEV_RELEASE);
+}
+
+// The window titled t that is showing, or WM_NONE.
+fn lw_titled(t: *u8) -> u32 {
+    let i: u32 = 0;
+    while (i < WM_WIN_MAX) {
+        let win: *wm_win = &wx.w.win[i];
+        if (win.used == 1 && win.ghost == 0 && win.cur != WM_NONE && streq(&win.title[0], t) == 1) { return i; }
+        i = i + 1;
+    }
+    return WM_NONE;
+}
+
+// Turn the loop until a window titled t shows (want 1) or none does (want
+// 0): 1, or 0 after a long time.
+fn lw_until(t: *u8, want: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        let shown: u32 = 0;
+        if (lw_titled(t) != WM_NONE) { shown = 1; }
+        if (shown == want) { return 1; }
+    }
+    return 0;
+}
+
+// 8650: the launcher, a real program, the whole way: Super alone starts it,
+// typing searches and Enter starts what it found and closes it; Super
+// again opens it and once more closes it. And a launcher the server did not
+// start on Super is refused DS_OP_LAUNCH: its own word for it is its exit
+// code, and nothing starts.
+fn ln_window(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 8650; }
+    dsv_ui_load(&wx);
+    let rc: i32 = 0;
+    lw_super();
+    if (lw_until("Launcher", 1) == 0 || wx.launcher == 0) { rc = 8651; }
+    if (rc == 0) {
+        tr_keys_of("gal");
+        wm_key(&wx.w, KC_ENTER, 10, 0);
+        if (lw_until("Widget gallery", 1) == 0) { rc = 8652; }
+    }
+    if (rc == 0 && (lw_until("Launcher", 0) == 0 || wx_gone(1) == 0 || wx.launcher != 0)) { rc = 8653; }
+    // Super opens it again over the gallery, and Super closes it
+    if (rc == 0) {
+        lw_super();
+        if (lw_until("Launcher", 1) == 0) { rc = 8654; }
+    }
+    if (rc == 0) {
+        lw_super();
+        if (lw_until("Launcher", 0) == 0 || wx_gone(1) == 0 || wx.launcher != 0) { rc = 8655; }
+    }
+    // started as any client: refused, and says so
+    if (rc == 0) {
+        let blob: [32]u8;
+        let n: u32 = strcopy(&blob[0], "launcher", 32) + 1;
+        n = n + strcopy(&blob[n], "--now", 32 - n) + 1;
+        n = n + strcopy(&blob[n], "gallery", 32 - n) + 1;
+        let c: i32 = dsv_launch(&wx, dsv_launcher(), &blob[0], n);
+        if (c < 0) { rc = 8656; }
+        else {
+            wx_real_ph = handle_duplicate(wx.proc[c as u32], HRIGHT_WAIT | HRIGHT_INSPECT | HRIGHT_KILL);
+            if (wx_real_ph <= 0) { rc = 8657; }
+        }
+    }
+    if (rc == 0) {
+        let t0: u64 = time_now_ms();
+        while (dsv_clients(&wx) != 1 && time_now_ms() - t0 < WX_WAIT_MS) { dsv_step(&wx); }
+        let pi: process_info;
+        let oi: object_info_args;
+        memzero((&oi) as *u8, sizeof oi);
+        oi.handle = wx_real_ph; oi.topic = OBJINFO_PROCESS; oi.buf = (&pi) as u64; oi.cap = sizeof pi;
+        if (object_wait(wx_real_ph, SIGNAL_PROCESS_ENDED, time_deadline_ms(30000), 0 as *u32) != 0) { rc = 8658; }
+        else if (object_info(&oi) < 0 || pi.ended != PROC_EXITED || pi.code != 10 - E_ACCESS_DENIED) { rc = 8659; }
+        // and only the one gallery
+        else if (wx_gone(1) == 0) { rc = 8660; }
+        handle_close(wx_real_ph);
+        wx_real_ph = 0;
+    }
+    wx_down();
+    return rc;
+}
+
 fn all() -> void {
     test_run("test: ktest.only read by the kernel's rules", test_only_rules,           30000);
     test_run("threads: create refusals",               t_create_refused,           30000);
@@ -4441,6 +4531,10 @@ fn all() -> void {
     test_run("terminal: the shell in a window",        tr_window,                  300000);
     test_run("terminal: Ctrl+C ends the line's job",   tr_int,                     300000);
     test_run("terminal: line editing and history",     tr_hist,                    300000);
+    test_run("launcher: manifests and their ranking",   ln_rank,                    30000);
+    test_run("launcher: the names the server starts",   ln_names,                   30000);
+    test_run("launcher: Super alone asks for it",       ln_super,                   30000);
+    test_run("launcher: Super, a search, Enter",        ln_window,                  300000);
 }
 
 fn _start() -> void { test_main(all); }

@@ -726,6 +726,7 @@ set(DISK_APP_NAME hi)
 set(XC_INCS ${SRC_DIR}/os/xc/cxk ${SRC_DIR}/os/xc ${SRC_DIR}/os/std)
 cx_x_program(SHELL_XSEX      ${SRC_DIR}/os/apps/shell.xfxn        system xsex ${SRC_DIR}/os/std)
 cx_x_program(TERMINAL_XSEX   ${SRC_DIR}/os/apps/terminal.xfxn     system xsex ${SRC_DIR}/os/std)
+cx_x_program(LAUNCHER_XSEX   ${SRC_DIR}/os/apps/launcher.xfxn     system xsex ${SRC_DIR}/os/std)
 cx_x_program(DISK_APP_XUEX   ${SRC_DIR}/os/apps/hi.xfxn           user   xuex ${SRC_DIR}/os/std)
 cx_x_program(SETCHECK_XUEX   ${SRC_DIR}/os/apps/setcheck.xfxn     user   xuex ${SRC_DIR}/os/std)
 cx_x_program(UPPER_XUEX      ${SRC_DIR}/os/apps/upper.xfxn        user   xuex ${SRC_DIR}/os/std)
@@ -804,11 +805,18 @@ set(SERVICE_XOSV
 # The kernel's configuration, checked the same way. Its keys are kconfig.c's:
 # keep them in step with kconfig_parse().
 set(KERNEL_XKCO ${SRC_DIR}/os/config/kernel.xkco)
+# The apps the launcher offers (2.8c2a), checked the same way. Their keys are
+# std/launch.xfxn's: keep them in step with ln_parse().
+set(APP_XOMF
+    ${SRC_DIR}/os/config/apps/terminal.xomf
+    ${SRC_DIR}/os/config/apps/gallery.xomf
+    ${SRC_DIR}/os/config/apps/wdemo.xomf)
 execute_process(COMMAND ${CXK} check-xdata --help
                 RESULT_VARIABLE CXK_HAS_XDATA OUTPUT_QUIET ERROR_QUIET)
 if(CXK_HAS_XDATA EQUAL 0)
     set(XDCHECK COMMAND ${CXK} check-xdata --quiet --keys exec,args,start,every,grants ${SERVICE_XOSV}
-                COMMAND ${CXK} check-xdata --quiet --keys kernel_stack_kib,max_threads,max_handles,memory_quota_mib,chaos_permille,chaos_seed,self_tests ${KERNEL_XKCO})
+                COMMAND ${CXK} check-xdata --quiet --keys kernel_stack_kib,max_threads,max_handles,memory_quota_mib,chaos_permille,chaos_seed,self_tests ${KERNEL_XKCO}
+                COMMAND ${CXK} check-xdata --quiet --keys name,program,icon,keywords ${APP_XOMF})
 else()
     message(WARNING "this cxk predates check-xdata - service descriptors will not be checked "
                     "at build time. Republish cxk from the DevKit to enable it.")
@@ -844,6 +852,7 @@ set(CXK_STAGED_PROGRAMS
     --stage System/Programs/supervisor.xsex=${SUPERVISOR_XSEX}
     --stage System/Programs/shell.xsex=${SHELL_XSEX}
     --stage System/Programs/terminal.xsex=${TERMINAL_XSEX}
+    --stage System/Programs/launcher.xsex=${LAUNCHER_XSEX}
     --stage Shared/Programs/upper.xuex=${UPPER_XUEX}
     --stage Shared/Programs/threads.xuex=${THREADS_XUEX}
     --stage Shared/Programs/futex.xuex=${FUTEX_XUEX}
@@ -868,6 +877,9 @@ set(CXK_STAGED_SHARED
     --stage System/Locale/gallery-en.xstr=${GALLERY_EN}
     --stage System/Locale/gallery-qps.xstr=${GALLERY_QPS}
     --stage System/Locale/plurals.xplt=${PLURALS_XPLT}
+    --stage System/Apps/terminal.xomf=${SRC_DIR}/os/config/apps/terminal.xomf
+    --stage System/Apps/gallery.xomf=${SRC_DIR}/os/config/apps/gallery.xomf
+    --stage System/Apps/wdemo.xomf=${SRC_DIR}/os/config/apps/wdemo.xomf
     ${BACKGROUND_STAGE}
     --stage Shared/Source/xc.xfxn=${SRC_DIR}/os/xc/xc.xfxn
     --stage Shared/Source/front.xfxn=${SRC_DIR}/os/xc/front.xfxn
@@ -905,8 +917,8 @@ add_custom_command(
             ${CXK_STAGED_PROGRAMS} ${CXK_STAGED_SHARED}
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
-            ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
-            ${SERVICE_XOSV} ${KERNEL_XKCO} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
+            ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${LAUNCHER_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
+            ${SERVICE_XOSV} ${KERNEL_XKCO} ${APP_XOMF} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )
 add_custom_target(cxk_disk ALL DEPENDS ${CXK_DISK})

@@ -1,0 +1,155 @@
+# 2.8c2a: the launcher. Super pressed and let go alone asks for it
+# (wm.xfxn wm_system_key, wm_pointer); the server starts it, or asks it to
+# close (dserver.xfxn dsv_launcher_toggle), and takes DS_OP_LAUNCH from it
+# alone, for an app's name only (dsv_launch_for, dsv_app_path). The
+# launcher reads /System/Apps/*.xomf and ranks them against the search
+# (std/launch.xfxn; apps/launcher.xfxn). Tests: launch_tests.xfxn
+# (ln_rank, ln_names, ln_super) and xtest's ln_window.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[super-any-key]
+# another key while Super is down leaves it alone: Super+B opens the launcher
+expect = x: launcher: Super alone asks for it @ step 8643
+narrow = yes
+group = a
+edit = os/std/wm.xfxn
+<<<
+    if (press == 1) { w.super_alone = 0; }
+===
+    if (press == 2) { w.super_alone = 0; }
+>>>
+
+[rank-keyword-over-word]
+# a keyword's start outranks a later word of a name
+expect = x: launcher: manifests and their ranking @ step 8613
+narrow = yes
+group = a
+edit = os/std/launch.xfxn
+<<<
+const LN_BY_KEYWORD: u32 = 20;
+===
+const LN_BY_KEYWORD: u32 = 45;
+>>>
+
+[name-takes-slash]
+# a name with a slash in it is taken: a path
+expect = x: launcher: the names the server starts @ step 8635
+narrow = yes
+group = a
+edit = os/std/dserver.xfxn
+<<<
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95)) { return E_INVALID_ARGS; }
+===
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 95 || c == 47)) { return E_INVALID_ARGS; }
+>>>
+
+[launch-unchecked]
+# any client may ask the server to start an app
+expect = x: launcher: Super, a search, Enter @ step 8659
+narrow = yes
+group = a
+edit = os/std/dserver.xfxn
+<<<
+    if (s.launcher != c + 1) { return E_ACCESS_DENIED; }
+===
+    if (s.launcher == 99) { return E_ACCESS_DENIED; }
+>>>
+
+[super-click]
+# a click while Super is down leaves it alone
+expect = x: launcher: Super alone asks for it @ step 8644
+narrow = yes
+group = b
+edit = os/std/wm.xfxn
+<<<
+    if (buttons != 0) { w.super_alone = 0; }    // Super and a click: not the launcher
+===
+    if (buttons == 9) { w.super_alone = 0; }    // Super and a click: not the launcher
+>>>
+
+[rank-ties-reversed]
+# equal ranks go by name backwards
+expect = x: launcher: manifests and their ranking @ step 8610
+narrow = yes
+group = b
+edit = os/std/launch.xfxn
+<<<
+    if (ln_cmp_name(&l.app[x].name[0], &l.app[y].name[0]) < 0) { return 1; }
+===
+    if (ln_cmp_name(&l.app[x].name[0], &l.app[y].name[0]) > 0) { return 1; }
+>>>
+
+[terminal-not-system]
+# "terminal" is looked for in the shared folder, not the system's copy
+expect = x: launcher: the names the server starts @ step 8632
+narrow = yes
+group = b
+edit = os/std/dserver.xfxn
+<<<
+    if (streq(name, "terminal") == 1) { strcopy(out, dsv_terminal(), 128); return 0; }
+===
+    if (streq(name, "terminalx") == 1) { strcopy(out, dsv_terminal(), 128); return 0; }
+>>>
+
+[toggle-never-closes]
+# Super with the launcher open starts another instead of closing it
+expect = x: launcher: Super, a search, Enter @ step 8655
+narrow = yes
+group = b
+edit = os/std/dserver.xfxn
+<<<
+    if (s.launcher == 0) {
+        let blob: [16]u8;
+===
+    if (s.launcher == 0 || s.launcher != 0) {
+        let blob: [16]u8;
+>>>
+
+[super-stays-alone]
+# a release does not end the press: a later lone release opens it
+expect = x: launcher: Super alone asks for it @ step 8646
+narrow = yes
+group = c
+edit = os/std/wm.xfxn
+<<<
+            if (w.super_alone == 1) { w.launcher_asked = w.launcher_asked + 1; }
+            w.super_alone = 0;
+===
+            if (w.super_alone == 1) { w.launcher_asked = w.launcher_asked + 1; }
+>>>
+
+[manifest-unknown-key]
+# a manifest with a key nobody knows is taken
+expect = x: launcher: manifests and their ranking @ step 8604
+narrow = yes
+group = c
+edit = os/std/launch.xfxn
+<<<
+            && !xd_spells(s, k.at, k.len, "icon") && !xd_spells(s, k.at, k.len, "keywords")) { return E_INVALID_ARGS; }
+===
+            && !xd_spells(s, k.at, k.len, "icon") && !xd_spells(s, k.at, k.len, "keywords") && 1 == 2) { return E_INVALID_ARGS; }
+>>>
+
+[name-empty]
+# an empty name is taken
+expect = x: launcher: the names the server starts @ step 8637
+narrow = yes
+group = c
+edit = os/std/dserver.xfxn
+<<<
+    if (n == 0 || n == WM_TITLE_LEN) { return E_INVALID_ARGS; }
+===
+    if (n == WM_TITLE_LEN) { return E_INVALID_ARGS; }
+>>>
+
+[enter-dead]
+# Enter in the launcher starts nothing
+expect = x: launcher: Super, a search, Enter @ step 8652
+narrow = yes
+group = c
+edit = os/apps/launcher.xfxn
+<<<
+            if (ev.code == KC_ENTER || ev.code == KC_KP_ENTER) { la_go(la_cur); }
+===
+            if (ev.code == KC_TAB) { la_go(la_cur); }
+>>>

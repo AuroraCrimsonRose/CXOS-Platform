@@ -1692,6 +1692,12 @@ language work in `language/CX_X_PLAN.md`.
      `verify-boot --full` wants that after the executive started, and fails
      on `session: ended` or a terminal with no shell
      (`system/CX_DISPLAY.md` §6).
+     **c2a done** (2026-12-10) the launcher: Super alone starts it and closes
+     it; a search field over the apps' manifests (`/System/Apps/*.xomf`),
+     ranked; Enter or a click asks the server to start one
+     (`DS_OP_LAUNCH`, the launcher's alone, a name never a path;
+     `system/CX_DISPLAY.md` §6). Left for later: pinned apps and recent
+     files, the other providers, icons on the rows, localised names.
      **The desktop** (Aurora, 2026-11-11): a launcher opened by Super that
      searches first (apps, files, settings and every app's registered
      commands, so it is also the system command palette), with pinned apps

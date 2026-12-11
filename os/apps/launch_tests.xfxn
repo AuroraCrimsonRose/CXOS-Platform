@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/launch_tests.xfxn - the launcher's manifests, its ranking, the names
+// the server will start, and Super alone (roadmap 2.8c2a), with no program
+// started: run by xtest. The launcher in a real server is xtest's ln_window.
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+
+import "launch.xfxn";
+import "dserver.xfxn";
+
+global lx_apps: ln_list;
+global lx_wm: dsv;
+
+fn lx_add(s: *u8) -> i32 { return ln_parse(&lx_apps, s, strlen(s)); }
+
+// 1 if the query's answer is exactly these programs, in this order (a
+// comma-separated list; "" none).
+fn lx_order(q: *u8, want: *u8) -> u32 {
+    let hit: [8]u32;
+    let n: u32 = ln_query(&lx_apps, q, &hit[0], 8);
+    let at: u32 = 0;
+    let k: u32 = 0;
+    while (k < n) {
+        let p: *u8 = &lx_apps.app[hit[k]].program[0];
+        let m: u32 = strlen(p);
+        if (strneq(&want[at], p, m) == 0) { return 0; }
+        at = at + m;
+        if (k + 1 < n) {
+            if (want[at] != 44) { return 0; }
+            at = at + 1;
+        }
+        k = k + 1;
+    }
+    if (want[at] != 0) { return 0; }
+    return 1;
+}
+
+// 8600: manifests are read whole or refused whole, and a query ranks a
+// name's start, a later word of it, the program, a keyword and the name
+// holding it anywhere, in that order, equal ranks by name; letters folded
+fn ln_rank(arg: u64) -> i32 {
+    memzero((&lx_apps) as *u8, sizeof lx_apps);
+    if (lx_add("name = \"Terminal\"\nprogram = \"terminal\"\nicon = \"utilities-terminal\"\nkeywords = [\"shell\", \"console\", \"command line\"]\n") != 0) { return 8601; }
+    if (lx_add("name = \"Widget gallery\"\nprogram = \"gallery\"\nkeywords = [\"toolkit\", \"demo\"]\n") != 0) { return 8602; }
+    if (lx_add("name = \"Window demo\"\nprogram = \"wdemo\"\n") != 0) { return 8603; }
+    // refused: a key it does not know, a missing program, a name too long,
+    // keywords that are not a list, a document that is not X Data
+    if (lx_add("name = \"A\"\nprogram = \"a\"\ncolour = \"red\"\n") != E_INVALID_ARGS) { return 8604; }
+    if (lx_add("name = \"A\"\n") != E_INVALID_ARGS) { return 8605; }
+    if (lx_add("name = \"An app whose name runs past thirty-one\"\nprogram = \"a\"\n") != E_INVALID_ARGS) { return 8606; }
+    if (lx_add("name = \"A\"\nprogram = \"a\"\nkeywords = \"one\"\n") != E_INVALID_ARGS) { return 8607; }
+    if (lx_add("name = \"A\nprogram = \"a\"\n") != E_INVALID_ARGS) { return 8608; }
+    if (lx_apps.n != 3) { return 8609; }
+    // the empty query: every app by name
+    if (lx_order("", "terminal,gallery,wdemo") == 0) { return 8610; }
+    // the names' starts, by name; the program's start after them
+    if (lx_order("w", "gallery,wdemo") == 0) { return 8611; }
+    if (lx_order("W", "gallery,wdemo") == 0) { return 8612; }
+    // a later word of a name before a keyword
+    if (lx_order("de", "wdemo,gallery") == 0) { return 8613; }
+    if (lx_order("gal", "gallery") == 0) { return 8614; }
+    // a keyword's start, any keyword's, a later word of one too
+    if (lx_order("cons", "terminal") == 0) { return 8615; }
+    if (lx_order("line", "terminal") == 0) { return 8616; }
+    // held anywhere in the name, last; and nothing
+    if (lx_order("dow", "wdemo") == 0) { return 8617; }
+    if (lx_order("x", "") == 0) { return 8618; }
+    // a name's start beats a keyword's: "t" starts Terminal and toolkit
+    if (lx_order("t", "terminal,gallery") == 0) { return 8619; }
+    // capped, the best kept
+    let one: [1]u32;
+    if (ln_query(&lx_apps, "t", &one[0], 1) != 1 || one[0] != 0) { return 8620; }
+    return 0;
+}
+
+// 8630: the names DS_OP_LAUNCH takes are programs', never paths: the
+// terminal is the system's copy, any other the shared folder's
+fn ln_names(arg: u64) -> i32 {
+    let p: [128]u8;
+    if (dsv_app_path("gallery", &p[0]) != 0 || streq(&p[0], "/Shared/Programs/gallery.xuex") != 1) { return 8631; }
+    if (dsv_app_path("terminal", &p[0]) != 0 || streq(&p[0], dsv_terminal()) != 1) { return 8632; }
+    if (dsv_app_path("x-1_b", &p[0]) != 0) { return 8633; }
+    if (dsv_app_path("../System/Programs/shell", &p[0]) != E_INVALID_ARGS) { return 8634; }
+    if (dsv_app_path("a/b", &p[0]) != E_INVALID_ARGS) { return 8635; }
+    if (dsv_app_path("Gallery", &p[0]) != E_INVALID_ARGS) { return 8636; }
+    if (dsv_app_path("", &p[0]) != E_INVALID_ARGS) { return 8637; }
+    if (dsv_app_path("gallery.xuex", &p[0]) != E_INVALID_ARGS) { return 8638; }
+    // no NUL in the title's 32 bytes
+    let t: [32]u8;
+    memset(&t[0], 97, 32);
+    if (dsv_app_path(&t[0], &p[0]) != E_INVALID_ARGS) { return 8639; }
+    return 0;
+}
+
+// 8640: Super pressed and let go alone asks for the launcher once; with
+// another key or a click between, or a repeat's press, it is a modifier
+fn ln_super(arg: u64) -> i32 {
+    if (dsv_init(&lx_wm, 64, 48, 1, 1) != 0) { return 8640; }
+    let w: *wm = &lx_wm.w;
+    let rc: i32 = 0;
+    wm_key(w, KC_LSUPER, 0, KEYMOD_SUPER);
+    wm_key(w, KC_LSUPER, 0, KEYEV_RELEASE);
+    if (w.launcher_asked != 1) { rc = 8641; }
+    // the right one too
+    wm_key(w, KC_RSUPER, 0, KEYMOD_SUPER);
+    wm_key(w, KC_RSUPER, 0, KEYEV_RELEASE);
+    if (rc == 0 && w.launcher_asked != 2) { rc = 8642; }
+    // Super+B: a keybind, not the launcher
+    wm_key(w, KC_LSUPER, 0, KEYMOD_SUPER);
+    wm_key(w, KC_B, 0, KEYMOD_SUPER);
+    wm_key(w, KC_B, 0, KEYMOD_SUPER | KEYEV_RELEASE);
+    wm_key(w, KC_LSUPER, 0, KEYEV_RELEASE);
+    if (rc == 0 && w.launcher_asked != 2) { rc = 8643; }
+    // Super with a click
+    wm_key(w, KC_LSUPER, 0, KEYMOD_SUPER);
+    wm_pointer(w, 10, 10, 1);
+    wm_pointer(w, 10, 10, 0);
+    wm_key(w, KC_LSUPER, 0, KEYEV_RELEASE);
+    if (rc == 0 && w.launcher_asked != 2) { rc = 8644; }
+    // held long enough to repeat: still alone
+    wm_key(w, KC_LSUPER, 0, KEYMOD_SUPER);
+    wm_key(w, KC_LSUPER, 0, KEYMOD_SUPER | KEYEV_REPEAT);
+    wm_key(w, KC_LSUPER, 0, KEYEV_RELEASE);
+    if (rc == 0 && w.launcher_asked != 3) { rc = 8645; }
+    // a release with no press seen (the key was down when the server
+    // started) asks for nothing
+    wm_key(w, KC_LSUPER, 0, KEYEV_RELEASE);
+    if (rc == 0 && w.launcher_asked != 3) { rc = 8646; }
+    dsv_shutdown(&lx_wm);
+    handle_close(lx_wm.queue);
+    handle_close(lx_wm.ep);
+    ds_comp_free(&lx_wm.comp);
+    ds_surface_free(&lx_wm.desktop);
+    ds_surface_free(&lx_wm.cursor);
+    ds_surface_free(&lx_wm.trusted);
+    ds_surface_free(&lx_wm.mark);
+    return rc;
+}

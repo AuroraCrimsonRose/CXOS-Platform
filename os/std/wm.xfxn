@@ -247,6 +247,8 @@ struct wm {
     cursor_layer: u32,
     quit: u32,
     reader_asked: u32,  // Super+Ctrl+Enter, pressed this many times
+    launcher_asked: u32, // Super pressed and let go alone, this many times (2.8c2a)
+    super_alone: u32,   // a Super is down and nothing else was pressed since
     reduce: u32,        // reduce motion, for everybody
     clip: [4096]u8,     // WM_CLIP_MAX
     clip_n: u32,
@@ -531,7 +533,18 @@ fn wm_system_key(w: *wm, code: u32, mods: u32) -> u32 {
     let held: u32 = mods & KEYMOD_HELD;
     let press: u32 = 0;
     if ((mods & (KEYEV_RELEASE | KEYEV_REPEAT)) == 0) { press = 1; }
-    if (code == KC_LSUPER || code == KC_RSUPER) { return 1; }  // the launcher's, from 2.8c
+    // Super alone, pressed and let go with nothing else between, asks for
+    // the launcher (2.8c2a, as Windows' Start key): another key or a button
+    // while it is down makes it a modifier instead.
+    if (code == KC_LSUPER || code == KC_RSUPER) {
+        if (press == 1) { w.super_alone = 1; }
+        if ((mods & KEYEV_RELEASE) != 0) {
+            if (w.super_alone == 1) { w.launcher_asked = w.launcher_asked + 1; }
+            w.super_alone = 0;
+        }
+        return 1;
+    }
+    if (press == 1) { w.super_alone = 0; }
     if (held == (KEYMOD_CTRL | KEYMOD_ALT) && code == WM_KEY_CONSOLE) {
         if (press == 1) { w.quit = 1; }
         return 1;
@@ -767,6 +780,7 @@ fn wm_pointer(w: *wm, x: i32, y: i32, buttons: u32) -> void {
     let released: u32 = 0;
     if ((buttons & 1) == 1 && (was & 1) == 0) { pressed = 1; }
     if ((buttons & 1) == 0 && (was & 1) == 1) { released = 1; }
+    if (buttons != 0) { w.super_alone = 0; }    // Super and a click: not the launcher
 
     if (w.drag != WM_NONE) {
         if (released == 1) { w.drag = WM_NONE; return; }
