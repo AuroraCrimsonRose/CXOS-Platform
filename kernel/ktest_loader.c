@@ -1561,6 +1561,96 @@ done:
     return step == 0;
 }
 
+/* The session goes on with no window open (Aurora, 2026-12-10): displayd
+   --session with one wdemo and its taskbar; Alt+F4 closes the wdemo, and
+   the server is still there a while after, until Ctrl+Alt+F2 ends it. */
+int ktest_display_session(void) {
+    if (!fb_active()) return 1;
+    static const char prog[] = "/Shared/Programs/displayd.xuex";
+    static const char ds_args[] = "displayd\0--session\0wdemo";
+    if (cxfs_resolve(prog, 0) < 0 || cxfs_resolve("/Shared/Programs/wdemo.xuex", 0) < 0
+        || cxfs_resolve("/System/Programs/taskbar.xsex", 0) < 0) return 1;   /* nothing staged - skip */
+    paddr_t frame = pmm_alloc();
+    if (!frame) return 0;
+    if (paging_map_user(SHP_VA, frame, VM_WRITE) != 0) { pmm_free(frame); return 0; }
+    struct spawn_args *a        = (struct spawn_args *)SHP_VA;
+    struct object_info_args *oi = (struct object_info_args *)(SHP_VA + 0x100);
+    struct process_info *pi     = (struct process_info *)(SHP_VA + 0x200);
+    char *path                  = (char *)(SHP_VA + 0x300);
+    char *argv                  = (char *)(SHP_VA + 0x380);
+    struct htab *tab = thread_htab(thread_current_id());
+    uint32_t caps = thread_current_caps();
+    uint32_t want = GRANT_SPAWN | GRANT_ENDPOINT | GRANT_FRAMEBUFFER | GRANT_INPUT | GRANT_CONSOLE | GRANT_DISK;
+    thread_set_caps(thread_current_id(), want);
+    for (uint32_t i = 0; i < sizeof prog; i++) path[i] = prog[i];
+    for (uint32_t i = 0; i < sizeof ds_args; i++) argv[i] = ds_args[i];
+    uint32_t live0 = proc_live();
+    int32_t ph = -1;
+    int step;
+
+    a->image = 0; a->image_len = 0; a->name = user_addr(path);
+    a->broker_endpoint = -1; a->caps = want; a->job = 0;
+    a->args = user_addr(argv); a->args_len = sizeof ds_args;
+    a->handles = 0; a->handle_count = 0;
+    ph = syscall_exec_path(user_addr(path), user_addr(a));
+    step = 1; if (ph <= 0) goto done;
+
+    /* 2: the server, the wdemo and the taskbar are running, the server with
+       the screen and the keys */
+    uint64_t deadline = timer_now_ns() + 300000 * TIMER_NS_PER_TICK;
+    step = 2;
+    while (!(input_held() && fb_screen_held() && proc_live() == live0 + 3)) {
+        if (timer_now_ns() > deadline) goto done;
+        if (syscall_dispatch(SYS_SLEEP, 10, 0, 0, 0, 0) != E_OK) goto done;
+    }
+
+    /* 3: Alt+F4 closes the focused window, the wdemo (a panel takes no
+       focus), until its process is gone (or the server with it: step 4
+       sees that); again now and then, since its
+       window may not be made yet */
+    step = 3;
+    while (proc_live() > live0 + 2) {
+        if (timer_now_ns() > deadline) goto done;
+        keyboard_inject_key(KC_F4, KEYMOD_ALT);
+        for (int i = 0; i < 50 && proc_live() > live0 + 2; i++)
+            if (syscall_dispatch(SYS_SLEEP, 10, 0, 0, 0, 0) != E_OK) goto done;
+    }
+
+    /* 4: with no window open, the server goes on: it has not ended a while
+       after, and still holds the screen */
+    step = 4;
+    if (syscall_object_wait(ph, SIGNAL_PROCESS_ENDED, timer_now_ns() + 2000 * TIMER_NS_PER_TICK, 0) != E_TIMED_OUT
+        || !fb_screen_held() || !input_held()) goto done;
+
+    /* 5: Ctrl+Alt+F2 ends it, as it was asked to */
+    keyboard_inject_key(KC_F2, KEYMOD_CTRL | KEYMOD_ALT);
+    step = 5; if (syscall_object_wait(ph, SIGNAL_PROCESS_ENDED, deadline, 0) != E_OK) goto done;
+    step = 6; if (spv_info(oi, ph, OBJINFO_PROCESS, pi, sizeof *pi) != (int)sizeof *pi
+                  || pi->ended != PROC_EXITED || pi->code != 0) goto done;
+    /* 7: everything back, the taskbar gone with it */
+    htab_close(tab, ph);
+    ph = -1;
+    step = 7;
+    int settled = 0;
+    for (int i = 0; i < 10 && !settled; i++) settled = proc_live_settles(live0);
+    if (!settled || input_held() || fb_screen_held()) goto done;
+    step = 0;
+
+done:
+    if (step != 0)
+        klog_u32("KTEST", SEV_ERR, "display session failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    if (ph > 0) {
+        (void)syscall_process_kill(ph);
+        (void)syscall_object_wait(ph, SIGNAL_PROCESS_ENDED, timer_now_ns() + 10000 * TIMER_NS_PER_TICK, 0);
+        htab_close(tab, ph);
+        (void)proc_live_settles(live0);
+    }
+    thread_set_caps(thread_current_id(), caps);
+    paging_unmap(SHP_VA);
+    pmm_free(frame);
+    return step == 0;
+}
+
 int ktest_xtests(int (*report)(const char *, int), int *total) {
     *total = 0;
     if (!cxfs_is_mounted()) return 0;                                 /* nothing mounted - skip */

@@ -1,0 +1,15 @@
+# The session goes on with no window open (Aurora, 2026-12-10): displayd
+# --session ends only on Ctrl+Alt+F2, not when its last window closes
+# (displayd.xfxn's main loop). Test: ktest_loader.c ktest_display_session.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[session-ends-with-last-window]
+# the session ends, as before, when its last window closes
+expect = display server: the session goes on with no window open @ step 4
+narrow = yes
+edit = os/apps/displayd.xfxn
+<<<
+    while (dd.w.quit == 0 && (empty == 1 || dd_session == 1 || dsv_apps(&dd) > 0)) { dsv_step(&dd); }
+===
+    while (dd.w.quit == 0 && (empty == 1 || dsv_apps(&dd) > 0)) { dsv_step(&dd); }
+>>>

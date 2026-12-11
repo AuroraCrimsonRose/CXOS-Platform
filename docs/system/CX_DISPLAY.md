@@ -228,7 +228,8 @@ launcher, given `GRANT_DISK` to read the apps' manifests (2.8c2a, below).
 with `--session` (`executive.c`), and the shell starts the session as its
 `term` does: `run +screen +spawn +endpoint +disk displayd --session
 /System/Programs/terminal.xsex` (`shell_session`). When displayd cannot
-start, or ends (Ctrl+Alt+F2, the last window closed), the shell says
+start, or ends (Ctrl+Alt+F2; closing its last window does not end it),
+the shell says
 `session: ended; the console shell takes over` and prompts on the console
 as it always did. displayd's `--session` passes `--session` on to the
 terminal (`dd_launch`); that terminal says on the console, once, when its
@@ -291,8 +292,10 @@ taskbar acts: the focused window is minimised; any other comes back if
 minimised, rises and takes the focus (`wm_activate`). The server takes it
 only for a window the list it told holds, as that window (its birth), so a
 slot used again since is not acted on in its stead; both requests are the
-taskbar's alone. The taskbar keeps no session going: displayd ends when
-the last other client goes (`dsv_apps`). Its buttons keep one text each,
+taskbar's alone. A session goes on with no window open, the desktop,
+taskbar and launcher still there (Aurora, 2026-12-10; `ktest_display_session`);
+only Ctrl+Alt+F2 ends it. Without `--session`, the taskbar keeps nothing
+going: displayd ends when the last other client goes (`dsv_apps`). Its buttons keep one text each,
 rewritten in place (`tk_rewrite_text`), so windows coming and going never
 fill the toolkit's arena. Not yet: a program's windows grouped under one
 button (Haiku's Deskbar), icons, a menu on the button, other workspaces'

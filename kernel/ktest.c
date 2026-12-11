@@ -4185,6 +4185,7 @@ void ktest_run(void) {
     KT("USB mouse: extended usages name their own page", ktest_usb_mouse_extended_usages());
     KT("USB mouse: numbered reports and 12-bit fields", ktest_usb_mouse_numbered());
     KT("display server: real screen, real keys, given back", ktest_display_server());
+    KT("display server: the session goes on with no window open", ktest_display_session());
     KT("screen: one holder, mapped write-combining, given back", usermode_screen_test());
     KT("screen: a mode its driver sets, then the boot's again", usermode_screen_mode_test());
     KT("bochs: the program sets a mode, then the boot's again", ktest_bochs_program());

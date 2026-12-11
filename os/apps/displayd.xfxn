@@ -38,8 +38,9 @@
 // Every Super key is the server's (2.8a2). Super alone opens the launcher
 // and closes it (2.8c2a: dserver.xfxn dsv_launcher_toggle).
 //
-// Ctrl+Alt+F2 ends the session, as does the last client going, the taskbar
-// not counted (dsv_apps). When it ends, the
+// Ctrl+Alt+F2 ends it. Without --session or --empty, so does the last
+// client going, the taskbar not counted (dsv_apps); a session goes on with
+// no window open (the launcher, Super, starts another). When it ends, the
 // screen's and the keyboard's last references go: the kernel repaints its
 // console and the shell has its keys back.
 
@@ -162,8 +163,10 @@ fn _start() -> void {
         }
     }
 
-    // the taskbar is the session's own: it alone keeps nothing going
-    while (dd.w.quit == 0 && (empty == 1 || dsv_apps(&dd) > 0)) { dsv_step(&dd); }
+    // a session ends only when asked (Ctrl+Alt+F2): its last window closed
+    // leaves the desktop, the taskbar and the launcher. Otherwise the
+    // taskbar is the session's own: it alone keeps nothing going.
+    while (dd.w.quit == 0 && (empty == 1 || dd_session == 1 || dsv_apps(&dd) > 0)) { dsv_step(&dd); }
 
     let frames: u32 = dd.frames;
     let pixels: u64 = dd.pixels;
