@@ -53,10 +53,12 @@ const DS_OP_CLIP_SET: u32 = 10;    // w: bytes; handle: memory holding them (WM_
 const DS_OP_CLIP_GET: u32 = 11;    // handle: memory for WM_CLIP_MAX; -> the bytes
 const DS_OP_WAKE: u32 = 12;        // the waiting call (or the next) answered with WM_EV_WAKE: from another thread (2.8b1)
 const DS_OP_WINDOW_SIZE: u32 = 13; // win, w, h; handles: the two new buffers (2.8b2b)
-const DS_OP_LAUNCH: u32 = 14;      // title: an app's program name; the launcher's alone (2.8c2a) -> status: 0 or an error
+const DS_OP_LAUNCH: u32 = 14;      // title: an app's program name; arg: one of its commands, or ""; the launcher's alone (2.8c2a, 2.8c5a1) -> status: 0 or an error
 const DS_OP_WINDOW_LIST: u32 = 15; // handle: memory for a ds_winlist; the taskbar's alone (2.8c2b) -> status: how many, or an error
 const DS_OP_ACTIVATE: u32 = 16;    // win: one the list holds; the taskbar's alone (2.8c2b) -> status: 0 or an error
 const DS_OP_ON_TOP: u32 = 17;      // win: its own; flags: 1 on, 0 off; a platform-signed app's alone (2.8c3b) -> status: 0 or an error
+const DS_OP_TITLE: u32 = 18;       // win: its own; title: the new one (2.8c5a1) -> status: 0 or an error
+const DS_OP_OPENED: u32 = 19;      // after WM_EV_OPEN: the command asked of this running app (2.8c5a1) -> status: its length, 0 none; text: it
 
 // The window list the taskbar is shown (2.8c2b): the ordinary windows on
 // the screen's workspace, the launcher's left out, oldest first. A window
@@ -93,7 +95,8 @@ struct ds_req {
     rects: [4]ds_rect,  // DS_RECTS_MAX
     title: [32]u8,      // WM_TITLE_LEN
     layer: u32,
-    props: ds_lprops
+    props: ds_lprops,
+    arg: [32]u8         // DS_OP_LAUNCH: a command of the app's to open on, or ""; WM_TITLE_LEN (2.8c5a1)
 }
 
 struct ds_rep {
@@ -101,7 +104,8 @@ struct ds_rep {
     win: u32,
     freed: u32,         // DS_OP_COMMIT: the buffer given back, or WM_NONE
     reserved: u32,
-    ev: wm_event        // DS_OP_WAIT
+    ev: wm_event,       // DS_OP_WAIT
+    text: [32]u8        // DS_OP_OPENED: the command; WM_TITLE_LEN (2.8c5a1)
 }
 
 struct win {
@@ -188,14 +192,54 @@ fn win_clip(w: *win, op: u32, mem: i32, n: u32) -> i32 {
 // Ask the server to start program `name` as a client (2.8c2a): 0 or an
 // error. Only the launcher the server started on Super may; anyone else is
 // refused E_ACCESS_DENIED. A name is a program's, not a path (dsv_app_path).
-fn win_launch(w: *win, name: *u8) -> i32 {
+fn win_launch(w: *win, name: *u8) -> i32 { return win_launch_on(w, name, ""); }
+
+// As win_launch, opening on one of the app's commands (2.8c5a1; "" none),
+// as its index names them (std/launch.xfxn): started with `--open <cmd>`,
+// or, for the app that runs once (Settings), brought forward and told
+// (WM_EV_OPEN). A command is a name, never a path (dsv_command_ok).
+fn win_launch_on(w: *win, name: *u8, cmd: *u8) -> i32 {
     let req: ds_req;
     let rep: ds_rep;
     memzero((&req) as *u8, sizeof req);
     req.op = DS_OP_LAUNCH;
-    if (strlen(name) >= WM_TITLE_LEN) { return E_INVALID_ARGS; }
+    if (strlen(name) >= WM_TITLE_LEN || strlen(cmd) >= WM_TITLE_LEN) { return E_INVALID_ARGS; }
     strcopy(&req.title[0], name, WM_TITLE_LEN);
+    strcopy(&req.arg[0], cmd, WM_TITLE_LEN);
     return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+}
+
+// A new title for one of its own windows (2.8c5a1): 0 or an error. One
+// longer than WM_TITLE_LEN - 1 bytes is cut, never inside a character.
+fn win_title(w: *win, title: *u8) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_TITLE;
+    req.win = w.id;
+    let n: u32 = strcopy(&req.title[0], title, WM_TITLE_LEN);
+    if (n == WM_TITLE_LEN - 1 && title[n] != 0) {
+        // cut: back to the first byte of the character the cut fell in
+        while (n > 0 && (title[n] & 0xC0) == 0x80) { n = n - 1; }
+        req.title[n] = 0;
+    }
+    return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+}
+
+// After WM_EV_OPEN: the command the server was asked to open in this app,
+// into out (WM_TITLE_LEN bytes): its length, 0 if none waits, or an error.
+// Taken, it is gone; another is told by another WM_EV_OPEN.
+fn win_opened(w: *win, out: *u8) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_OPENED;
+    out[0] = 0;
+    let rc: i32 = win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+    if (rc <= 0) { return rc; }
+    rep.text[WM_TITLE_LEN - 1] = 0;
+    strcopy(out, &rep.text[0], WM_TITLE_LEN);
+    return strlen(out) as i32;
 }
 
 // The window list (2.8c2b) into memory the caller made (at least sizeof

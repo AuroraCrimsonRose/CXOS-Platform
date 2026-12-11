@@ -4673,6 +4673,129 @@ fn ln_window(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- Settings (2.8c5a1) ----
+
+global st_apps: ln_list;
+
+// As wx_up, on a screen Settings fits on.
+fn st_up() -> i32 {
+    if (wx_live != 0) { wx_down(); }
+    let rc: i32 = dsv_init(&wx, 640, 480, 1, 1);
+    if (rc != 0) { return rc; }
+    wx_live = 1;
+    wx.w.reduce = 1;
+    ds_fill(&wx.desktop, 0, 0, 640, 480, WX_DESK_ARGB);
+    return 0;
+}
+
+// Super+, on the server's keyboard
+fn st_comma() -> void {
+    wm_key(&wx.w, KC_LSUPER, 0, KEYMOD_SUPER);
+    wm_key(&wx.w, KC_COMMA, 0, KEYMOD_SUPER);
+    wm_key(&wx.w, KC_COMMA, 0, KEYMOD_SUPER | KEYEV_RELEASE);
+    wm_key(&wx.w, KC_LSUPER, 0, KEYEV_RELEASE);
+}
+
+// How many windows client c has, ghosts left out.
+fn st_windows(c: u32) -> u32 {
+    let n: u32 = 0;
+    let i: u32 = 0;
+    while (i < WM_WIN_MAX) {
+        if (wx.w.win[i].used == 1 && wx.w.win[i].ghost == 0 && wx.w.win[i].client == c) { n = n + 1; }
+        i = i + 1;
+    }
+    return n;
+}
+
+// The launcher opened by Super, q typed, Enter: 1 once it has gone again.
+fn st_launch(q: *u8) -> u32 {
+    lw_super();
+    if (lw_until("Launcher", 1) == 0) { return 0; }
+    tr_keys_of(q);
+    wm_key(&wx.w, KC_ENTER, 10, 0);
+    if (lw_until("Launcher", 0) == 0) { return 0; }
+    return 1;
+}
+
+// 8960: Settings, a real program, the whole way. Super+, opens it on its
+// first page, named in the title; Super+, again brings the same one
+// forward, never a second. The launcher finds a page by its name and opens
+// it in the Settings running, and, with none running, starts one on it.
+// And the app and its index agree: each indexed command opens its page,
+// and the app has no command the index leaves out.
+fn st_window(arg: u64) -> i32 {
+    if (st_up() != 0) { return 8960; }
+    dsv_ui_load(&wx);
+    let rc: i32 = 0;
+    st_comma();
+    if (lw_until("About - Settings", 1) == 0 || wx.settings == 0) { rc = 8961; }
+    let c: u32 = wx.settings - 1;
+    let n: u32 = dsv_clients(&wx);
+    // once more: forward, not again
+    if (rc == 0) {
+        st_comma();
+        let t0: u64 = time_now_ms();
+        while (time_now_ms() - t0 < 2000) { dsv_step(&wx); }
+        if (dsv_clients(&wx) != n || wx.settings != c + 1 || st_windows(c) != 1) { rc = 8962; }
+        else if (wx.w.focus != lw_titled("About - Settings")) { rc = 8963; }
+    }
+    // the launcher, to the one running: told, not started again
+    if (rc == 0 && st_launch("secu") == 0) { rc = 8964; }
+    if (rc == 0 && lw_until("Security - Settings", 1) == 0) { rc = 8965; }
+    if (rc == 0 && (wx.settings != c + 1 || st_windows(c) != 1)) { rc = 8966; }
+    // closed, it goes; the launcher then starts one on the page asked
+    if (rc == 0) {
+        wm_request_close(&wx.w, lw_titled("Security - Settings"));
+        if (wx_gone(n - 1) == 0 || wx.settings != 0) { rc = 8967; }
+    }
+    if (rc == 0 && st_launch("secu") == 0) { rc = 8968; }
+    if (rc == 0 && (lw_until("Security - Settings", 1) == 0 || wx.settings == 0)) { rc = 8969; }
+    // every command its index names opens its page, run by the server as
+    // the launcher's choice is (no keys typed: the index is the subject)
+    memzero((&st_apps) as *u8, sizeof st_apps);
+    if (rc == 0 && ln_load(&st_apps, "/System/Apps") != 0) { rc = 8970; }
+    let indexed: u32 = 0;
+    let k: u32 = 0;
+    while (rc == 0 && k < st_apps.n) {
+        let a: *ln_app = &st_apps.app[k];
+        if (a.cmd[0] != 0 && streq(&a.program[0], "settings") == 1) {
+            indexed = indexed + 1;
+            let want: [64]u8;
+            let m: u32 = strcopy(&want[0], &a.name[0], 64);
+            strcopy(&want[m], " - Settings", 64 - m);
+            if (dsv_open(&wx, "settings", dsv_settings(), &a.cmd[0]) != 0 || lw_until(&want[0], 1) == 0) { rc = 8971; }
+        }
+        k = k + 1;
+    }
+    if (rc == 0 && indexed == 0) { rc = 8972; }
+    // and the app has those commands and no more
+    if (rc == 0) {
+        let blob: [32]u8;
+        let bn: u32 = strcopy(&blob[0], "settings", 32) + 1;
+        bn = bn + strcopy(&blob[bn], "--commands", 32 - bn) + 1;
+        let cc: i32 = dsv_launch(&wx, dsv_settings(), &blob[0], bn);
+        if (cc < 0) { rc = 8973; }
+        else {
+            wx_real_ph = handle_duplicate(wx.proc[cc as u32], HRIGHT_WAIT | HRIGHT_INSPECT | HRIGHT_KILL);
+            if (wx_real_ph <= 0) { rc = 8974; }
+        }
+    }
+    if (rc == 0) {
+        let pi: process_info;
+        let oi: object_info_args;
+        memzero((&oi) as *u8, sizeof oi);
+        oi.handle = wx_real_ph; oi.topic = OBJINFO_PROCESS; oi.buf = (&pi) as u64; oi.cap = sizeof pi;
+        let t0: u64 = time_now_ms();
+        while (object_wait(wx_real_ph, SIGNAL_PROCESS_ENDED, time_deadline_ms(10), 0 as *u32) != 0 && time_now_ms() - t0 < 30000) { dsv_step(&wx); }
+        if (object_info(&oi) < 0 || pi.ended != PROC_EXITED) { rc = 8975; }
+        else if (pi.code != (indexed as i32)) { rc = 8976; }
+        handle_close(wx_real_ph);
+        wx_real_ph = 0;
+    }
+    wx_down();
+    return rc;
+}
+
 // ---- the taskbar (2.8c2b) ----
 
 // Turn the loop until client c has read everything and waits again (it has
@@ -5097,7 +5220,11 @@ fn all() -> void {
     test_run("launcher: manifests and their ranking",   ln_rank,                    30000);
     test_run("launcher: the names the server starts",   ln_names,                   30000);
     test_run("launcher: Super alone asks for it",       ln_super,                   30000);
+    test_run("launcher: an app's commands, indexed",    ln_index,                   30000);
+    test_run("launcher: the commands an app is handed", ln_commands,                30000);
+    test_run("settings: Super+, asks for it",           ln_super_comma,             30000);
     test_run("launcher: Super, a search, Enter",        ln_window,                  300000);
+    test_run("settings: Super+, the launcher, its index", st_window,                300000);
     test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);
     test_run("taskbar: the window list and activation", tb_list,                    30000);
     test_run("always on top: the stack, the key, the pin", tb_pin,                  30000);

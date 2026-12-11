@@ -651,6 +651,8 @@ set(TK_FTL        ${LOCALE_DIR}/toolkit/en.ftl)
 set(GALLERY_FTL   ${LOCALE_DIR}/gallery/en.ftl)
 set(GALLERY_EN    ${BUILD_DIR}/gallery-en.xstr)
 set(GALLERY_QPS   ${BUILD_DIR}/gallery-qps.xstr)
+set(SETTINGS_FTL  ${LOCALE_DIR}/settings/en.ftl)
+set(SETTINGS_EN   ${BUILD_DIR}/settings-en.xstr)
 set(PLURALS_XML   ${SRC_DIR}/vendor/cldr/plurals.xml)
 set(PLURALS_XPLT  ${BUILD_DIR}/plurals.xplt)
 add_custom_command(
@@ -671,7 +673,13 @@ add_custom_command(
     DEPENDS ${PLURALS_XML} ${CXK}
     COMMENT "STRINGS plurals.xml -> plurals.xplt (CLDR's samples)"
 )
-set(LOCALE_FILES ${GALLERY_EN} ${GALLERY_QPS} ${PLURALS_XPLT})
+add_custom_command(
+    OUTPUT ${SETTINGS_EN}
+    COMMAND ${CXK} strings build ${TK_FTL} ${SETTINGS_FTL} --locale en --plurals ${PLURALS_XML} -o ${SETTINGS_EN}
+    DEPENDS ${TK_FTL} ${SETTINGS_FTL} ${PLURALS_XML} ${CXK}
+    COMMENT "STRINGS settings -> settings-en.xstr"
+)
+set(LOCALE_FILES ${GALLERY_EN} ${GALLERY_QPS} ${SETTINGS_EN} ${PLURALS_XPLT})
 
 # ---- the desktop's background: JPEG -> QOI, staged to /System/Backgrounds ----
 #
@@ -728,6 +736,7 @@ cx_x_program(SHELL_XSEX      ${SRC_DIR}/os/apps/shell.xfxn        system xsex ${
 cx_x_program(TERMINAL_XSEX   ${SRC_DIR}/os/apps/terminal.xfxn     system xsex ${SRC_DIR}/os/std)
 cx_x_program(LAUNCHER_XSEX   ${SRC_DIR}/os/apps/launcher.xfxn     system xsex ${SRC_DIR}/os/std)
 cx_x_program(TASKBAR_XSEX    ${SRC_DIR}/os/apps/taskbar.xfxn      system xsex ${SRC_DIR}/os/std)
+cx_x_program(SETTINGS_XSEX   ${SRC_DIR}/os/apps/settings_app.xfxn system xsex ${SRC_DIR}/os/std)
 cx_x_program(DISK_APP_XUEX   ${SRC_DIR}/os/apps/hi.xfxn           user   xuex ${SRC_DIR}/os/std)
 cx_x_program(SETCHECK_XUEX   ${SRC_DIR}/os/apps/setcheck.xfxn     user   xuex ${SRC_DIR}/os/std)
 cx_x_program(UPPER_XUEX      ${SRC_DIR}/os/apps/upper.xfxn        user   xuex ${SRC_DIR}/os/std)
@@ -811,13 +820,18 @@ set(KERNEL_XKCO ${SRC_DIR}/os/config/kernel.xkco)
 set(APP_XOMF
     ${SRC_DIR}/os/config/apps/terminal.xomf
     ${SRC_DIR}/os/config/apps/gallery.xomf
-    ${SRC_DIR}/os/config/apps/wdemo.xomf)
+    ${SRC_DIR}/os/config/apps/wdemo.xomf
+    ${SRC_DIR}/os/config/apps/settings.xomf)
+# Their indexes (2.8c5a1): std/launch.xfxn's ln_parse_index keys.
+set(APP_XOIN
+    ${SRC_DIR}/os/config/apps/settings.xoin)
 execute_process(COMMAND ${CXK} check-xdata --help
                 RESULT_VARIABLE CXK_HAS_XDATA OUTPUT_QUIET ERROR_QUIET)
 if(CXK_HAS_XDATA EQUAL 0)
     set(XDCHECK COMMAND ${CXK} check-xdata --quiet --keys exec,args,start,every,grants ${SERVICE_XOSV}
                 COMMAND ${CXK} check-xdata --quiet --keys kernel_stack_kib,max_threads,max_handles,memory_quota_mib,chaos_permille,chaos_seed,self_tests ${KERNEL_XKCO}
-                COMMAND ${CXK} check-xdata --quiet --keys name,program,icon,keywords ${APP_XOMF})
+                COMMAND ${CXK} check-xdata --quiet --keys name,program,icon,keywords ${APP_XOMF}
+                COMMAND ${CXK} check-xdata --quiet --keys program,commands ${APP_XOIN})
 else()
     message(WARNING "this cxk predates check-xdata - service descriptors will not be checked "
                     "at build time. Republish cxk from the DevKit to enable it.")
@@ -855,6 +869,7 @@ set(CXK_STAGED_PROGRAMS
     --stage System/Programs/terminal.xsex=${TERMINAL_XSEX}
     --stage System/Programs/launcher.xsex=${LAUNCHER_XSEX}
     --stage System/Programs/taskbar.xsex=${TASKBAR_XSEX}
+    --stage System/Programs/settings.xsex=${SETTINGS_XSEX}
     --stage Shared/Programs/upper.xuex=${UPPER_XUEX}
     --stage Shared/Programs/threads.xuex=${THREADS_XUEX}
     --stage Shared/Programs/futex.xuex=${FUTEX_XUEX}
@@ -882,6 +897,9 @@ set(CXK_STAGED_SHARED
     --stage System/Apps/terminal.xomf=${SRC_DIR}/os/config/apps/terminal.xomf
     --stage System/Apps/gallery.xomf=${SRC_DIR}/os/config/apps/gallery.xomf
     --stage System/Apps/wdemo.xomf=${SRC_DIR}/os/config/apps/wdemo.xomf
+    --stage System/Apps/settings.xomf=${SRC_DIR}/os/config/apps/settings.xomf
+    --stage System/Apps/settings.xoin=${SRC_DIR}/os/config/apps/settings.xoin
+    --stage System/Locale/settings-en.xstr=${SETTINGS_EN}
     ${BACKGROUND_STAGE}
     --stage Shared/Source/xc.xfxn=${SRC_DIR}/os/xc/xc.xfxn
     --stage Shared/Source/front.xfxn=${SRC_DIR}/os/xc/front.xfxn
@@ -919,7 +937,7 @@ add_custom_command(
             ${CXK_STAGED_PROGRAMS} ${CXK_STAGED_SHARED}
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
-            ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${LAUNCHER_XSEX} ${TASKBAR_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
+            ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${LAUNCHER_XSEX} ${TASKBAR_XSEX} ${SETTINGS_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
             ${SERVICE_XOSV} ${KERNEL_XKCO} ${APP_XOMF} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )

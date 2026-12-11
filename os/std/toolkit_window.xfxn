@@ -285,6 +285,7 @@ fn tk_win_next(tw: *tk_win, ev: *tk_event) -> void {
         else if (we.kind == WM_EV_CLOSE) { ev.kind = TK_EV_CLOSE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
         else if (we.kind == WM_EV_WAKE) { ev.kind = TK_EV_WAKE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
         else if (we.kind == WM_EV_WINDOWS) { ev.kind = TK_EV_WINDOWS; ev.id = 0; ev.value = we.a; ev.code = 0; return; }
+        else if (we.kind == WM_EV_OPEN) { ev.kind = TK_EV_OPEN; ev.id = 0; ev.value = 0; ev.code = 0; return; }
         else if (we.kind == WM_EV_RESIZE) {
             // a refusal keeps the size it had; a ui left with no canvas is the end
             rc = tk_win_resize(tw, we.a as u32, we.b as u32);

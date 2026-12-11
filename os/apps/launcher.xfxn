@@ -13,7 +13,9 @@
 // only this launcher may send) and closes. Esc closes.
 //
 // Searches first, as the roadmap asks; pinned apps and recent files beneath,
-// and the other providers (commands, settings, files), come later in 2.8c.
+// and files, come later in 2.8c. An app's commands (its index, 2.8c5a1:
+// Settings' pages) are found too, shown with the app's name, and open it on
+// that command.
 //
 // `launcher --now <program>` asks for that program at once and ends: 0 if
 // the server started it, 10 + the error's number if not (xtest's check that
@@ -30,7 +32,7 @@ global la_win: tk_win;
 global la_apps: ln_list;
 global la_field: u32;
 global la_row: [8]u32;      // LA_ROWS: the buttons
-global la_kept: [32]u32;    // LN_MAX: each app's name, kept (tk_keep_text)
+global la_kept: [64]u32;    // LN_MAX: each app's name, or a command's with its app's, kept (tk_keep_text)
 global la_hit: [8]u32;      // LA_ROWS: the app each row shows
 global la_n: u32;           // rows shown
 global la_cur: u32;         // the row Enter starts
@@ -77,7 +79,8 @@ fn la_query() -> void {
 // Row k's app started, and the launcher gone; or the note says it would not.
 fn la_go(k: u32) -> void {
     if (k >= la_n) { return; }
-    if (win_launch(&la_win.w, &la_apps.app[la_hit[k]].program[0]) == 0) {
+    let a: *ln_app = &la_apps.app[la_hit[k]];
+    if (win_launch_on(&la_win.w, &a.program[0], &a.cmd[0]) == 0) {
         tk_win_close(&la_win);
         exit(0);
     }
@@ -107,7 +110,15 @@ fn la_build() -> u32 {
     if (la_none == TK_NONE || la_empty == TK_NONE || la_failed == TK_NONE) { return 1; }
     let i: u32 = 0;
     while (i < la_apps.n) {
-        la_kept[i] = tk_keep_text(&la_ui, &la_apps.app[i].name[0]);
+        // a command says whose it is: "Dark mode - Settings"
+        let a: *ln_app = &la_apps.app[i];
+        let line: [72]u8;
+        let n: u32 = strcopy(&line[0], &a.name[0], 72);
+        if (a.of != LN_NONE) {
+            n = n + strcopy(&line[n], " - ", 72 - n);
+            strcopy(&line[n], &la_apps.app[a.of].name[0], 72 - n);
+        }
+        la_kept[i] = tk_keep_text(&la_ui, &line[0]);
         if (la_kept[i] == TK_NONE) { return 1; }
         i = i + 1;
     }

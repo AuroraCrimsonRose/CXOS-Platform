@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// settings.xomf - an app the launcher offers (std/launch.xfxn, roadmap 2.8c2a).
+// Settings, also opened by Super+, (roadmap 2.8c5a1).
+name     = "Settings"
+program  = "settings"
+icon     = "preferences-system"
+keywords = ["preferences", "options", "control panel", "configuration"]

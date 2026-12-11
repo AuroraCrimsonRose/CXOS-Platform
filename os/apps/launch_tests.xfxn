@@ -139,3 +139,116 @@ fn ln_super(arg: u64) -> i32 {
     ds_surface_free(&lx_wm.sheet);
     return rc;
 }
+
+// ---- an app's commands, and Settings (2.8c5a1) ----
+
+fn lx_index(s: *u8) -> i32 { return ln_parse_index(&lx_apps, s, strlen(s)); }
+
+// 8900: an index adds its app's commands, every one or none: refused for a
+// key it does not know (in it or in a command), an app with no manifest
+// loaded, a command not a command's name, one named twice, none at all;
+// and the rank: a command is found by its name and keywords, never by its
+// program and never by the empty query, and after an app it ties with.
+fn ln_index(arg: u64) -> i32 {
+    memzero((&lx_apps) as *u8, sizeof lx_apps);
+    if (lx_add("name = \"Settings\"\nprogram = \"settings\"\nkeywords = [\"preferences\"]\n") != 0) { return 8901; }
+    if (lx_add("name = \"Security scanner\"\nprogram = \"scan\"\n") != 0) { return 8902; }
+    if (lx_index("program = \"settings\"\ncommands = [\n  { command = \"page.about\", name = \"About\", keywords = [\"version\"] },\n  { command = \"page.security\", name = \"Security\" },\n]\n") != 0) { return 8903; }
+    if (lx_apps.n != 4) { return 8904; }
+    let a: *ln_app = &lx_apps.app[2];
+    if (streq(&a.cmd[0], "page.about") != 1 || streq(&a.program[0], "settings") != 1 || a.of != 0 || lx_apps.app[0].of != LN_NONE) { return 8905; }
+    // refused whole, the list as it was
+    if (lx_index("program = \"settings\"\ncommands = [{ command = \"a\", name = \"A\" }]\nicon = \"x\"\n") != E_INVALID_ARGS) { return 8906; }
+    if (lx_index("program = \"settings\"\ncommands = [{ command = \"a\", name = \"A\", icon = \"x\" }]\n") != E_INVALID_ARGS) { return 8907; }
+    if (lx_index("program = \"nobody\"\ncommands = [{ command = \"a\", name = \"A\" }]\n") != E_INVALID_ARGS) { return 8908; }
+    if (lx_index("program = \"settings\"\ncommands = [{ command = \"Page\", name = \"A\" }]\n") != E_INVALID_ARGS) { return 8909; }
+    if (lx_index("program = \"settings\"\ncommands = [{ command = \"-x\", name = \"A\" }]\n") != E_INVALID_ARGS) { return 8910; }
+    if (lx_index("program = \"settings\"\ncommands = [{ command = \"a/b\", name = \"A\" }]\n") != E_INVALID_ARGS) { return 8911; }
+    if (lx_index("program = \"settings\"\ncommands = [{ command = \"a\", name = \"\" }]\n") != E_INVALID_ARGS) { return 8912; }
+    if (lx_index("program = \"settings\"\ncommands = [{ command = \"b\", name = \"B\" }, { command = \"b\", name = \"C\" }]\n") != E_INVALID_ARGS) { return 8913; }
+    if (lx_index("program = \"settings\"\ncommands = []\n") != E_INVALID_ARGS) { return 8914; }
+    if (lx_index("program = \"settings\"\ncommands = [{ command = \"c\", name = \"C\" }, \"d\"]\n") != E_INVALID_ARGS) { return 8915; }
+    if (lx_apps.n != 4) { return 8916; }
+    // the empty query: the apps alone
+    if (lx_order("", "scan,settings") == 0) { return 8917; }
+    // a command by its name; by its keyword; never by its program
+    if (lx_order("abo", "settings") == 0 || lx_apps.app[ln_first("abo")].cmd[0] == 0) { return 8918; }
+    if (lx_order("vers", "settings") == 0) { return 8919; }
+    if (lx_order("sett", "settings") == 0 || ln_first("sett") != 0) { return 8920; }
+    // "Security" and "Security scanner" both start with "secu": the app first
+    if (lx_order("secu", "scan,settings") == 0) { return 8921; }
+    return 0;
+}
+
+// The first answer to q, or LN_NONE.
+fn ln_first(q: *u8) -> u32 {
+    let one: [1]u32;
+    if (ln_query(&lx_apps, q, &one[0], 1) != 1) { return LN_NONE; }
+    return one[0];
+}
+
+// 8930: the commands the server hands an app are names, never options of
+// its own or paths: "" none, lowercase letters, digits, '-' and '.'; and
+// Settings is the system's copy
+fn ln_commands(arg: u64) -> i32 {
+    if (dsv_command_ok("") != 1 || dsv_command_ok("page.about") != 1 || dsv_command_ok("display.ui-scale2") != 1) { return 8931; }
+    if (dsv_command_ok("-x") != 0 || dsv_command_ok("--help") != 0) { return 8932; }
+    if (dsv_command_ok("a/b") != 0 || dsv_command_ok("Page") != 0 || dsv_command_ok("a b") != 0) { return 8933; }
+    let t: [32]u8;
+    memset(&t[0], 97, 32);
+    if (dsv_command_ok(&t[0]) != 0) { return 8934; }
+    // the launcher's own test agrees with the server's
+    if (ln_command_ok("page.about") != 1 || ln_command_ok("-x") != 0 || ln_command_ok("a/b") != 0 || ln_command_ok("") != 0) { return 8935; }
+    let p: [128]u8;
+    if (dsv_app_path("settings", &p[0]) != 0 || streq(&p[0], dsv_settings()) != 1) { return 8936; }
+    return 0;
+}
+
+// 8940: Super+, asks for Settings, once a press: not a repeat, not with Ctrl
+// too, and not the launcher besides
+fn ln_super_comma(arg: u64) -> i32 {
+    if (dsv_init(&lx_wm, 64, 48, 1, 1) != 0) { return 8940; }
+    let w: *wm = &lx_wm.w;
+    let rc: i32 = 0;
+    wm_key(w, KC_LSUPER, 0, KEYMOD_SUPER);
+    wm_key(w, KC_COMMA, 0, KEYMOD_SUPER);
+    wm_key(w, KC_COMMA, 0, KEYMOD_SUPER | KEYEV_REPEAT);
+    wm_key(w, KC_COMMA, 0, KEYMOD_SUPER | KEYEV_RELEASE);
+    wm_key(w, KC_LSUPER, 0, KEYEV_RELEASE);
+    if (w.settings_asked != 1) { rc = 8941; }
+    if (rc == 0 && w.launcher_asked != 0) { rc = 8942; }
+    if (rc == 0) {
+        wm_key(w, KC_COMMA, 0, KEYMOD_SUPER | KEYMOD_CTRL);
+        if (w.settings_asked != 1) { rc = 8943; }
+    }
+    if (rc == 0) {
+        // a comma alone is the focused app's
+        wm_key(w, KC_COMMA, 44, 0);
+        if (w.settings_asked != 1) { rc = 8944; }
+    }
+    // DS_OP_LAUNCH from the launcher refuses a command that is not a
+    // name, before anything starts
+    if (rc == 0) {
+        lx_wm.launcher = 1;
+        let req: ds_req;
+        memzero((&req) as *u8, sizeof req);
+        req.op = DS_OP_LAUNCH;
+        strcopy(&req.title[0], "settings", WM_TITLE_LEN);
+        strcopy(&req.arg[0], "--commands", WM_TITLE_LEN);
+        if (dsv_launch_for(&lx_wm, 0, &req) != E_INVALID_ARGS || lx_wm.settings != 0) { rc = 8945; }
+        strcopy(&req.arg[0], "../x", WM_TITLE_LEN);
+        if (rc == 0 && (dsv_launch_for(&lx_wm, 0, &req) != E_INVALID_ARGS || lx_wm.settings != 0)) { rc = 8946; }
+        lx_wm.launcher = 0;
+    }
+    dsv_shutdown(&lx_wm);
+    handle_close(lx_wm.queue);
+    handle_close(lx_wm.ep);
+    ds_comp_free(&lx_wm.comp);
+    ds_surface_free(&lx_wm.desktop);
+    ds_surface_free(&lx_wm.cursor);
+    ds_surface_free(&lx_wm.trusted);
+    ds_surface_free(&lx_wm.mark);
+    ds_surface_free(&lx_wm.busy);
+    ds_surface_free(&lx_wm.sheet);
+    return rc;
+}

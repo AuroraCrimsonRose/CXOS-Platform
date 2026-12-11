@@ -1,0 +1,165 @@
+# 2.8c5a1: Settings' window and how it is reached. An app's index of
+# commands beside its manifest (std/launch.xfxn ln_parse_index), found by
+# the launcher (ln_score, ln_before) and opened with DS_OP_LAUNCH's arg,
+# checked by the server (dserver.xfxn dsv_command_ok, dsv_launch_for);
+# Super+, (wm.xfxn wm_system_key); Settings run once, brought forward and
+# told (dsv_open, WM_EV_OPEN, DS_OP_OPENED); its title naming the page
+# (DS_OP_TITLE); the app's commands and its index the same list.
+# Tests: launch_tests.xfxn's ln_index, ln_commands, ln_super_comma;
+# xtest.xfxn's st_window.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[index-partial]
+# a refused index leaves the commands before the bad one behind
+expect = x: launcher: an app's commands, indexed @ step 8916
+narrow = yes
+edit = os/std/launch.xfxn
+<<<
+    if (rc != 0) { l.n = was; }
+===
+>>>
+
+[index-any-app]
+# an index for an app with no manifest is taken
+expect = x: launcher: an app's commands, indexed @ step 8908
+narrow = yes
+edit = os/std/launch.xfxn
+<<<
+    if (of == LN_NONE) { return E_INVALID_ARGS; }
+===
+    if (of == LN_NONE) { of = 0; }
+>>>
+
+[command-by-program]
+# every command found by its app's program
+expect = x: launcher: an app's commands, indexed @ step 8920
+narrow = yes
+edit = os/std/launch.xfxn
+<<<
+    if (a.cmd[0] == 0 && ln_starts(&a.program[0], 0, q) == 1) { return LN_BY_PROGRAM; }
+===
+    if (ln_starts(&a.program[0], 0, q) == 1) { return LN_BY_PROGRAM; }
+>>>
+
+[commands-when-empty]
+# the empty query lists every command too
+expect = x: launcher: an app's commands, indexed @ step 8917
+narrow = yes
+edit = os/std/launch.xfxn
+<<<
+    if (q[0] == 0) { if (a.cmd[0] != 0) { return 0; } return LN_ALL; }
+===
+    if (q[0] == 0) { return LN_ALL; }
+>>>
+
+[app-not-first]
+# a command and an app that tie go by name alone
+expect = x: launcher: an app's commands, indexed @ step 8921
+narrow = yes
+edit = os/std/launch.xfxn
+<<<
+    if (xc != yc) { if (xc < yc) { return 1; } return 0; }
+===
+>>>
+
+[command-option]
+# a command may start with '-', an option of the program's own
+expect = x: launcher: the commands an app is handed @ step 8932
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (n == WM_TITLE_LEN || cmd[0] == 45) { return 0; }
+===
+    if (n == WM_TITLE_LEN) { return 0; }
+>>>
+
+[launch-arg-unchecked]
+# the launcher's command handed on unchecked
+expect = x: settings: Super+, asks for it @ step 8945
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (dsv_app_path(&name[0], &path[0]) != 0 || dsv_command_ok(&cmd[0]) != 1) { return E_INVALID_ARGS; }
+===
+    if (dsv_app_path(&name[0], &path[0]) != 0) { return E_INVALID_ARGS; }
+>>>
+
+[no-super-comma]
+# Super+, does nothing
+expect = x: settings: Super+, asks for it @ step 8941
+expect = x: settings: Super+, the launcher, its index @ step 8961
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (code == WM_KEY_SETTINGS) { w.settings_asked = w.settings_asked + 1; }
+===
+>>>
+
+[settings-twice]
+# asked again, a second Settings starts
+expect = x: settings: Super+, the launcher, its index @ step 8962
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (once == 1 && s.settings != 0) {
+===
+    if (once == 1 && s.settings != 0 && 1 == 0) {
+>>>
+
+[open-not-told]
+# the running Settings is brought forward but not told the page
+expect = x: settings: Super+, the launcher, its index @ step 8965
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+            wm_push(&s.w, c, WM_EV_OPEN, win, 0, 0, 0);
+===
+>>>
+
+[open-arg-dropped]
+# started fresh, it is not given the page
+expect = x: settings: Super+, the launcher, its index @ step 8969
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (cmd[0] != 0) {
+        n = n + strcopy(&blob[n], "--open", 96 - n) + 1;
+===
+    if (cmd[0] != 0 && 1 == 0) {
+        n = n + strcopy(&blob[n], "--open", 96 - n) + 1;
+>>>
+
+[title-ignored]
+# the server keeps the title the window opened with
+expect = x: settings: Super+, the launcher, its index @ step 8961
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+            rep.status = wm_title_set(&s.w, req.win, &req.title[0]);
+===
+            rep.status = 0;
+>>>
+
+[index-missing-command]
+# the index names a page the app does not have
+expect = x: settings: Super+, the launcher, its index @ step 8971
+narrow = yes
+edit = os/config/apps/settings.xoin
+<<<
+    { command = "page.security", name = "Security", keywords = ["keys", "signers", "trust", "certificates"] },
+===
+    { command = "page.security", name = "Security", keywords = ["keys", "signers", "trust", "certificates"] },
+    { command = "page.display", name = "Display" },
+>>>
+
+[app-unindexed-command]
+# the app has a command its index leaves out
+expect = x: settings: Super+, the launcher, its index @ step 8976
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    tk_focus(&sg_ui, sg_side);
+===
+    tk_command(&sg_ui, "page.hidden", 0, 0);
+    tk_focus(&sg_ui, sg_side);
+>>>

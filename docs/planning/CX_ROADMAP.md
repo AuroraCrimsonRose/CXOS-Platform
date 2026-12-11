@@ -1793,6 +1793,33 @@ language work in `language/CX_X_PLAN.md`.
      the launcher and a script can make it too. Survey first: Haiku's
      preferences apps, Serenity's Settings, Windows' Settings, macOS's
      System Settings.
+     **Surveyed and split** (Aurora, 2026-12-11): one window with a
+     sidebar of pages (Windows, macOS), not Haiku's app per area nor
+     Serenity's hub of `Category=Settings` apps (`Settings/main.cpp`), so
+     the launcher can land on one option. Changes apply at once; each page
+     has Haiku's Revert and Defaults; only the display mode asks to be
+     kept (Haiku `ScreenWindow::_Apply`'s alert, Serenity
+     `MonitorSettingsWidget::apply_settings`'s 10-second revert). Time
+     zones from the IANA tz database under `vendor/`; keyboard layouts as
+     data files the kernel loads, not tables compiled into it.
+     **c5a** the window, the per-area store, every option a named command,
+     the launcher finding pages and options, About and Security (both
+     read-only). **c5b** appearance (scale, light and dark, accent,
+     contrast) applied at once in every client, on a server "settings
+     changed" event. **c5c** the display mode (at once with the 15-second
+     revert under Bochs and virtio-gpu; stored for the loader on the BIOS
+     path). **c5d** keyboard (repeat, keybinds rebindable with clashes
+     refused and a reset, a second layout) and pointer. **c5e** language
+     and input for the session, time zone, 12 or 24 hours. **c5f** Apps:
+     grants and always-on-top per app. c5a goes in two: **c5a1** the window,
+     Super+, the index and the launcher, opening on a page; **c5a2** About's
+     system details and licences, Security's keys.
+     **c5a1 done** (2026-12-11) Settings' window, one at a time, on
+     Super+, and from the launcher, which finds an app's commands in its
+     index (`/System/Apps/<name>.xoin`) and opens it on one; the title names
+     the page; the app's commands and its index held to one list
+     (`system/CX_DISPLAY.md` §6). Left: the index's names in the user's
+     language; About and Security say only what they are for until c5a2.
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),
      after the toolkit, its first user. What 2.4-2.5 built, for anyone: windows,

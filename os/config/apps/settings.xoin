@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// settings.xoin - Settings' pages and options, as the launcher finds them
+// (std/launch.xfxn, roadmap 2.8c5a1). Each command is one apps/settings_app.xfxn
+// runs by the same name; xtest holds the two lists equal.
+program  = "settings"
+commands = [
+    { command = "page.about", name = "About", keywords = ["version", "system", "licences", "licenses", "credits"] },
+    { command = "page.security", name = "Security", keywords = ["keys", "signers", "trust", "certificates"] },
+]

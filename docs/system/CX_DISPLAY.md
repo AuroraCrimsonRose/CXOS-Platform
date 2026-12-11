@@ -351,6 +351,30 @@ remembered the same way; any other app is refused (`E_ACCESS_DENIED`). Not
 yet: the frame's menu (there is no frame menu; the pin stands in for it),
 and the Process Manager's own option, which waits for it to have a window.
 
+**Settings, and an app's commands** (2.8c5a1). Settings is the system's
+copy, `/System/Programs/settings.xsex` (source `apps/settings_app.xfxn`),
+started with the disk grant: one window, a sidebar of pages beside the page
+shown, as Windows' and macOS' are, the title naming the page
+(`DS_OP_TITLE`, `win_title`, any client's for its own window). Super+,
+(`WM_KEY_SETTINGS`, as Windows' Super+I and macOS' Cmd+,) opens it, and so
+does the launcher. Every page and option is a command, and an app may list
+its commands in an index beside its manifest, `/System/Apps/<name>.xoin`
+(`program`, and `commands`: records of `command`, `name`, `keywords`),
+refused whole as a manifest is and only for an app whose manifest loaded.
+The launcher finds a command by its name and keywords, never by its
+program nor on the empty query, and after an app it ties with; its row says
+whose it is ("Security - Settings"). Chosen, it is `DS_OP_LAUNCH` with the
+command in `arg`, which the server takes only as a name (`dsv_command_ok`:
+lowercase letters, digits, `-` and `.`, not starting with `-`, so never an
+option of the program's own, nor a path). An app is started `<name> --open
+<command>`; but Settings runs once (`dsv_open`): asked again, from the
+launcher or Super+,, the one running is restored, raised and focused, on
+its workspace, and given a command it is sent `WM_EV_OPEN` and takes it
+with `DS_OP_OPENED` (`win_opened`), the last asked winning. Its app and its
+index are held to one list by a boot test (`st_window`). Not yet: the
+commands' names in the user's language (an index is English, as a
+manifest is), and other apps' indexes.
+
 ## 7. Input and trusted UI
 
 - Input goes only to the focused window. Global hotkeys need a capability.

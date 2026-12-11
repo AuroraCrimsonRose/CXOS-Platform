@@ -20,36 +20,54 @@
 // shell). A manifest with an unknown key, a missing one or a value too long
 // is refused whole, as kernel.xkco is; the rest still load.
 //
+// An app may also have an index, /System/Apps/<name>.xoin (OS + Index), of
+// commands the launcher finds and opens it on (2.8c5a1): Settings' pages
+// and options first, so "dark" finds the switch, not only the app.
+//
+//   program  = "settings"                    an app's, whose manifest loaded
+//   commands = [
+//       { command = "page.about", name = "About", keywords = ["version"] },
+//   ]
+//
+// A command is lowercase letters, digits, '-' and '.', not starting with
+// '-' (the server's dsv_command_ok); the app is started `--open <command>`
+// (DS_OP_LAUNCH's arg). An index is refused whole as a manifest is.
+//
 // A search is the query against each app's name, its program and its
-// keywords, ASCII letters folded. A name starting with it ranks first, then
-// a word of the name, the program, a keyword, and the name holding it
-// anywhere; equal ranks go by name. An empty query is every app by name.
-// Serenity's Assistant asks providers (apps, files, a calculator) and ranks
-// what they answer: apps are the first provider here; commands, settings and
-// files follow as they come (roadmap 2.8c).
+// keywords, and each command's name and keywords, ASCII letters folded. A
+// name starting with it ranks first, then a word of the name, the program
+// (an app's), a keyword, and the name holding it anywhere; equal ranks go
+// apps first, then by name. An empty query is every app by name, and no
+// command. Serenity's Assistant asks providers (apps, files, a calculator)
+// and ranks what they answer: apps and their commands so far; files follow
+// as they come (roadmap 2.8c).
 
 import "file.xfxn";
 import "xdata.xfxn";
 import "string.xfxn";
 
-const LN_MAX: u32 = 32;         // apps
-const LN_NAME: u32 = 32;        // a name, program or icon with its NUL (WM_TITLE_LEN)
+const LN_MAX: u32 = 64;         // apps and commands
+const LN_NAME: u32 = 32;        // a name, program, icon or command with its NUL (WM_TITLE_LEN)
 const LN_WORDS: u32 = 96;       // the keywords, folded, each followed by a space
-const LN_FILE: u32 = 1024;      // the largest manifest
+const LN_FILE: u32 = 4096;      // the largest manifest or index
+const LN_NONE: u32 = 0xFFFFFFFF;
 
+// An app, or one of an app's commands (cmd not empty; of: its app).
 struct ln_app {
     name: [32]u8,
     program: [32]u8,
     icon: [32]u8,
-    words: [96]u8
+    words: [96]u8,
+    cmd: [32]u8,
+    of: u32
 }
 
 struct ln_list {
-    app: [32]ln_app,
+    app: [64]ln_app,
     n: u32
 }
 
-global ln_text: [1024]u8;
+global ln_text: [4096]u8;
 global ln_path: [128]u8;
 
 fn ln_fold(c: u8) -> u8 {
@@ -67,6 +85,63 @@ fn ln_str(s: *u8, rec: *xd_val, key: *u8, out: *u8, cap: u32) -> i32 {
     return 1;
 }
 
+// The keywords list v, folded, each followed by a space, into a.words: 0,
+// or E_INVALID_ARGS for one that is not a list of short strings or too many.
+fn ln_words(s: *u8, v: *xd_val, a: *ln_app) -> i32 {
+    if (v.kind != XD_LIST) { return E_INVALID_ARGS; }
+    let w: u32 = 0;
+    let j: u32 = 0;
+    let item: xd_val;
+    let one: [32]u8;
+    while (xd_item(s, v, j, &item) == 1) {
+        if (item.kind != XD_STR || item.len > LN_NAME || xd_str(s, &item, &one[0], LN_NAME) < 0) { return E_INVALID_ARGS; }
+        let m: u32 = strlen(&one[0]);
+        if (w + m + 2 > LN_WORDS) { return E_INVALID_ARGS; }
+        let c: u32 = 0;
+        while (c < m) { a.words[w] = ln_fold(one[c]); w = w + 1; c = c + 1; }
+        a.words[w] = 32;
+        w = w + 1;
+        j = j + 1;
+    }
+    a.words[w] = 0;
+    return 0;
+}
+
+// 1 if every key of record rec is one of the comma-separated `keys`: a
+// misspelt one is not quietly left out.
+fn ln_keys_known(s: *u8, rec: *xd_val, keys: *u8) -> u32 {
+    let k: xd_val;
+    let v: xd_val;
+    let i: u32 = 0;
+    while (xd_entry_at(s, rec, i, &k, &v) == 1) {
+        let found: u32 = 0;
+        let at: u32 = 0;
+        while (keys[at] != 0 && found == 0) {
+            let end: u32 = at;
+            while (keys[end] != 0 && keys[end] != 44) { end = end + 1; }
+            if (k.len == end - at && strneq(&s[k.at], &keys[at], k.len) == 1) { found = 1; }
+            at = end;
+            if (keys[at] == 44) { at = at + 1; }
+        }
+        if (found == 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// 1 if cmd is a command's name, as the server takes one (dsv_command_ok),
+// and not empty.
+fn ln_command_ok(cmd: *u8) -> u32 {
+    let n: u32 = 0;
+    while (cmd[n] != 0) {
+        let c: u8 = cmd[n];
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46)) { return 0; }
+        n = n + 1;
+    }
+    if (n == 0 || cmd[0] == 45) { return 0; }
+    return 1;
+}
+
 // One manifest's text (len bytes) added to l: 0, or E_INVALID_ARGS for one
 // refused, E_NO_RESOURCES with no room.
 fn ln_parse(l: *ln_list, s: *u8, len: u32) -> i32 {
@@ -74,54 +149,85 @@ fn ln_parse(l: *ln_list, s: *u8, len: u32) -> i32 {
     if (xd_check(s, len) != XD_OK) { return E_INVALID_ARGS; }
     let root: xd_val;
     xd_root(s, len, &root);
-    // every key known: a misspelt one is not quietly left out
-    let k: xd_val;
-    let v: xd_val;
-    let i: u32 = 0;
-    while (xd_entry_at(s, &root, i, &k, &v) == 1) {
-        if (!xd_spells(s, k.at, k.len, "name") && !xd_spells(s, k.at, k.len, "program")
-            && !xd_spells(s, k.at, k.len, "icon") && !xd_spells(s, k.at, k.len, "keywords")) { return E_INVALID_ARGS; }
-        i = i + 1;
-    }
+    if (ln_keys_known(s, &root, "name,program,icon,keywords") == 0) { return E_INVALID_ARGS; }
     let a: *ln_app = &l.app[l.n];
     memzero(a as *u8, sizeof *a);
+    a.of = LN_NONE;
     if (ln_str(s, &root, "name", &a.name[0], LN_NAME) != 1) { return E_INVALID_ARGS; }
     if (ln_str(s, &root, "program", &a.program[0], LN_NAME) != 1) { return E_INVALID_ARGS; }
     if (strlen(&a.name[0]) == 0 || strlen(&a.program[0]) == 0) { return E_INVALID_ARGS; }
     if (ln_str(s, &root, "icon", &a.icon[0], LN_NAME) < 0) { return E_INVALID_ARGS; }
-    if (xd_get(s, &root, "keywords", &v) == 1) {
-        if (v.kind != XD_LIST) { return E_INVALID_ARGS; }
-        let w: u32 = 0;
-        let j: u32 = 0;
-        let item: xd_val;
-        let one: [32]u8;
-        while (xd_item(s, &v, j, &item) == 1) {
-            if (item.kind != XD_STR || item.len > LN_NAME || xd_str(s, &item, &one[0], LN_NAME) < 0) { return E_INVALID_ARGS; }
-            let m: u32 = strlen(&one[0]);
-            if (w + m + 2 > LN_WORDS) { return E_INVALID_ARGS; }
-            let c: u32 = 0;
-            while (c < m) { a.words[w] = ln_fold(one[c]); w = w + 1; c = c + 1; }
-            a.words[w] = 32;
-            w = w + 1;
-            j = j + 1;
-        }
-        a.words[w] = 0;
-    }
+    let v: xd_val;
+    if (xd_get(s, &root, "keywords", &v) == 1 && ln_words(s, &v, a) != 0) { return E_INVALID_ARGS; }
     l.n = l.n + 1;
     return 0;
 }
 
-// 1 if dir/name ends in .xomf.
-fn ln_is_manifest(name: *u8) -> u32 {
+// The app whose program is p, or LN_NONE.
+fn ln_app_of(l: *ln_list, p: *u8) -> u32 {
+    let i: u32 = 0;
+    while (i < l.n) {
+        if (l.app[i].cmd[0] == 0 && streq(&l.app[i].program[0], p) == 1) { return i; }
+        i = i + 1;
+    }
+    return LN_NONE;
+}
+
+// One index's text (len bytes) added to l, every command or none (2.8c5a1):
+// 0, or E_INVALID_ARGS for one refused (its app's manifest not loaded
+// among them), E_NO_RESOURCES with no room for all of it.
+fn ln_parse_index(l: *ln_list, s: *u8, len: u32) -> i32 {
+    if (xd_check(s, len) != XD_OK) { return E_INVALID_ARGS; }
+    let root: xd_val;
+    xd_root(s, len, &root);
+    if (ln_keys_known(s, &root, "program,commands") == 0) { return E_INVALID_ARGS; }
+    let prog: [32]u8;
+    if (ln_str(s, &root, "program", &prog[0], LN_NAME) != 1) { return E_INVALID_ARGS; }
+    let of: u32 = ln_app_of(l, &prog[0]);
+    if (of == LN_NONE) { return E_INVALID_ARGS; }
+    let list: xd_val;
+    if (xd_get(s, &root, "commands", &list) != 1 || list.kind != XD_LIST) { return E_INVALID_ARGS; }
+    let was: u32 = l.n;
+    let rc: i32 = 0;
+    let j: u32 = 0;
+    let rec: xd_val;
+    while (rc == 0 && xd_item(s, &list, j, &rec) == 1) {
+        j = j + 1;
+        if (l.n >= LN_MAX) { rc = E_NO_RESOURCES; break; }
+        if (rec.kind != XD_REC || ln_keys_known(s, &rec, "command,name,keywords") == 0) { rc = E_INVALID_ARGS; break; }
+        let a: *ln_app = &l.app[l.n];
+        memzero(a as *u8, sizeof *a);
+        a.of = of;
+        strcopy(&a.program[0], &prog[0], LN_NAME);
+        if (ln_str(s, &rec, "command", &a.cmd[0], LN_NAME) != 1 || ln_command_ok(&a.cmd[0]) == 0) { rc = E_INVALID_ARGS; break; }
+        if (ln_str(s, &rec, "name", &a.name[0], LN_NAME) != 1 || a.name[0] == 0) { rc = E_INVALID_ARGS; break; }
+        let v: xd_val;
+        if (xd_get(s, &rec, "keywords", &v) == 1 && ln_words(s, &v, a) != 0) { rc = E_INVALID_ARGS; break; }
+        // a command named twice is a slip, not two commands
+        let d: u32 = was;
+        while (d < l.n) { if (streq(&l.app[d].cmd[0], &a.cmd[0]) == 1) { rc = E_INVALID_ARGS; } d = d + 1; }
+        if (rc == 0) { l.n = l.n + 1; }
+    }
+    if (rc == 0 && l.n == was) { rc = E_INVALID_ARGS; }    // an index of nothing
+    if (rc != 0) { l.n = was; }
+    return rc;
+}
+
+// 1 if name ends in ext (".xomf", ".xoin").
+fn ln_ends(name: *u8, ext: *u8) -> u32 {
     let n: u32 = strlen(name);
-    if (n < 6) { return 0; }
-    if (streq(&name[n - 5], ".xomf") == 1) { return 1; }
+    let m: u32 = strlen(ext);
+    if (n <= m) { return 0; }
+    if (streq(&name[n - m], ext) == 1) { return 1; }
     return 0;
 }
 
-// Every manifest in dir added to l: how many were refused (a missing dir is
-// none, and no apps).
-fn ln_load(l: *ln_list, dir: *u8) -> u32 {
+// 1 if name ends in .xomf.
+fn ln_is_manifest(name: *u8) -> u32 { return ln_ends(name, ".xomf"); }
+
+// Every file in dir ending in ext, as `index` 0 manifests or 1 indexes,
+// added to l: how many were refused.
+fn ln_load_kind(l: *ln_list, dir: *u8, ext: *u8, index: u32) -> u32 {
     let st: file_stat;
     let bad: u32 = 0;
     let i: u32 = 0;
@@ -129,14 +235,26 @@ fn ln_load(l: *ln_list, dir: *u8) -> u32 {
         let rc: i32 = dir_entry(dir, i, &st);
         if (rc <= 0) { break; }
         i = i + 1;
-        if (st.kind == FTYPE_DIR || ln_is_manifest(&st.name[0]) == 0) { continue; }
+        if (st.kind == FTYPE_DIR || ln_ends(&st.name[0], ext) == 0) { continue; }
         let k: u32 = strcopy(&ln_path[0], dir, 128);
         k = k + strcopy(&ln_path[k], "/", 128 - k);
         strcopy(&ln_path[k], &st.name[0], 128 - k);
         let n: i32 = file_slurp(&ln_path[0], &ln_text[0], LN_FILE);
-        if (n <= 0 || (n as u32) == LN_FILE || ln_parse(l, &ln_text[0], n as u32) != 0) { bad = bad + 1; }
+        let pr: i32 = E_INVALID_ARGS;
+        if (n > 0 && (n as u32) < LN_FILE) {
+            if (index == 0) { pr = ln_parse(l, &ln_text[0], n as u32); }
+            else { pr = ln_parse_index(l, &ln_text[0], n as u32); }
+        }
+        if (pr != 0) { bad = bad + 1; }
     }
     return bad;
+}
+
+// Every manifest in dir added to l, then every index (whose apps must be
+// among them): how many were refused (a missing dir is none, and no apps).
+fn ln_load(l: *ln_list, dir: *u8) -> u32 {
+    let bad: u32 = ln_load_kind(l, dir, ".xomf", 0);
+    return bad + ln_load_kind(l, dir, ".xoin", 1);
 }
 
 // 1 if s at `at` starts with q (folded).
@@ -180,12 +298,12 @@ const LN_BY_KEYWORD: u32 = 20;
 const LN_BY_INSIDE: u32 = 10;   // the name holds it
 const LN_ALL: u32 = 1;          // the empty query
 
-// How well app a answers q: 0 not at all, else a LN_BY_ rank.
+// How well app or command a answers q: 0 not at all, else a LN_BY_ rank.
 fn ln_score(a: *ln_app, q: *u8) -> u32 {
-    if (q[0] == 0) { return LN_ALL; }
+    if (q[0] == 0) { if (a.cmd[0] != 0) { return 0; } return LN_ALL; }
     if (ln_starts(&a.name[0], 0, q) == 1) { return LN_BY_NAME; }
     if (ln_word_starts(&a.name[0], q, 1) == 1) { return LN_BY_WORD; }
-    if (ln_starts(&a.program[0], 0, q) == 1) { return LN_BY_PROGRAM; }
+    if (a.cmd[0] == 0 && ln_starts(&a.program[0], 0, q) == 1) { return LN_BY_PROGRAM; }
     if (ln_word_starts(&a.words[0], q, 0) == 1) { return LN_BY_KEYWORD; }
     if (ln_holds(&a.name[0], q) == 1) { return LN_BY_INSIDE; }
     return 0;
@@ -205,9 +323,15 @@ fn ln_cmp_name(a: *u8, b: *u8) -> i32 {
     return 0;
 }
 
-// 1 if app x goes before app y for scores sx and sy.
+// 1 if x goes before y for scores sx and sy: the better score, then an
+// app before a command, then the name.
 fn ln_before(l: *ln_list, x: u32, sx: u32, y: u32, sy: u32) -> u32 {
     if (sx != sy) { if (sx > sy) { return 1; } return 0; }
+    let xc: u32 = 0;
+    let yc: u32 = 0;
+    if (l.app[x].cmd[0] != 0) { xc = 1; }
+    if (l.app[y].cmd[0] != 0) { yc = 1; }
+    if (xc != yc) { if (xc < yc) { return 1; } return 0; }
     if (ln_cmp_name(&l.app[x].name[0], &l.app[y].name[0]) < 0) { return 1; }
     return 0;
 }
@@ -215,7 +339,7 @@ fn ln_before(l: *ln_list, x: u32, sx: u32, y: u32, sy: u32) -> u32 {
 // The apps that answer q, best first, as indexes into l.app in out (at
 // most cap): how many.
 fn ln_query(l: *ln_list, q: *u8, out: *u32, cap: u32) -> u32 {
-    let sc: [32]u32;    // LN_MAX: each kept one's score
+    let sc: [64]u32;    // LN_MAX: each kept one's score
     let room: u32 = cap;
     if (room > LN_MAX) { room = LN_MAX; }
     let n: u32 = 0;

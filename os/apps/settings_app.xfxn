@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/settings_app.xfxn - Settings (roadmap 2.8c, step c5a1), staged as
+// /System/Programs/settings.xsex (named so, its source would hide
+// std/settings.xfxn from every program beside it that imports that).
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+//
+// One window, a sidebar of pages beside the page shown, as Windows' Settings
+// and macOS' System Settings are (Haiku has an app per area, Serenity a hub
+// of `Category=Settings` apps). The title names the page, as macOS' does.
+//
+// Every page and option is a command, named in /System/Apps/settings.xoin
+// (std/launch.xfxn) so the launcher finds it, and run by the same name here:
+// from the sidebar, from `settings --open <command>` (the server starts it
+// so for the launcher), and from WM_EV_OPEN when it is running already, for
+// the server runs it once (dsv_open). An option changed is one command run;
+// a keybind, the launcher and a script can run it as well (roadmap 2.8a2).
+//
+// The pages so far: About and Security, both read-only (c5a). Display,
+// Keyboard, Pointer, Language and input, Time and date and Apps join with
+// their steps (c5b to c5f).
+//
+// `settings --commands` ends at once, its exit code how many commands it
+// adds to the toolkit's own (copy, paste and the rest): xtest holds that
+// to the index's count, as each of the index's commands is held to
+// opening its page.
+
+import "toolkit_window.xfxn";
+
+const SG_PAGES: u32 = 2;
+
+global sg_ui: tk_ui;
+global sg_win: tk_win;
+global sg_side: u32;            // the sidebar, a list
+global sg_item: [2]u32;         // SG_PAGES: its rows
+global sg_page: [2]u32;         // SG_PAGES: the pages, in a stack
+global sg_cmd: [2]u32;          // SG_PAGES: each page's command
+global sg_cur: u32;             // the page shown
+
+// The pages: each one's command, its sidebar text's key, its heading's and
+// its first line's.
+fn sg_page_cmd(k: u32) -> *u8 {
+    if (k == 0) { return "page.about"; }
+    return "page.security";
+}
+fn sg_page_key(k: u32) -> *u8 {
+    if (k == 0) { return "settings-about"; }
+    return "settings-security";
+}
+fn sg_page_line(k: u32) -> *u8 {
+    if (k == 0) { return "settings-about-line"; }
+    return "settings-security-line";
+}
+
+// Page k shown, its row chosen, and the title naming it.
+fn sg_show(k: u32) -> void {
+    if (k >= SG_PAGES) { return; }
+    let i: u32 = 0;
+    while (i < SG_PAGES) {
+        if (i == k) { tk_set_flags(&sg_ui, sg_page[i], 0, TK_F_HIDDEN); }
+        else { tk_set_flags(&sg_ui, sg_page[i], TK_F_HIDDEN, 0); }
+        i = i + 1;
+    }
+    tk_rows_pick(&sg_ui, tk_index(&sg_ui, sg_side), tk_index(&sg_ui, sg_item[k]), 0);
+    sg_cur = k;
+    if (sg_win.open == 1) {
+        let t: [64]u8;
+        let mn: u8 = TK_MN_NONE;
+        tk_look(&sg_ui, sg_page_key(k), 0 as *u8, 0, &t[0], &mn);
+        let n: u32 = strlen(&t[0]);
+        n = n + strcopy(&t[n], " - ", 64 - n);
+        let s: [512]u8;     // TK_MSG_BYTES
+        tk_look(&sg_ui, "settings-name", 0 as *u8, 0, &s[0], &mn);
+        strcopy(&t[n], &s[0], 64 - n);
+        win_title(&sg_win.w, &t[0]);
+    }
+}
+
+// Run the command named so: 1, or 0 for none of ours (it is ignored).
+fn sg_run(name: *u8) -> u32 {
+    let k: u32 = 0;
+    while (k < SG_PAGES) {
+        if (streq(name, sg_page_cmd(k)) == 1) { sg_show(k); return 1; }
+        k = k + 1;
+    }
+    return 0;
+}
+
+fn sg_build() -> u32 {
+    let root: u32 = tk_root(&sg_ui);
+    let row: u32 = tk_add(&sg_ui, root, TK_ROW, 0 as *u8);
+    if (row == 0) { return 1; }
+    tk_set_spacing(&sg_ui, row, 8, 4);
+    tk_set_flags(&sg_ui, row, TK_F_GROW | TK_F_FILL, 0);
+    sg_side = tk_add_key(&sg_ui, row, TK_LIST, "settings-pages");
+    if (sg_side == 0) { return 1; }
+    tk_set_min(&sg_ui, sg_side, 160, 240);
+    let stack: u32 = tk_add(&sg_ui, row, TK_STACK, 0 as *u8);
+    if (stack == 0) { return 1; }
+    tk_set_min(&sg_ui, stack, 360, 240);
+    tk_set_flags(&sg_ui, stack, TK_F_GROW | TK_F_FILL, 0);
+    let k: u32 = 0;
+    while (k < SG_PAGES) {
+        sg_item[k] = tk_add_key(&sg_ui, sg_side, TK_ITEM, sg_page_key(k));
+        let rc: i32 = tk_command(&sg_ui, sg_page_cmd(k), 0, 0);
+        if (sg_item[k] == 0 || rc <= 0) { return 1; }
+        sg_cmd[k] = rc as u32;
+        sg_page[k] = tk_add(&sg_ui, stack, TK_COLUMN, 0 as *u8);
+        if (sg_page[k] == 0) { return 1; }
+        tk_set_spacing(&sg_ui, sg_page[k], 6, 0);
+        if (tk_add_key(&sg_ui, sg_page[k], TK_LABEL, sg_page_key(k)) == 0) { return 1; }
+        let line: u32 = tk_add_key(&sg_ui, sg_page[k], TK_LABEL, sg_page_line(k));
+        if (line == 0) { return 1; }
+        tk_set_flags(&sg_ui, line, TK_F_MUTED, 0);
+        k = k + 1;
+    }
+    tk_focus(&sg_ui, sg_side);
+    sg_show(0);
+    return 0;
+}
+
+// The argument at index k of the blob, or "".
+fn sg_arg(ai: *args_info, k: u32) -> *u8 {
+    if (k >= ai.count) { return ""; }
+    let off: *u32 = ai.base as *u32;
+    return (ai.base + (off[k + 1] as u64)) as *u8;   // off[0] is the count
+}
+
+fn _start() -> void {
+    let ai: args_info;
+    let open: [32]u8;   // WM_TITLE_LEN
+    open[0] = 0;
+    let counting: u32 = 0;
+    if (args_read(&ai) == 0) {
+        if (ai.count == 2 && streq(sg_arg(&ai, 1), "--commands") == 1) { counting = 1; }
+        if (ai.count == 3 && streq(sg_arg(&ai, 1), "--open") == 1) { strcopy(&open[0], sg_arg(&ai, 2), 32); }
+    }
+    let ep: i32 = win_connection();
+    if (ep <= 0 && counting == 0) { exit(2); }
+    let font: *ds_font = 0 as *ds_font;
+    if (counting == 0 && tk_win_font(&sg_win) == 1) { font = &sg_win.font; }
+    tk_init(&sg_ui, tk_win_scale(), font);
+    if (counting == 0) {
+        tk_win_fonts(&sg_win, &sg_ui);
+        tk_win_icons(&sg_win, &sg_ui);
+        tk_win_locale(&sg_win, &sg_ui);     // before any text is kept: it rebuilds the arena
+    }
+    let base: u32 = sg_ui.cmd_n;       // the toolkit's own (copy, paste...), not ours
+    if (sg_build() != 0) { exit(3); }
+    if (counting == 1) { exit((sg_ui.cmd_n - base) as i32); }
+    if (open[0] != 0) { sg_run(&open[0]); }
+    if (tk_win_open(&sg_win, &sg_ui, ep, "Settings", 0) != 0) { exit(4); }
+    sg_show(sg_cur);    // the title, now there is a window to give it to
+    let ev: tk_event;
+    while (1 == 1) {
+        tk_win_next(&sg_win, &ev);
+        if (ev.kind == TK_EV_CLOSE) { tk_win_close(&sg_win); exit(0); }
+        if (ev.kind == TK_EV_GONE) { exit(5); }
+        if (ev.kind == TK_EV_OPEN) {
+            let cmd: [32]u8;
+            if (win_opened(&sg_win.w, &cmd[0]) > 0) { sg_run(&cmd[0]); }
+        }
+        if (ev.kind == TK_EV_COMMAND) {
+            let name: *u8 = tk_command_name(&sg_ui, ev.value as u32);
+            if (name != (0 as *u8)) { sg_run(name); }
+        }
+        if (ev.kind == TK_EV_CHANGE && ev.id == sg_side && ev.value >= 0) {
+            // a row chosen in the sidebar runs its page's command
+            tk_run(&sg_ui, sg_cmd[ev.value as u32], TK_NONE);
+        }
+    }
+}

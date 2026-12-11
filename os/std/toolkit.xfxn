@@ -138,6 +138,7 @@ const TK_EV_EXPAND: u32 = 8;        // id: a tree, code: its item, value: 1 open
 const TK_EV_WAKE: u32 = 9;          // another thread woke the window (win_wake; toolkit_window.xfxn, 2.8b1)
 const TK_EV_RESIZE: u32 = 10;       // code, value: the window's new size, device pixels (toolkit_window.xfxn, 2.8b2b)
 const TK_EV_WINDOWS: u32 = 11;      // value: the server's window list changed, this many (the taskbar's; toolkit_window.xfxn, 2.8c2b)
+const TK_EV_OPEN: u32 = 12;         // the server asks this running app to open a command: take it with win_opened (toolkit_window.xfxn, 2.8c5a1)
 // TK_EV_CHANGE also comes from a list, tree or table (value: the row, code:
 // the item's id) and from tabs (value: the page); TK_EV_ACTIVATE from a
 // row (Enter: id the item) and from a menu item without a command.

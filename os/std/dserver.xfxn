@@ -55,6 +55,12 @@ struct dsv {
     // how many of the window manager's asks for it have been answered
     launcher: u32,
     launcher_seen: u32,
+    // 2.8c5a1: Settings, which runs once (its slot + 1, 0: none), the
+    // window manager's Super+, asks answered, and the command it was last
+    // asked to open while running, until it takes it (DS_OP_OPENED)
+    settings: u32,
+    settings_seen: u32,
+    opened: [32]u8,     // WM_TITLE_LEN
     // 2.8c2b: the taskbar the server started (its slot + 1, 0: none), and
     // the window list as it was last told of (dsv_list_settle)
     taskbar: u32,
@@ -279,6 +285,11 @@ fn dsv_launcher() -> *u8 { return "/System/Programs/launcher.xsex"; }
 // panel along the screen's foot with a button for each window.
 fn dsv_taskbar() -> *u8 { return "/System/Programs/taskbar.xsex"; }
 
+// Settings (2.8c5a1), opened by Super+, and from the launcher, one at a
+// time: asked again, it is brought forward (dsv_open). It reads and writes
+// the settings files and the trusted signers, so it holds GRANT_DISK.
+fn dsv_settings() -> *u8 { return "/System/Programs/settings.xsex"; }
+
 // The taskbar started: 0, or an error (one already running: E_BUSY).
 fn dsv_taskbar_start(s: *dsv) -> i32 {
     if (s.taskbar != 0) { return E_BUSY; }
@@ -380,8 +391,8 @@ fn dsv_apps(s: *dsv) -> u32 {
 // bytes): 0, or E_INVALID_ARGS for a name that is not one. A name is
 // lowercase letters, digits, '-' and '_', NUL within WM_TITLE_LEN: never a
 // path, so nothing outside the two program folders is reachable. The
-// system's own display apps (the terminal, so far) are its copies; any
-// other is /Shared/Programs/<name>.xuex.
+// system's own display apps (the terminal and Settings) are its copies;
+// any other is /Shared/Programs/<name>.xuex.
 fn dsv_app_path(name: *u8, out: *u8) -> i32 {
     let n: u32 = 0;
     while (n < WM_TITLE_LEN && name[n] != 0) {
@@ -391,6 +402,7 @@ fn dsv_app_path(name: *u8, out: *u8) -> i32 {
     }
     if (n == 0 || n == WM_TITLE_LEN) { return E_INVALID_ARGS; }
     if (streq(name, "terminal") == 1) { strcopy(out, dsv_terminal(), 128); return 0; }
+    if (streq(name, "settings") == 1) { strcopy(out, dsv_settings(), 128); return 0; }
     let k: u32 = strcopy(out, "/Shared/Programs/", 128);
     k = k + strcopy(&out[k], name, 128 - k);
     strcopy(&out[k], ".xuex", 128 - k);
@@ -454,6 +466,7 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
     // The launcher reads the apps' manifests; it starts nothing itself
     // (DS_OP_LAUNCH asks the server, which is how a client is connected).
     if (streq(path, dsv_launcher()) == 1) { a.caps = a.caps | GRANT_DISK; }
+    if (streq(path, dsv_settings()) == 1) { a.caps = a.caps | GRANT_DISK; }
     a.args = args as u64;
     a.args_len = args_len as u64;
     a.handles = (&sh[0]) as u64;
@@ -486,6 +499,7 @@ fn dsv_drop_client(s: *dsv, c: u32) -> void {
     }
     if (s.launcher == c + 1) { s.launcher = 0; }
     if (s.taskbar == c + 1) { s.taskbar = 0; }
+    if (s.settings == c + 1) { s.settings = 0; s.opened[0] = 0; }
     s.app[c].id[0] = 0;
     wm_client_gone(&s.w, c);
 }
@@ -659,11 +673,64 @@ fn dsv_launch_for(s: *dsv, c: u32, req: *ds_req) -> i32 {
     if (s.launcher != c + 1) { return E_ACCESS_DENIED; }
     let name: [32]u8;   // WM_TITLE_LEN
     memcpy(&name[0], &req.title[0], WM_TITLE_LEN);
+    let cmd: [32]u8;
+    memcpy(&cmd[0], &req.arg[0], WM_TITLE_LEN);
     let path: [128]u8;
-    if (dsv_app_path(&name[0], &path[0]) != 0) { return E_INVALID_ARGS; }
-    let n: u32 = strlen(&name[0]) + 1;
-    let rc: i32 = dsv_launch(s, &path[0], &name[0], n);
+    if (dsv_app_path(&name[0], &path[0]) != 0 || dsv_command_ok(&cmd[0]) != 1) { return E_INVALID_ARGS; }
+    return dsv_open(s, &name[0], &path[0], &cmd[0]);
+}
+
+// 1 if cmd may be handed to an app as a command to open on (2.8c5a1): ""
+// (none), or lowercase letters, digits, '-' and '.', not starting with
+// '-' (never an option of the program's own), NUL within WM_TITLE_LEN.
+fn dsv_command_ok(cmd: *u8) -> u32 {
+    let n: u32 = 0;
+    while (n < WM_TITLE_LEN && cmd[n] != 0) {
+        let c: u8 = cmd[n];
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46)) { return 0; }
+        n = n + 1;
+    }
+    if (n == WM_TITLE_LEN || cmd[0] == 45) { return 0; }
+    return 1;
+}
+
+// Open app `name` (its program at path) on command cmd ("" none): 0 or an
+// error. Started as `<name> --open <cmd>`; but Settings runs once, so a
+// running one is brought forward (restored, raised, focused) and, given a
+// command, told (WM_EV_OPEN, the command kept for DS_OP_OPENED: the last
+// asked wins, as the user's last word does).
+fn dsv_open(s: *dsv, name: *u8, path: *u8, cmd: *u8) -> i32 {
+    let once: u32 = 0;
+    if (streq(path, dsv_settings()) == 1) { once = 1; }
+    if (once == 1 && s.settings != 0) {
+        let c: u32 = s.settings - 1;
+        let i: u32 = 0;
+        let win: u32 = WM_NONE;
+        while (i < WM_WIN_MAX && win == WM_NONE) {
+            if (s.w.win[i].used == 1 && s.w.win[i].client == c && s.w.win[i].ghost == 0 && wm_kind(&s.w.win[i]) == 0) { win = i; }
+            i = i + 1;
+        }
+        if (win != WM_NONE) {
+            if (s.w.win[win].ws != s.w.ws) { wm_workspace(&s.w, s.w.win[win].ws); }
+            if (s.w.win[win].min == 1) { wm_restore(&s.w, win); }
+            wm_raise(&s.w, win);
+            wm_focus_set(&s.w, win);
+        }
+        if (cmd[0] != 0) {
+            strcopy(&s.opened[0], cmd, WM_TITLE_LEN);
+            wm_push(&s.w, c, WM_EV_OPEN, win, 0, 0, 0);
+        }
+        return 0;
+    }
+    let blob: [96]u8;   // name, --open, cmd: each at most WM_TITLE_LEN with its NUL
+    let n: u32 = strcopy(&blob[0], name, WM_TITLE_LEN) + 1;
+    if (cmd[0] != 0) {
+        n = n + strcopy(&blob[n], "--open", 96 - n) + 1;
+        n = n + strcopy(&blob[n], cmd, 96 - n) + 1;
+    }
+    let rc: i32 = dsv_launch(s, path, &blob[0], n);
     if (rc < 0) { return rc; }
+    if (once == 1) { s.settings = (rc as u32) + 1; }
     return 0;
 }
 
@@ -742,6 +809,18 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_WINDOW_LIST) { rep.status = dsv_window_list(s, c, count); }
         if (req.op == DS_OP_ACTIVATE && count == 0) { rep.status = dsv_activate(s, c, req); }
         if (req.op == DS_OP_ON_TOP && count == 0) { rep.status = dsv_on_top(s, c, req); }
+        if (req.op == DS_OP_TITLE && count == 0 && wm_owns(&s.w, c, req.win) == 1) {
+            req.title[WM_TITLE_LEN - 1] = 0;
+            rep.status = wm_title_set(&s.w, req.win, &req.title[0]);
+        }
+        if (req.op == DS_OP_OPENED && count == 0) {
+            // Settings' alone: nothing waits for any other client
+            rep.status = 0;
+            if (s.settings == c + 1 && s.opened[0] != 0) {
+                rep.status = strcopy(&rep.text[0], &s.opened[0], WM_TITLE_LEN) as i32;
+                s.opened[0] = 0;
+            }
+        }
     }
     // whatever a refused request carried, and anything it should not have
     dsv_close_handles(count, 0);
@@ -778,6 +857,11 @@ fn dsv_settle(s: *dsv) -> void {
         // presses that came together are one: an even count is not a no-op
         s.launcher_seen = s.w.launcher_asked;
         dsv_launcher_toggle(s);
+    }
+    if (s.w.settings_asked != s.settings_seen) {
+        // Super+, (2.8c5a1): Settings started, or brought forward
+        s.settings_seen = s.w.settings_asked;
+        dsv_open(s, "settings", dsv_settings(), "");
     }
     let c: u32 = 0;
     while (c < WM_CLIENT_MAX) {
