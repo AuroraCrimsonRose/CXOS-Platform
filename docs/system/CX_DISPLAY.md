@@ -269,6 +269,36 @@ as any client is. Not yet: pinned apps and recent files beneath, the other
 providers (commands, settings, files), icons on the rows, names in the
 user's language, closing when the launcher loses the focus.
 
+**The taskbar** (2.8c2b). displayd `--session` starts
+`/System/Programs/taskbar.xsex` after its clients (`dsv_taskbar_start`;
+a session goes on without one), with the console grant alone. Its window
+is a panel, `WM_F_PANEL`, which the server gives that taskbar and nobody
+else (`E_ACCESS_DENIED`): no frame, at the screen's foot and its left,
+asked to be the screen's width by `WM_EV_RESIZE` (so it opens
+`WM_F_RESIZE` too), on every workspace without sliding with them, above
+ordinary windows and below overlays (`wm_kind`), and pressed without
+rising or taking the focus, so the focus stays where the user had it;
+Alt+Tab and a closed window's focus never go to it (`wm_top_shown`). As
+Serenity's WindowServer sends its Taskbar WM events, the server keeps the
+window list as it last told it and, each turn, tells the taskbar
+`WM_EV_WINDOWS` when it changes, one waiting however many changes come
+before it reads (`dsv_list_settle`). The list (`DS_OP_WINDOW_LIST`, into
+a page of the taskbar's: `ds_winlist`) is the ordinary windows on the
+screen's workspace, the launcher's left out, oldest first by birth, not
+slot (`wm_win.born`), each with its title and whether it is focused,
+minimised or hung. A button's click sends `DS_OP_ACTIVATE`, as Windows'
+taskbar acts: the focused window is minimised; any other comes back if
+minimised, rises and takes the focus (`wm_activate`). The server takes it
+only for a window the list it told holds, as that window (its birth), so a
+slot used again since is not acted on in its stead; both requests are the
+taskbar's alone. The taskbar keeps no session going: displayd ends when
+the last other client goes (`dsv_apps`). Its buttons keep one text each,
+rewritten in place (`tk_rewrite_text`), so windows coming and going never
+fill the toolkit's arena. Not yet: a program's windows grouped under one
+button (Haiku's Deskbar), icons, a menu on the button, other workspaces'
+windows, keeping windows from under the panel, restarting a taskbar that
+ended.
+
 ## 7. Input and trusted UI
 
 - Input goes only to the focused window. Global hotkeys need a capability.

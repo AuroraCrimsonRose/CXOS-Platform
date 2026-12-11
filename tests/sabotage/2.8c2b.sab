@@ -1,0 +1,268 @@
+# 2.8c2b: the taskbar. A panel (wm.xfxn WM_F_PANEL: wm_kind, wm_z_put,
+# wm_shown, wm_top_shown, wm_panel_place, the press in wm_pointer), the
+# window list and its event (dserver.xfxn dsv_list_make, dsv_list_settle),
+# activation (wm_activate, dsv_activate), who may ask (dsv_window_list,
+# dsv_window_new), the session's count (dsv_apps), and the taskbar program
+# (apps/taskbar.xfxn, toolkit_window.xfxn's TK_EV_WINDOWS). Tests:
+# taskbar_tests.xfxn (tb_panel, tb_list) and xtest's tb_window. Groups hold
+# at most one sabotage per test: a red in a boot is every member's.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[panel-at-top]
+# a panel stands at the screen's top, not its foot
+expect = x: taskbar: a panel, the stack and the focus @ step 8702
+narrow = yes
+group = a
+edit = os/std/wm.xfxn
+<<<
+    if (win.h < w.sh) { win.y = w.sh - win.h; }
+===
+    if (win.h > w.sh) { win.y = w.sh - win.h; }
+>>>
+
+[launcher-listed]
+# the launcher's window is in the list
+expect = x: taskbar: the window list and activation @ step 8722
+narrow = yes
+group = a
+edit = os/std/dserver.xfxn
+<<<
+                && win.client + 1 != s.launcher && win.born > after) {
+===
+                && win.born > after) {
+>>>
+
+[taskbar-deaf]
+# the taskbar does not read the list when told it changed: no button
+# (with a panel sabotage, tb_window would go red earlier: groups e and f
+# hold none that reach it)
+expect = x: taskbar: a button for each window @ step 8767
+narrow = yes
+group = e
+edit = os/apps/taskbar.xfxn
+<<<
+        if (ev.kind == TK_EV_WINDOWS) { tb_refresh(); }
+===
+        if (ev.kind == 99) { tb_refresh(); }
+>>>
+
+[panel-press-focuses]
+# a press on a panel raises and focuses it like any window
+expect = x: taskbar: a panel, the stack and the focus @ step 8707
+narrow = yes
+group = b
+edit = os/std/wm.xfxn
+<<<
+    if (pressed == 1 && top != WM_NONE && wm_panel(&w.win[top]) == 1) { w.capture = top; }
+===
+    if (pressed == 9 && top != WM_NONE && wm_panel(&w.win[top]) == 1) { w.capture = top; }
+>>>
+
+[list-by-slot]
+# the list goes by slot, not by birth
+expect = x: taskbar: the window list and activation @ step 8734
+narrow = yes
+group = b
+edit = os/std/dserver.xfxn
+<<<
+                if (best == WM_NONE || win.born < s.w.win[best].born) { best = i; }
+===
+                if (best == WM_NONE) { best = i; }
+>>>
+
+[toolkit-drops-windows]
+# the toolkit drops WM_EV_WINDOWS: the taskbar never hears of a change
+expect = x: taskbar: a button for each window @ step 8767
+narrow = yes
+group = f
+edit = os/std/toolkit_window.xfxn
+<<<
+        else if (we.kind == WM_EV_WINDOWS) { ev.kind = TK_EV_WINDOWS; ev.id = 0; ev.value = we.a; ev.code = 0; return; }
+===
+        else if (we.kind == 99) { ev.kind = TK_EV_WINDOWS; ev.id = 0; ev.value = we.a; ev.code = 0; return; }
+>>>
+
+[panel-under-windows]
+# a panel is stacked as an ordinary window: a newer one goes above it
+expect = x: taskbar: a panel, the stack and the focus @ step 8705
+narrow = yes
+group = c
+edit = os/std/wm.xfxn
+<<<
+    while (at > 0 && wm_kind(&w.win[w.z[at - 1]]) > kind) { at = at - 1; }
+===
+    while (at > 0 && wm_kind(&w.win[w.z[at - 1]]) > kind + 9) { at = at - 1; }
+>>>
+
+[told-twice]
+# each change is told, however many wait unread
+expect = x: taskbar: the window list and activation @ step 8727
+narrow = yes
+group = c
+edit = os/std/dserver.xfxn
+<<<
+        if (cl.ring[(cl.head + k) % WM_RING].kind == WM_EV_WINDOWS) { return; }
+===
+        if (cl.ring[(cl.head + k) % WM_RING].kind == 99) { return; }
+>>>
+
+[focus-to-panel]
+# a closed window's focus may fall to the panel
+expect = x: taskbar: a panel, the stack and the focus @ step 8711
+narrow = yes
+group = d
+edit = os/std/wm.xfxn
+<<<
+        if (wm_shown(w, &w.win[w.z[k]]) == 1 && wm_panel(&w.win[w.z[k]]) == 0) { return w.z[k]; }
+===
+        if (wm_shown(w, &w.win[w.z[k]]) == 1) { return w.z[k]; }
+>>>
+
+[focus-not-listed]
+# the list does not say which window has the focus
+expect = x: taskbar: the window list and activation @ step 8724
+narrow = yes
+group = d
+edit = os/std/dserver.xfxn
+<<<
+        if (s.w.focus == best) { e.state = e.state | DS_WL_FOCUSED; }
+===
+        if (s.w.focus == 99) { e.state = e.state | DS_WL_FOCUSED; }
+>>>
+
+[panel-one-workspace]
+# a panel is on its own workspace only
+expect = x: taskbar: a panel, the stack and the focus @ step 8713
+narrow = yes
+group = e
+edit = os/std/wm.xfxn
+<<<
+    if (win.ws != w.ws && wm_panel(win) == 0) { return 0; }
+===
+    if (win.ws != w.ws) { return 0; }
+>>>
+
+[activate-anyone]
+# any client may activate a window
+expect = x: taskbar: the window list and activation @ step 8731
+narrow = yes
+group = e
+edit = os/std/dserver.xfxn
+<<<
+fn dsv_activate(s: *dsv, c: u32, req: *ds_req) -> i32 {
+    if (s.taskbar != c + 1) { return E_ACCESS_DENIED; }
+===
+fn dsv_activate(s: *dsv, c: u32, req: *ds_req) -> i32 {
+    if (s.taskbar == 99) { return E_ACCESS_DENIED; }
+>>>
+
+[resize-not-placed]
+# a panel resized stays where it was, not on the screen's foot
+expect = x: taskbar: a panel, the stack and the focus @ step 8716
+narrow = yes
+group = f
+edit = os/std/wm.xfxn
+<<<
+    win.frame = frame;
+    wm_panel_place(w, win);
+===
+    win.frame = frame;
+>>>
+
+[activate-stale]
+# a slot used again is activated in the listed window's stead
+expect = x: taskbar: the window list and activation @ step 8736
+narrow = yes
+group = f
+edit = os/std/dserver.xfxn
+<<<
+        if (e.id == req.win && req.win < WM_WIN_MAX && s.w.win[req.win].born == e.born) { return wm_activate(&s.w, req.win); }
+===
+        if (e.id == req.win && req.win < WM_WIN_MAX) { return wm_activate(&s.w, req.win); }
+>>>
+
+[panel-not-asked-width]
+# a panel is not asked to be the screen's width
+expect = x: taskbar: a panel, the stack and the focus @ step 8704
+narrow = yes
+group = g
+edit = os/std/wm.xfxn
+<<<
+    if (wm_panel(win) == 1 && width != w.sw) { wm_push(w, c, WM_EV_RESIZE, free, w.sw as i32, height as i32, 0); }
+===
+    if (wm_panel(win) == 9 && width != w.sw) { wm_push(w, c, WM_EV_RESIZE, free, w.sw as i32, height as i32, 0); }
+>>>
+
+[activate-never-minimises]
+# the focused window's button raises it again instead of minimising it
+expect = x: taskbar: the window list and activation @ step 8730
+narrow = yes
+group = g
+edit = os/std/wm.xfxn
+<<<
+    if (w.focus == i && win.min == 0) { wm_minimise(w, i); return 0; }
+===
+    if (w.focus == 99 && win.min == 0) { wm_minimise(w, i); return 0; }
+>>>
+
+[list-anyone]
+# any client may read the window list
+expect = x: taskbar: the window list and activation @ step 8737
+narrow = yes
+group = h
+edit = os/std/dserver.xfxn
+<<<
+fn dsv_window_list(s: *dsv, c: u32, handles: u32) -> i32 {
+    if (s.taskbar != c + 1) { return E_ACCESS_DENIED; }
+===
+fn dsv_window_list(s: *dsv, c: u32, handles: u32) -> i32 {
+    if (s.taskbar == 99) { return E_ACCESS_DENIED; }
+>>>
+
+[panel-anyone]
+# any client may make a panel
+expect = x: taskbar: the window list and activation @ step 8738
+narrow = yes
+group = i
+edit = os/std/dserver.xfxn
+<<<
+    if ((req.flags & WM_F_PANEL) != 0 && s.taskbar != c + 1) { return E_ACCESS_DENIED; }
+===
+    if ((req.flags & WM_F_PANEL) != 0 && s.taskbar == 99) { return E_ACCESS_DENIED; }
+>>>
+
+[other-workspace-listed]
+# another workspace's windows are listed
+expect = x: taskbar: the window list and activation @ step 8739
+narrow = yes
+group = j
+edit = os/std/dserver.xfxn
+<<<
+            if (win.used == 1 && win.ghost == 0 && wm_kind(win) == 0 && win.ws == s.w.ws
+===
+            if (win.used == 1 && win.ghost == 0 && wm_kind(win) == 0
+>>>
+
+[taskbar-keeps-session]
+# the taskbar alone keeps the session going
+expect = x: taskbar: the window list and activation @ step 8740
+narrow = yes
+group = k
+edit = os/std/dserver.xfxn
+<<<
+    if (s.taskbar != 0 && n > 0) { n = n - 1; }
+===
+    if (s.taskbar == 99 && n > 0) { n = n - 1; }
+>>>
+
+[panel-held-to-minimum]
+# a panel is held to an ordinary window's least height
+expect = x: taskbar: a panel, the stack and the focus @ step 8715
+narrow = yes
+group = h
+edit = os/std/wm.xfxn
+<<<
+    if (wm_panel(win) == 1) { minw = 1; minh = 1; }
+===
+    if (wm_panel(win) == 9) { minw = 1; minh = 1; }
+>>>

@@ -1698,6 +1698,14 @@ language work in `language/CX_X_PLAN.md`.
      (`DS_OP_LAUNCH`, the launcher's alone, a name never a path;
      `system/CX_DISPLAY.md` §6). Left for later: pinned apps and recent
      files, the other providers, icons on the rows, localised names.
+     **c2b done** (2026-12-10) the taskbar: started with the session, a
+     panel (`WM_F_PANEL`, the taskbar's alone) along the screen's foot,
+     never focused; the server tells it when its window list changes
+     (`WM_EV_WINDOWS`, `DS_OP_WINDOW_LIST`) and a button's click
+     activates (`DS_OP_ACTIVATE`: the focused window minimised, any other
+     brought back and focused) (`system/CX_DISPLAY.md` §6). Left for later:
+     grouping by app, icons, a button's menu, other workspaces, a work
+     area kept clear of the panel.
      **The desktop** (Aurora, 2026-11-11): a launcher opened by Super that
      searches first (apps, files, settings and every app's registered
      commands, so it is also the system command palette), with pinned apps

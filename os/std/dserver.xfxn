@@ -52,7 +52,11 @@ struct dsv {
     // 2.8c2a: the launcher Super starts (its slot + 1, 0: none running), and
     // how many of the window manager's asks for it have been answered
     launcher: u32,
-    launcher_seen: u32
+    launcher_seen: u32,
+    // 2.8c2b: the taskbar the server started (its slot + 1, 0: none), and
+    // the window list as it was last told of (dsv_list_settle)
+    taskbar: u32,
+    list: ds_winlist
 }
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
@@ -202,6 +206,107 @@ fn dsv_terminal() -> *u8 { return "/System/Programs/terminal.xsex"; }
 // apps' manifests off the disk and asks the server to start one.
 fn dsv_launcher() -> *u8 { return "/System/Programs/launcher.xsex"; }
 
+// The taskbar (2.8c2b), started with the session (displayd --session): a
+// panel along the screen's foot with a button for each window.
+fn dsv_taskbar() -> *u8 { return "/System/Programs/taskbar.xsex"; }
+
+// The taskbar started: 0, or an error (one already running: E_BUSY).
+fn dsv_taskbar_start(s: *dsv) -> i32 {
+    if (s.taskbar != 0) { return E_BUSY; }
+    let blob: [16]u8;
+    let n: u32 = strcopy(&blob[0], "taskbar", 16) + 1;
+    let c: i32 = dsv_launch(s, dsv_taskbar(), &blob[0], n);
+    if (c < 0) { return c; }
+    s.taskbar = (c as u32) + 1;
+    memzero((&s.list) as *u8, sizeof s.list);
+    return 0;
+}
+
+// The window list as it is now (2.8c2b): the ordinary windows on the
+// screen's workspace, not the launcher's, oldest first.
+fn dsv_list_make(s: *dsv, out: *ds_winlist) -> void {
+    memzero(out as *u8, sizeof *out);
+    let after: u32 = 0;     // the last birth taken
+    while (out.n < WM_WIN_MAX) {
+        // the next oldest: windows are few, and this keeps no sorted copy
+        let best: u32 = WM_NONE;
+        let i: u32 = 0;
+        while (i < WM_WIN_MAX) {
+            let win: *wm_win = &s.w.win[i];
+            if (win.used == 1 && win.ghost == 0 && wm_kind(win) == 0 && win.ws == s.w.ws
+                && win.client + 1 != s.launcher && win.born > after) {
+                if (best == WM_NONE || win.born < s.w.win[best].born) { best = i; }
+            }
+            i = i + 1;
+        }
+        if (best == WM_NONE) { return; }
+        let win: *wm_win = &s.w.win[best];
+        let e: *ds_wl_entry = &out.e[out.n];
+        e.id = best;
+        e.born = win.born;
+        if (s.w.focus == best) { e.state = e.state | DS_WL_FOCUSED; }
+        if (win.min == 1) { e.state = e.state | DS_WL_MINIMISED; }
+        if (s.w.client[win.client].hung == 1) { e.state = e.state | DS_WL_HUNG; }
+        memcpy(&e.title[0], &win.title[0], WM_TITLE_LEN);
+        after = win.born;
+        out.n = out.n + 1;
+    }
+}
+
+// Each turn: a list that changed is kept, and the taskbar told
+// (WM_EV_WINDOWS; one waiting, however many changes come before it reads it).
+fn dsv_list_settle(s: *dsv) -> void {
+    if (s.taskbar == 0) { return; }
+    let now: ds_winlist;
+    dsv_list_make(s, &now);
+    if (memcmp((&now) as *u8, (&s.list) as *u8, sizeof now) == 0) { return; }
+    memcpy((&s.list) as *u8, (&now) as *u8, sizeof now);
+    let c: u32 = s.taskbar - 1;
+    let cl: *wm_client = &s.w.client[c];
+    let k: u32 = 0;
+    while (k < cl.n) {
+        if (cl.ring[(cl.head + k) % WM_RING].kind == WM_EV_WINDOWS) { return; }
+        k = k + 1;
+    }
+    wm_push(&s.w, c, WM_EV_WINDOWS, WM_NONE, s.list.n as i32, 0, 0);
+}
+
+// DS_OP_WINDOW_LIST from client c: the list as last told, into the
+// client's memory; how many, or an error. The taskbar's alone.
+fn dsv_window_list(s: *dsv, c: u32, handles: u32) -> i32 {
+    if (s.taskbar != c + 1) { return E_ACCESS_DENIED; }
+    if (handles != 1) { return E_INVALID_ARGS; }
+    let page: ds_surface;
+    let words: u32 = ((sizeof(ds_winlist) + 3) / 4) as u32;
+    let rc: i32 = dsv_map_for(dsv_inhandles[0], words, 1, MPROT_READ | MPROT_WRITE, &page);
+    if (rc != 0) { return rc; }
+    memcpy(page.px as *u8, (&s.list) as *u8, sizeof s.list);
+    vm_unmap(page.px, 0);
+    return s.list.n as i32;
+}
+
+// DS_OP_ACTIVATE from client c: the taskbar's alone, and only for a window
+// the list it was told of holds, as that one (its birth), so a slot used
+// again since is not acted on in its stead.
+fn dsv_activate(s: *dsv, c: u32, req: *ds_req) -> i32 {
+    if (s.taskbar != c + 1) { return E_ACCESS_DENIED; }
+    let k: u32 = 0;
+    while (k < s.list.n) {
+        let e: *ds_wl_entry = &s.list.e[k];
+        if (e.id == req.win && req.win < WM_WIN_MAX && s.w.win[req.win].born == e.born) { return wm_activate(&s.w, req.win); }
+        k = k + 1;
+    }
+    return E_INVALID_ARGS;
+}
+
+// The clients that keep a session going: all but the taskbar, which is
+// the session's own.
+fn dsv_apps(s: *dsv) -> u32 {
+    let n: u32 = dsv_clients(s);
+    if (s.taskbar != 0 && n > 0) { n = n - 1; }
+    return n;
+}
+
 // The program for an app's name, as DS_OP_LAUNCH gives it, into out (128
 // bytes): 0, or E_INVALID_ARGS for a name that is not one. A name is
 // lowercase letters, digits, '-' and '_', NUL within WM_TITLE_LEN: never a
@@ -308,6 +413,7 @@ fn dsv_drop_client(s: *dsv, c: u32) -> void {
         s.proc[c] = 0;
     }
     if (s.launcher == c + 1) { s.launcher = 0; }
+    if (s.taskbar == c + 1) { s.taskbar = 0; }
     wm_client_gone(&s.w, c);
 }
 
@@ -359,8 +465,11 @@ fn dsv_map(h: i32, width: u32, height: u32, out: *ds_surface) -> i32 {
 fn dsv_window_new(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep, handles: u32) -> i32 {
     if (handles != 2) { return E_INVALID_ARGS; }
     if (req.w == 0 || req.h == 0 || req.w > WM_DIM_MAX || req.h > WM_DIM_MAX) { return E_INVALID_ARGS; }
-    if ((req.flags & (0 - 1 - WM_F_ALPHA - WM_F_OVERLAY - WM_F_RESIZE)) != 0) { return E_INVALID_ARGS; }
+    if ((req.flags & (0 - 1 - WM_F_ALPHA - WM_F_OVERLAY - WM_F_RESIZE - WM_F_PANEL)) != 0) { return E_INVALID_ARGS; }
     if ((req.flags & WM_F_OVERLAY) != 0 && (s.w.client[c].caps & WM_CAP_OVERLAY) == 0) { return E_ACCESS_DENIED; }
+    // a panel is the taskbar's, the server's own (2.8c2b): nobody else's
+    if ((req.flags & WM_F_PANEL) != 0 && s.taskbar != c + 1) { return E_ACCESS_DENIED; }
+    if ((req.flags & WM_F_PANEL) != 0 && (req.flags & WM_F_OVERLAY) != 0) { return E_INVALID_ARGS; }
     let a: ds_surface;
     let b: ds_surface;
     let rc: i32 = dsv_map(dsv_inhandles[0], req.w, req.h, &a);
@@ -557,6 +666,8 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_CAPTURE) { rep.status = dsv_capture(s, c, count); }
         if (req.op == DS_OP_CLIP_SET || req.op == DS_OP_CLIP_GET) { rep.status = dsv_clip(s, c, req, count); }
         if (req.op == DS_OP_LAUNCH && count == 0) { rep.status = dsv_launch_for(s, c, req); }
+        if (req.op == DS_OP_WINDOW_LIST) { rep.status = dsv_window_list(s, c, count); }
+        if (req.op == DS_OP_ACTIVATE && count == 0) { rep.status = dsv_activate(s, c, req); }
     }
     // whatever a refused request carried, and anything it should not have
     dsv_close_handles(count, 0);
@@ -607,6 +718,7 @@ fn dsv_settle(s: *dsv) -> void {
     // (2.8b2b). Damage not yet composed waits, and dsv_step's wait ends
     // when it is due. The time is taken after composing, so a slow
     // compose is not followed at once by another.
+    dsv_list_settle(s);
     if (s.comp.damage.n == 0) { dsv_compose(s); }
     else if (time_now_ms() >= s.next_frame) {
         dsv_compose(s);

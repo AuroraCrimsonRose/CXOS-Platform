@@ -137,6 +137,7 @@ const TK_EV_DIALOG: u32 = 7;        // id: a dialog closed, value: the TK_DLG_* 
 const TK_EV_EXPAND: u32 = 8;        // id: a tree, code: its item, value: 1 opened, 0 closed
 const TK_EV_WAKE: u32 = 9;          // another thread woke the window (win_wake; toolkit_window.xfxn, 2.8b1)
 const TK_EV_RESIZE: u32 = 10;       // code, value: the window's new size, device pixels (toolkit_window.xfxn, 2.8b2b)
+const TK_EV_WINDOWS: u32 = 11;      // value: the server's window list changed, this many (the taskbar's; toolkit_window.xfxn, 2.8c2b)
 // TK_EV_CHANGE also comes from a list, tree or table (value: the row, code:
 // the item's id) and from tabs (value: the page); TK_EV_ACTIVATE from a
 // row (Enter: id the item) and from a menu item without a command.
@@ -794,6 +795,20 @@ fn tk_set_text(ui: *tk_ui, id: u32, text: *u8) -> i32 {
 fn tk_keep_text(ui: *tk_ui, text: *u8) -> u32 {
     if (text == (0 as *u8)) { return TK_NONE; }
     return tk_store(ui, text);
+}
+
+// Kept text t, kept at cap bytes (tk_keep_text of a text that long),
+// becomes text, cut to cap: 0, or E_INVALID_ARGS (t not a handle, or cap
+// past the arena's end). Every widget showing it shows the new text. For
+// text that changes for ever (2.8c2b: the taskbar's buttons, one kept slot
+// each, rewritten as windows come and go) without filling the arena.
+fn tk_rewrite_text(ui: *tk_ui, t: u32, cap: u32, text: *u8) -> i32 {
+    if (t == 0 || t >= ui.arena_used || t + cap >= ui.arena_used) { return E_INVALID_ARGS; }
+    let n: u32 = 0;
+    while (n < cap && text[n] != 0) { ui.arena[t + n] = text[n]; n = n + 1; }
+    while (n <= cap) { ui.arena[t + n] = 0; n = n + 1; }
+    ui.relayout = 1;
+    return 0;
 }
 
 // Widget id shows kept text t (tk_keep_text), storing nothing: 0, or

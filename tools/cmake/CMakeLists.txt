@@ -727,6 +727,7 @@ set(XC_INCS ${SRC_DIR}/os/xc/cxk ${SRC_DIR}/os/xc ${SRC_DIR}/os/std)
 cx_x_program(SHELL_XSEX      ${SRC_DIR}/os/apps/shell.xfxn        system xsex ${SRC_DIR}/os/std)
 cx_x_program(TERMINAL_XSEX   ${SRC_DIR}/os/apps/terminal.xfxn     system xsex ${SRC_DIR}/os/std)
 cx_x_program(LAUNCHER_XSEX   ${SRC_DIR}/os/apps/launcher.xfxn     system xsex ${SRC_DIR}/os/std)
+cx_x_program(TASKBAR_XSEX    ${SRC_DIR}/os/apps/taskbar.xfxn      system xsex ${SRC_DIR}/os/std)
 cx_x_program(DISK_APP_XUEX   ${SRC_DIR}/os/apps/hi.xfxn           user   xuex ${SRC_DIR}/os/std)
 cx_x_program(SETCHECK_XUEX   ${SRC_DIR}/os/apps/setcheck.xfxn     user   xuex ${SRC_DIR}/os/std)
 cx_x_program(UPPER_XUEX      ${SRC_DIR}/os/apps/upper.xfxn        user   xuex ${SRC_DIR}/os/std)
@@ -853,6 +854,7 @@ set(CXK_STAGED_PROGRAMS
     --stage System/Programs/shell.xsex=${SHELL_XSEX}
     --stage System/Programs/terminal.xsex=${TERMINAL_XSEX}
     --stage System/Programs/launcher.xsex=${LAUNCHER_XSEX}
+    --stage System/Programs/taskbar.xsex=${TASKBAR_XSEX}
     --stage Shared/Programs/upper.xuex=${UPPER_XUEX}
     --stage Shared/Programs/threads.xuex=${THREADS_XUEX}
     --stage Shared/Programs/futex.xuex=${FUTEX_XUEX}
@@ -917,7 +919,7 @@ add_custom_command(
             ${CXK_STAGED_PROGRAMS} ${CXK_STAGED_SHARED}
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
-            ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${LAUNCHER_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
+            ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${LAUNCHER_XSEX} ${TASKBAR_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
             ${SERVICE_XOSV} ${KERNEL_XKCO} ${APP_XOMF} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )

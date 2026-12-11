@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/taskbar.xfxn - the taskbar, a button for each window (roadmap 2.8c2b).
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+//
+// Started by the display server with the session (dserver.xfxn
+// dsv_taskbar_start). Its window is a panel (WM_F_PANEL, which the server
+// gives this taskbar alone): no frame, along the screen's foot at the
+// screen's width, on every workspace, above the ordinary windows, and never
+// focused, so pressing it leaves the focus where the user had it.
+//
+// The server tells it when its window list changes (WM_EV_WINDOWS, as
+// Serenity's WindowServer sends its Taskbar WM events), and it asks for the
+// list (DS_OP_WINDOW_LIST): the ordinary windows on the screen's workspace,
+// oldest first. A button shows each title: the focused window's as the
+// default button, a minimised one's muted. A click asks the server to
+// activate that window (DS_OP_ACTIVATE): the focused one is minimised, any
+// other is brought back, raised and focused, as Windows' taskbar does.
+//
+// Not yet: grouping a program's windows under one button (Haiku's Deskbar),
+// icons, a menu on the button, windows on other workspaces, the trusted
+// strip (the compositor's to draw, not the taskbar's).
+//
+// The exit code says why it stopped: 2 no connection, 3 the ui or its
+// page, 5 the server gone, 10 + the error's number when its panel is
+// refused (a taskbar the server did not start is: E_ACCESS_DENIED).
+
+import "toolkit_window.xfxn";
+
+const TB_MAX: u32 = 16;         // WM_WIN_MAX: a button for every window there could be
+const TB_CAP: u32 = 31;         // WM_TITLE_LEN - 1: what each button's kept text holds
+
+global tb_ui: tk_ui;
+global tb_win: tk_win;
+global tb_button: [16]u32;      // TB_MAX
+global tb_text: [16]u32;        // TB_MAX: each button's kept text, rewritten in place
+global tb_id: [16]u32;          // TB_MAX: the window each button shows
+global tb_n: u32;               // buttons shown
+global tb_mem: i32;             // the page the list comes in
+global tb_list: *ds_winlist;
+
+// The list asked for, and the buttons made to show it.
+fn tb_refresh() -> void {
+    let n: i32 = win_window_list(&tb_win.w, tb_mem);
+    if (n < 0) { return; }
+    tb_n = 0;
+    let k: u32 = 0;
+    while (k < TB_MAX) {
+        if (k < (n as u32)) {
+            let e: *ds_wl_entry = &tb_list.e[k];
+            e.title[WM_TITLE_LEN - 1] = 0;
+            tk_rewrite_text(&tb_ui, tb_text[k], TB_CAP, &e.title[0]);
+            tb_id[k] = e.id;
+            let on: u32 = 0;
+            let off: u32 = TK_F_HIDDEN;
+            if ((e.state & DS_WL_FOCUSED) != 0) { on = on | TK_F_DEFAULT; } else { off = off | TK_F_DEFAULT; }
+            if ((e.state & DS_WL_MINIMISED) != 0) { on = on | TK_F_MUTED; } else { off = off | TK_F_MUTED; }
+            tk_set_flags(&tb_ui, tb_button[k], on, off);
+            tb_n = k + 1;
+        } else {
+            tk_set_flags(&tb_ui, tb_button[k], TK_F_HIDDEN, 0);
+        }
+        k = k + 1;
+    }
+}
+
+fn tb_build() -> u32 {
+    let root: u32 = tk_root(&tb_ui);
+    let row: u32 = tk_add(&tb_ui, root, TK_ROW, 0 as *u8);
+    if (row == 0) { return 1; }
+    tk_set_spacing(&tb_ui, row, 2, 2);
+    tk_set_flags(&tb_ui, row, TK_F_FILL, 0);
+    // each button's text kept once, as long as a title can be, and
+    // rewritten in place from then on (tk_rewrite_text)
+    let blank: [32]u8;      // WM_TITLE_LEN
+    let i: u32 = 0;
+    while (i < TB_CAP) { blank[i] = 32; i = i + 1; }
+    blank[TB_CAP] = 0;
+    let k: u32 = 0;
+    while (k < TB_MAX) {
+        tb_button[k] = tk_add(&tb_ui, row, TK_BUTTON, 0 as *u8);
+        if (tb_button[k] == 0) { return 1; }
+        tb_text[k] = tk_keep_text(&tb_ui, &blank[0]);
+        if (tb_text[k] == TK_NONE) { return 1; }
+        tk_show_text(&tb_ui, tb_button[k], tb_text[k]);
+        // hidden until a window needs it, but sized as one: the panel's
+        // height is a button's
+        if (k > 0) { tk_set_flags(&tb_ui, tb_button[k], TK_F_HIDDEN, 0); }
+        k = k + 1;
+    }
+    return 0;
+}
+
+// The page the server writes the list into, mapped for reading it.
+fn tb_page() -> u32 {
+    tb_mem = mem_create(4096, 0);
+    if (tb_mem <= 0) { return 1; }
+    let a: vm_map_args;
+    memzero((&a) as *u8, sizeof a);
+    a.object = tb_mem as u32;
+    a.length = 4096;
+    a.prot = MPROT_READ | MPROT_WRITE;
+    if (vm_map(&a) != E_OK) { return 1; }
+    tb_list = a.addr as *ds_winlist;
+    return 0;
+}
+
+fn _start() -> void {
+    let ep: i32 = win_connection();
+    if (ep <= 0) { exit(2); }
+    if (tb_page() != 0) { exit(3); }
+    let font: *ds_font = 0 as *ds_font;
+    if (tk_win_font(&tb_win) == 1) { font = &tb_win.font; }
+    tk_init(&tb_ui, tk_win_scale(), font);
+    tk_win_fonts(&tb_win, &tb_ui);
+    tk_win_icons(&tb_win, &tb_ui);
+    tk_win_locale(&tb_win, &tb_ui);     // before any text is kept: it rebuilds the arena
+    if (tb_build() != 0) { exit(3); }
+    let rc: i32 = tk_win_open(&tb_win, &tb_ui, ep, "Taskbar", WM_F_PANEL | WM_F_RESIZE);
+    if (rc != 0) { exit(10 - rc); }
+    // nothing shows until the list comes; the first button was only for the height
+    tk_set_flags(&tb_ui, tb_button[0], TK_F_HIDDEN, 0);
+    tb_refresh();
+    let ev: tk_event;
+    while (1 == 1) {
+        tk_win_next(&tb_win, &ev);
+        if (ev.kind == TK_EV_GONE) { exit(5); }
+        // the session's own: a close box it has not got, or Alt+F4, ends nothing
+        if (ev.kind == TK_EV_WINDOWS) { tb_refresh(); }
+        if (ev.kind == TK_EV_ACTIVATE) {
+            let k: u32 = 0;
+            while (k < tb_n) {
+                if (ev.id == tb_button[k]) { win_activate(&tb_win.w, tb_id[k]); }
+                k = k + 1;
+            }
+        }
+    }
+}

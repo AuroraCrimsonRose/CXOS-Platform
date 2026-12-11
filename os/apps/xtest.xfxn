@@ -34,6 +34,7 @@ import "font_tests.xfxn";
 import "icon_tests.xfxn";
 import "term_tests.xfxn";
 import "launch_tests.xfxn";
+import "taskbar_tests.xfxn";
 
 const MS: u64 = 1000000;
 
@@ -1733,7 +1734,7 @@ fn wx_cap_body() -> i32 {
     if (win_capture(w, mem) != E_ACCESS_DENIED) { return 4; }
     if (win_open(&wx_cap_o, wx_cap_ep, 20, 20, WM_F_OVERLAY, "o") != E_ACCESS_DENIED) { return 5; }
     // a flag nobody has defined is not read as one
-    if (win_open(&wx_cap_o, wx_cap_ep, 20, 20, 8, "o") != E_INVALID_ARGS) { return 6; }
+    if (win_open(&wx_cap_o, wx_cap_ep, 20, 20, 16, "o") != E_INVALID_ARGS) { return 6; }
     // the user allows the first and refuses the second
     if (win_consent(w, WM_CAP_CAPTURE) != 0) { return 7; }
     if (win_consent(w, WM_CAP_OVERLAY) != E_ACCESS_DENIED) { return 8; }
@@ -2332,7 +2333,7 @@ fn wx_hostile_body() -> i32 {
     hs[1].handle = mem_create(((WM_DIM_MAX + 1) as u64) * 4, 0);
     req.w = WM_DIM_MAX + 1; req.h = 1;
     if (wx_call_raw(wx_hostile_ep, (&req) as *u8, sizeof req, &hs[0], 2, &rep) != E_INVALID_ARGS) { return 5; }
-    req.w = 1; req.flags = 8;           // the first bit nothing has defined
+    req.w = 1; req.flags = 16;          // the first bit nothing has defined (8 is WM_F_PANEL since 2.8c2b)
     if (wx_call_raw(wx_hostile_ep, (&req) as *u8, sizeof req, &hs[0], 2, &rep) != E_INVALID_ARGS) { return 6; }
     // a lease on some other object, offered as the window's buffer
     let other: i32 = mem_create(40 * 30 * 4, 0);
@@ -4409,6 +4410,106 @@ fn ln_window(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- the taskbar (2.8c2b) ----
+
+// Turn the loop until client c has read everything and waits again (it has
+// done what it was told): 1, or 0 after a long time.
+fn tw_idle(c: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (wx.w.client[c].n == 0 && wx.w.client[c].waiter > 0 && wx.comp.damage.n == 0) { return 1; }
+    }
+    return 0;
+}
+
+// A click at (x, y): there, down, up.
+fn tw_click(x: i32, y: i32) -> void {
+    wm_pointer(&wx.w, x, y, 0);
+    wm_pointer(&wx.w, x, y, 1);
+    wm_pointer(&wx.w, x, y, 0);
+}
+
+// Turn the loop until window i is minimised (want 1) or shown and focused
+// (want 0): 1, or 0 after a long time.
+fn tw_until_min(i: u32, want: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (want == 1 && wx.w.win[i].min == 1 && wx.w.focus != i) { return 1; }
+        if (want == 0 && wx.w.win[i].min == 0 && wx.w.focus == i) { return 1; }
+    }
+    return 0;
+}
+
+// 8760: the taskbar, a real program, the whole way: started as the
+// session's, its panel stands on the screen's foot at the screen's width;
+// the gallery's button, clicked, minimises it, and clicked again brings it
+// back focused. And a taskbar the server did not start is refused its
+// panel: its exit code says so.
+fn tb_window(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 8760; }
+    dsv_ui_load(&wx);
+    let rc: i32 = 0;
+    if (dsv_taskbar_start(&wx) != 0) { rc = 8761; }
+    let bar: u32 = wx.taskbar - 1;
+    // up and waiting before the gallery starts, so the gallery's button
+    // comes from being told of it, not from the taskbar's first look
+    if (rc == 0 && (lw_until("Taskbar", 1) == 0 || tw_idle(bar) == 0)) { rc = 8762; }
+    let path: [128]u8;
+    if (rc == 0 && (dsv_app_path("gallery", &path[0]) != 0 || dsv_launch(&wx, &path[0], "gallery", 8) < 0)) { rc = 8762; }
+    if (rc == 0 && lw_until("Widget gallery", 1) == 0) { rc = 8763; }
+    let p: u32 = lw_titled("Taskbar");
+    let g: u32 = lw_titled("Widget gallery");
+    // the screen's width, on its foot (after its answer to being asked)
+    if (rc == 0) {
+        let t0: u64 = time_now_ms();
+        while (wx.w.win[p].w != 320 && time_now_ms() - t0 < WX_WAIT_MS) { dsv_step(&wx); }
+        if (wx.w.win[p].w != 320 || wx.w.win[p].x != 0 || wx.w.win[p].y + wx.w.win[p].h != 240) { rc = 8764; }
+    }
+    if (rc == 0 && (wx.list.n != 1 || wx.list.e[0].id != g || wx.w.focus != g)) { rc = 8765; }
+    // its first button is the gallery's: once it has drawn the list
+    if (rc == 0 && tw_idle(bar) == 0) { rc = 8766; }
+    let bx: i32 = 12;
+    let by: i32 = (wx.w.win[p].y + wx.w.win[p].h / 2) as i32;
+    if (rc == 0) {
+        tw_click(bx, by);
+        if (tw_until_min(g, 1) == 0) { rc = 8767; }
+    }
+    if (rc == 0 && tw_idle(bar) == 0) { rc = 8768; }
+    if (rc == 0) {
+        tw_click(bx, by);
+        if (tw_until_min(g, 0) == 0) { rc = 8769; }
+    }
+    // started as any client: refused the panel, and says so
+    if (rc == 0) {
+        let blob: [16]u8;
+        let n: u32 = strcopy(&blob[0], "taskbar", 16) + 1;
+        let c: i32 = dsv_launch(&wx, dsv_taskbar(), &blob[0], n);
+        if (c < 0) { rc = 8770; }
+        else {
+            wx_real_ph = handle_duplicate(wx.proc[c as u32], HRIGHT_WAIT | HRIGHT_INSPECT | HRIGHT_KILL);
+            if (wx_real_ph <= 0) { rc = 8771; }
+        }
+    }
+    if (rc == 0) {
+        let t0: u64 = time_now_ms();
+        while (dsv_clients(&wx) != 2 && time_now_ms() - t0 < WX_WAIT_MS) { dsv_step(&wx); }
+        let pi: process_info;
+        let oi: object_info_args;
+        memzero((&oi) as *u8, sizeof oi);
+        oi.handle = wx_real_ph; oi.topic = OBJINFO_PROCESS; oi.buf = (&pi) as u64; oi.cap = sizeof pi;
+        if (object_wait(wx_real_ph, SIGNAL_PROCESS_ENDED, time_deadline_ms(30000), 0 as *u32) != 0) { rc = 8772; }
+        else if (object_info(&oi) < 0 || pi.ended != PROC_EXITED || pi.code != 10 - E_ACCESS_DENIED) { rc = 8773; }
+        // the session's taskbar is still the one
+        else if (wx.taskbar != bar + 1) { rc = 8774; }
+        handle_close(wx_real_ph);
+        wx_real_ph = 0;
+    }
+    wx_down();
+    return rc;
+}
+
 fn all() -> void {
     test_run("test: ktest.only read by the kernel's rules", test_only_rules,           30000);
     test_run("threads: create refusals",               t_create_refused,           30000);
@@ -4535,6 +4636,9 @@ fn all() -> void {
     test_run("launcher: the names the server starts",   ln_names,                   30000);
     test_run("launcher: Super alone asks for it",       ln_super,                   30000);
     test_run("launcher: Super, a search, Enter",        ln_window,                  300000);
+    test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);
+    test_run("taskbar: the window list and activation", tb_list,                    30000);
+    test_run("taskbar: a button for each window",       tb_window,                  300000);
 }
 
 fn _start() -> void { test_main(all); }

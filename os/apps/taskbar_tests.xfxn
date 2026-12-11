@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/taskbar_tests.xfxn - the taskbar's server side (roadmap 2.8c2b): a
+// panel's place in the stack and the focus, the window list, its event and
+// activation, and who may ask for them, with no program started: run by
+// xtest. The real taskbar in a real server is xtest's tb_window.
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+
+import "dserver.xfxn";
+
+global tx: dsv;
+
+fn tx_up() -> i32 {
+    if (dsv_init(&tx, 320, 240, 1, 1) != 0) { return 1; }
+    tx.w.reduce = 1;        // a closed window goes at once
+    return 0;
+}
+
+fn tx_down() -> void {
+    dsv_shutdown(&tx);
+    handle_close(tx.queue);
+    handle_close(tx.ep);
+    ds_comp_free(&tx.comp);
+    ds_surface_free(&tx.desktop);
+    ds_surface_free(&tx.cursor);
+    ds_surface_free(&tx.trusted);
+    ds_surface_free(&tx.mark);
+}
+
+// A window of client c, committed: its index, or WM_NONE.
+fn tx_window(c: u32, w: u32, h: u32, flags: u32, title: *u8) -> u32 {
+    let a: ds_surface;
+    let b: ds_surface;
+    if (ds_surface_new(&a, w, h) != 0 || ds_surface_new(&b, w, h) != 0) { return WM_NONE; }
+    let id: i32 = wm_window_new(&tx.w, c, w, h, flags, title, &a, &b);
+    if (id < 0) { return WM_NONE; }
+    if (wm_commit(&tx.w, id as u32, 0, 0, 0 as *ds_rect, 0) != WM_NONE) { return WM_NONE; }
+    return id as u32;
+}
+
+// How many events of this kind wait for client c; the rest are left.
+fn tx_count(c: u32, kind: u32) -> u32 {
+    let cl: *wm_client = &tx.w.client[c];
+    let n: u32 = 0;
+    let k: u32 = 0;
+    while (k < cl.n) {
+        if (cl.ring[(cl.head + k) % WM_RING].kind == kind) { n = n + 1; }
+        k = k + 1;
+    }
+    return n;
+}
+
+fn tx_clear(c: u32) -> void {
+    let ev: wm_event;
+    while (wm_take(&tx.w, c, &ev) == 1) { }
+}
+
+// The top of the stack.
+fn tx_top() -> u32 { return tx.w.z[tx.w.zn - 1]; }
+
+// 8700: a panel stands on the screen's foot with no frame, is asked to be
+// the screen's width, sits above every ordinary window however they are
+// raised, takes a press without taking the focus or rising, is never what
+// Alt+Tab or a closed window's focus goes to, and is on every workspace.
+fn tb_panel(arg: u64) -> i32 {
+    if (tx_up() != 0) { return 8700; }
+    let w: *wm = &tx.w;
+    let rc: i32 = 0;
+    let app: u32 = wm_client_new(w);
+    let bar: u32 = wm_client_new(w);
+    let a: u32 = tx_window(app, 100, 60, 0, "a");
+    let p: u32 = tx_window(bar, 50, 20, WM_F_PANEL | WM_F_RESIZE, "p");
+    if (a == WM_NONE || p == WM_NONE) { rc = 8701; }
+    if (rc == 0 && (w.win[p].x != 0 || w.win[p].y != 220 || wm_frame_w(&w.win[p]) != 50 || wm_frame_h(&w.win[p]) != 20)) { rc = 8702; }
+    if (rc == 0 && w.focus != a) { rc = 8703; }
+    // asked for the screen's width, its height kept
+    if (rc == 0) {
+        let ev: wm_event;
+        ev.kind = 0;
+        while (wm_take(w, bar, &ev) == 1 && ev.kind != WM_EV_RESIZE) { }
+        if (ev.kind != WM_EV_RESIZE || ev.a != 320 || ev.b != 20) { rc = 8704; }
+    }
+    // above an ordinary window raised after it
+    let b: u32 = tx_window(app, 80, 40, 0, "b");
+    if (rc == 0 && (b == WM_NONE || tx_top() != p)) { rc = 8705; }
+    if (rc == 0) { wm_raise(w, a); if (tx_top() != p) { rc = 8706; } }
+    // pressed: the panel is told, and the focus stays
+    if (rc == 0) {
+        wm_focus_set(w, b);
+        tx_clear(bar);
+        wm_pointer(w, 10, 230, 0);
+        wm_pointer(w, 10, 230, 1);
+        wm_pointer(w, 10, 230, 0);
+        if (w.focus != b) { rc = 8707; }
+        else if (tx_count(bar, WM_EV_POINTER) == 0) { rc = 8708; }
+        else if (tx_count(bar, WM_EV_FOCUS) != 0) { rc = 8709; }
+    }
+    // Alt+Tab goes round the ordinary windows only
+    if (rc == 0) {
+        let k: u32 = 0;
+        while (k < 4) {
+            wm_key(w, WM_KEY_NEXT, 0, KEYMOD_ALT);
+            if (w.focus == p || w.focus == WM_NONE) { rc = 8710; }
+            k = k + 1;
+        }
+    }
+    // the focused window closes: the focus falls to a window, not the panel
+    if (rc == 0) {
+        wm_focus_set(w, b);
+        wm_raise(w, b);
+        wm_window_destroy(w, b);
+        if (w.focus != a) { rc = 8711; }
+        wm_window_destroy(w, a);
+        if (rc == 0 && w.focus != WM_NONE) { rc = 8712; }
+    }
+    // on every workspace: input still reaches it on the next
+    if (rc == 0) {
+        wm_workspace(w, 1);
+        if (wm_shown(w, &w.win[p]) == 0 || wm_top_at(w, 10, 230) != p) { rc = 8713; }
+    }
+    // made the screen's width: still on its foot, with no frame
+    if (rc == 0) {
+        let s0: ds_surface;
+        let s1: ds_surface;
+        if (ds_surface_new(&s0, 320, 24) != 0 || ds_surface_new(&s1, 320, 24) != 0) { rc = 8714; }
+        else if (wm_resize(w, p, 320, 24, &s0, &s1) != 0) { rc = 8715; }
+        else if (w.win[p].x != 0 || w.win[p].y != 216 || wm_frame_w(&w.win[p]) != 320) { rc = 8716; }
+    }
+    tx_down();
+    return rc;
+}
+
+// 8720: the list is the ordinary windows on the screen's workspace, the
+// launcher's left out, oldest first whatever slots they have; a change
+// tells the taskbar once however often it changes before it reads; the
+// taskbar alone may read it or activate, and only a window it holds as
+// that window; a panel is the taskbar's alone; and the taskbar alone keeps
+// no session going.
+fn tb_list(arg: u64) -> i32 {
+    if (tx_up() != 0) { return 8720; }
+    let w: *wm = &tx.w;
+    let rc: i32 = 0;
+    let one: u32 = wm_client_new(w);
+    let two: u32 = wm_client_new(w);
+    let la: u32 = wm_client_new(w);
+    let bar: u32 = wm_client_new(w);
+    tx.launcher = la + 1;
+    tx.taskbar = bar + 1;
+    let a: u32 = tx_window(one, 60, 40, 0, "alpha");
+    let b: u32 = tx_window(two, 60, 40, 0, "beta");
+    let l: u32 = tx_window(la, 60, 40, 0, "Launcher");
+    if (a == WM_NONE || b == WM_NONE || l == WM_NONE) { rc = 8721; }
+    wm_focus_set(w, b);
+    dsv_list_settle(&tx);
+    if (rc == 0 && tx.list.n != 2) { rc = 8722; }
+    if (rc == 0 && (tx.list.e[0].id != a || tx.list.e[1].id != b || streq(&tx.list.e[1].title[0], "beta") == 0)) { rc = 8723; }
+    if (rc == 0 && (tx.list.e[1].state != DS_WL_FOCUSED || tx.list.e[0].state != 0)) { rc = 8724; }
+    if (rc == 0 && tx_count(bar, WM_EV_WINDOWS) != 1) { rc = 8725; }
+    // nothing changed: nothing told
+    if (rc == 0) {
+        tx_clear(bar);
+        dsv_list_settle(&tx);
+        if (tx_count(bar, WM_EV_WINDOWS) != 0) { rc = 8726; }
+    }
+    // two changes before it reads: told once, of the latest
+    if (rc == 0) {
+        wm_minimise(w, b);
+        dsv_list_settle(&tx);
+        wm_focus_set(w, a);
+        dsv_list_settle(&tx);
+        if (tx_count(bar, WM_EV_WINDOWS) != 1) { rc = 8727; }
+        else if (tx.list.e[1].state != DS_WL_MINIMISED || tx.list.e[0].state != DS_WL_FOCUSED) { rc = 8728; }
+    }
+    // the taskbar's press: a minimised window back and focused, the
+    // focused one minimised
+    if (rc == 0) {
+        let req: ds_req;
+        memzero((&req) as *u8, sizeof req);
+        req.op = DS_OP_ACTIVATE;
+        req.win = b;
+        if (dsv_activate(&tx, bar, &req) != 0 || w.win[b].min != 0 || w.focus != b) { rc = 8729; }
+        else if (dsv_activate(&tx, bar, &req) != 0 || w.win[b].min != 1 || w.focus == b) { rc = 8730; }
+        // from anyone else: refused, and nothing done
+        else if (dsv_activate(&tx, one, &req) != E_ACCESS_DENIED || w.win[b].min != 1) { rc = 8731; }
+        // the launcher's window is not the taskbar's to act on
+        req.win = l;
+        if (rc == 0 && dsv_activate(&tx, bar, &req) != E_INVALID_ARGS) { rc = 8732; }
+    }
+    // oldest first, not by slot: a's slot taken by a newer window
+    let c: u32 = WM_NONE;
+    if (rc == 0) {
+        wm_window_destroy(w, a);
+        c = tx_window(one, 60, 40, 0, "gamma");
+        dsv_list_settle(&tx);
+        if (c != a) { rc = 8733; }     // the slot used again, as this test needs
+        else if (tx.list.n != 2 || tx.list.e[0].id != b || tx.list.e[1].id != c) { rc = 8734; }
+    }
+    // a window the list holds, its slot used again before the list is
+    // told: not acted on in its stead
+    if (rc == 0) {
+        wm_window_destroy(w, c);
+        let d: u32 = tx_window(one, 60, 40, 0, "delta");
+        let req: ds_req;
+        memzero((&req) as *u8, sizeof req);
+        req.op = DS_OP_ACTIVATE;
+        req.win = d;
+        if (d != c) { rc = 8735; }
+        else if (dsv_activate(&tx, bar, &req) != E_INVALID_ARGS) { rc = 8736; }
+    }
+    // the list and a panel are the taskbar's alone
+    if (rc == 0) {
+        let req: ds_req;
+        let rep: ds_rep;
+        memzero((&req) as *u8, sizeof req);
+        memzero((&rep) as *u8, sizeof rep);
+        if (dsv_window_list(&tx, one, 1) != E_ACCESS_DENIED) { rc = 8737; }
+        req.op = DS_OP_WINDOW_NEW;
+        req.w = 60; req.h = 20; req.flags = WM_F_PANEL | WM_F_RESIZE;
+        if (rc == 0 && dsv_window_new(&tx, one, &req, &rep, 2) != E_ACCESS_DENIED) { rc = 8738; }
+    }
+    // another workspace's windows are not listed
+    if (rc == 0) {
+        dsv_list_settle(&tx);
+        let n: u32 = tx.list.n;
+        wm_send(w, b);
+        dsv_list_settle(&tx);
+        if (n != 2 || tx.list.n != 1) { rc = 8739; }
+    }
+    // four clients, one of them the taskbar: three keep the session
+    if (rc == 0 && (dsv_clients(&tx) != 4 || dsv_apps(&tx) != 3)) { rc = 8740; }
+    tx_down();
+    return rc;
+}

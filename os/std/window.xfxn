@@ -54,6 +54,29 @@ const DS_OP_CLIP_GET: u32 = 11;    // handle: memory for WM_CLIP_MAX; -> the byt
 const DS_OP_WAKE: u32 = 12;        // the waiting call (or the next) answered with WM_EV_WAKE: from another thread (2.8b1)
 const DS_OP_WINDOW_SIZE: u32 = 13; // win, w, h; handles: the two new buffers (2.8b2b)
 const DS_OP_LAUNCH: u32 = 14;      // title: an app's program name; the launcher's alone (2.8c2a) -> status: 0 or an error
+const DS_OP_WINDOW_LIST: u32 = 15; // handle: memory for a ds_winlist; the taskbar's alone (2.8c2b) -> status: how many, or an error
+const DS_OP_ACTIVATE: u32 = 16;    // win: one the list holds; the taskbar's alone (2.8c2b) -> status: 0 or an error
+
+// The window list the taskbar is shown (2.8c2b): the ordinary windows on
+// the screen's workspace, the launcher's left out, oldest first. A window
+// id is a slot and is used again: born tells two apart.
+const DS_WL_FOCUSED: u32 = 1;
+const DS_WL_MINIMISED: u32 = 2;
+const DS_WL_HUNG: u32 = 4;          // its client has stopped answering
+
+struct ds_wl_entry {
+    id: u32,
+    born: u32,
+    state: u32,         // DS_WL_*
+    reserved: u32,
+    title: [32]u8       // WM_TITLE_LEN, NUL within it
+}
+
+struct ds_winlist {
+    n: u32,
+    reserved: u32,
+    e: [16]ds_wl_entry  // WM_WIN_MAX
+}
 
 const DS_RECTS_MAX: u32 = 4;
 
@@ -171,6 +194,31 @@ fn win_launch(w: *win, name: *u8) -> i32 {
     req.op = DS_OP_LAUNCH;
     if (strlen(name) >= WM_TITLE_LEN) { return E_INVALID_ARGS; }
     strcopy(&req.title[0], name, WM_TITLE_LEN);
+    return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+}
+
+// The window list (2.8c2b) into memory the caller made (at least sizeof
+// ds_winlist, mappable writable): how many windows, or an error. Only the
+// taskbar the server started may ask (E_ACCESS_DENIED for anyone else).
+fn win_window_list(w: *win, mem: i32) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_WINDOW_LIST;
+    let h: ipc_handle;
+    h.handle = mem; h.op = IPC_HANDLE_COPY; h.rights = HRIGHT_MAP | HRIGHT_MAP_WRITE | HRIGHT_INSPECT; h.reserved = 0;
+    return win_call(w, &req, &rep, &h, 1);
+}
+
+// The taskbar's press on a window's button (2.8c2b): 0 or an error. The
+// focused window is minimised; any other is brought back, raised and
+// focused (wm_activate). Only the taskbar, and only a window the list holds.
+fn win_activate(w: *win, id: u32) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_ACTIVATE;
+    req.win = id;
     return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
 }
 
