@@ -56,7 +56,14 @@ struct dsv {
     // 2.8c2b: the taskbar the server started (its slot + 1, 0: none), and
     // the window list as it was last told of (dsv_list_settle)
     taskbar: u32,
-    list: ds_winlist
+    list: ds_winlist,
+    // 2.8c3b: the apps the user keeps on top, as the settings domain
+    // top_name holds them ("apps"; a test's own), the window manager's
+    // changes taken so far, and which app each client is ("" none known)
+    top: settings_top,
+    top_name: [16]u8,
+    top_seen: u32,
+    app: [16]settings_app   // WM_CLIENT_MAX
 }
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
@@ -100,7 +107,65 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     if ((width == 0 || width == DSV_VIRTIO_GPU) && (ds_font_load(&s.font, "/System/Fonts/console_16.xfnt") == 0)) { f = &s.font; }
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_ui_load(s); }
     wm_init(&s.w, &s.comp, &s.desktop, &s.cursor, f, &s.trusted, &s.mark);
+    // a virtual screen remembers nothing until a test names its own domain
+    if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_top_load(s, "apps"); }
     return 0;
+}
+
+// ---- always on top, remembered per app (2.8c3b) ----
+
+// Take the apps kept on top from settings domain `name` (/Shared/Config),
+// and save there from now on.
+fn dsv_top_load(s: *dsv, name: *u8) -> void {
+    strcopy(&s.top_name[0], name, 16);
+    settings_top_read(&s.top_name[0], &s.top);
+}
+
+// Client c is the app `program`, signed by `signer` as the kernel found it:
+// remembered from now on, and kept on top if the user said so before. A
+// program that cannot be named (settings_top_id) is not remembered.
+fn dsv_identify(s: *dsv, c: u32, program: *u8, signer: u64) -> void {
+    let cl: *wm_client = &s.w.client[c];
+    cl.remember = 0;
+    cl.top = 0;
+    s.app[c].id[0] = 0;
+    if (settings_top_id(&s.app[c].id[0], signer, program) != 0) { s.app[c].id[0] = 0; return; }
+    cl.remember = 1;
+    if (settings_top_find(&s.top, &s.app[c].id[0]) != SETTINGS_TOP_MAX) { cl.top = 1; }
+}
+
+// What the user changed since the last time (wm.top_changes): each app's
+// new state into s.top, every running client of that app told, and the
+// domain saved once if it changed.
+fn dsv_top_settle(s: *dsv) -> void {
+    if (s.w.top_changes == s.top_seen) { return; }
+    s.top_seen = s.w.top_changes;
+    let changed: u32 = 0;
+    let c: u32 = 0;
+    while (c < WM_CLIENT_MAX) {
+        let cl: *wm_client = &s.w.client[c];
+        if (cl.used == 1 && cl.top_set == 1) {
+            cl.top_set = 0;
+            if (cl.remember == 1 && s.app[c].id[0] != 0) {
+                changed = changed | settings_top_set(&s.top, &s.app[c].id[0], cl.top);
+                let d: u32 = 0;
+                while (d < WM_CLIENT_MAX) {
+                    if (s.w.client[d].used == 1 && streq(&s.app[d].id[0], &s.app[c].id[0]) == 1) { s.w.client[d].top = cl.top; }
+                    d = d + 1;
+                }
+            }
+        }
+        c = c + 1;
+    }
+    if (changed == 1 && s.top_name[0] != 0) { settings_top_save(&s.top_name[0], &s.top); }
+}
+
+// DS_OP_ON_TOP (2.8c3b): a platform-signed app's own "Always on top", for
+// its own window; any other app is pinned by the user alone.
+fn dsv_on_top(s: *dsv, c: u32, req: *ds_req) -> i32 {
+    if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+    if (wm_owns(&s.w, c, req.win) != 1) { return E_INVALID_ARGS; }
+    return wm_pin(&s.w, req.win, req.flags);
 }
 
 // The user's interface (2.8a′4): the face and scale /Shared/Config/ui.xuco
@@ -401,7 +466,10 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
     let oi: object_info_args;
     memzero((&oi) as *u8, sizeof oi);
     oi.handle = ph; oi.topic = OBJINFO_PROCESS; oi.buf = (&pi) as u64; oi.cap = sizeof pi;
-    if (object_info(&oi) >= 0) { wm_client_signer(&s.w, c, pi.trust, pi.signer); }
+    if (object_info(&oi) >= 0) {
+        wm_client_signer(&s.w, c, pi.trust, pi.signer);
+        dsv_identify(s, c, path, pi.signer);
+    }
     return c as i32;
 }
 
@@ -414,6 +482,7 @@ fn dsv_drop_client(s: *dsv, c: u32) -> void {
     }
     if (s.launcher == c + 1) { s.launcher = 0; }
     if (s.taskbar == c + 1) { s.taskbar = 0; }
+    s.app[c].id[0] = 0;
     wm_client_gone(&s.w, c);
 }
 
@@ -668,6 +737,7 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_LAUNCH && count == 0) { rep.status = dsv_launch_for(s, c, req); }
         if (req.op == DS_OP_WINDOW_LIST) { rep.status = dsv_window_list(s, c, count); }
         if (req.op == DS_OP_ACTIVATE && count == 0) { rep.status = dsv_activate(s, c, req); }
+        if (req.op == DS_OP_ON_TOP && count == 0) { rep.status = dsv_on_top(s, c, req); }
     }
     // whatever a refused request carried, and anything it should not have
     dsv_close_handles(count, 0);
@@ -719,6 +789,7 @@ fn dsv_settle(s: *dsv) -> void {
     // when it is due. The time is taken after composing, so a slow
     // compose is not followed at once by another.
     dsv_list_settle(s);
+    dsv_top_settle(s);
     if (s.comp.damage.n == 0) { dsv_compose(s); }
     else if (time_now_ms() >= s.next_frame) {
         dsv_compose(s);

@@ -35,11 +35,13 @@ expect = x: always on top: the stack, the key, the pin @ step 8784
 narrow = yes
 edit = os/std/wm.xfxn
 <<<
-    win.pinned = on;
+        w.top_changes = w.top_changes + 1;
+    }
     wm_z_remove(w, i);
     wm_z_put(w, i);
 ===
-    win.pinned = on;
+        w.top_changes = w.top_changes + 1;
+    }
 >>>
 
 [pin-not-drawn]

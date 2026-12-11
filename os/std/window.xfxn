@@ -56,6 +56,7 @@ const DS_OP_WINDOW_SIZE: u32 = 13; // win, w, h; handles: the two new buffers (2
 const DS_OP_LAUNCH: u32 = 14;      // title: an app's program name; the launcher's alone (2.8c2a) -> status: 0 or an error
 const DS_OP_WINDOW_LIST: u32 = 15; // handle: memory for a ds_winlist; the taskbar's alone (2.8c2b) -> status: how many, or an error
 const DS_OP_ACTIVATE: u32 = 16;    // win: one the list holds; the taskbar's alone (2.8c2b) -> status: 0 or an error
+const DS_OP_ON_TOP: u32 = 17;      // win: its own; flags: 1 on, 0 off; a platform-signed app's alone (2.8c3b) -> status: 0 or an error
 
 // The window list the taskbar is shown (2.8c2b): the ordinary windows on
 // the screen's workspace, the launcher's left out, oldest first. A window
@@ -219,6 +220,20 @@ fn win_activate(w: *win, id: u32) -> i32 {
     memzero((&req) as *u8, sizeof req);
     req.op = DS_OP_ACTIVATE;
     req.win = id;
+    return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+}
+
+// Always on top for one of its own windows, on (1) or off (0), as the
+// Process Manager's "Always on top" (2.8c3b): 0 or an error. Only a
+// platform-signed app may (E_ACCESS_DENIED otherwise); any other is
+// pinned by the user alone. Remembered for the app, as the user's pin is.
+fn win_on_top(w: *win, on: u32) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_ON_TOP;
+    req.win = w.id;
+    req.flags = on;
     return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
 }
 

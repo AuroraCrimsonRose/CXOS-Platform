@@ -313,12 +313,25 @@ always-on-top windows back to the front after every raise
 insertion does the same in one place. Only the user pins: Super+Ctrl+T
 (PowerToys' key) for the focused window, or the pin the server draws on
 every frame left of the close box (`WM_ZONE_PIN`), lit while it is pinned.
-No client can set it, unlike Serenity's `set_always_on_top` request. Let go,
-a window stays on top of the ordinary ones. Only an ordinary window is
-pinned (`wm_pin`); a pinned one is still minimised, activated and cycled
-like any other. Not yet: the frame's menu (there is no frame menu; the pin
-stands in for it), remembering it per app as a setting, and the built-in
-option for platform-signed apps (the Process Manager's).
+No client but a platform-signed one can set it (Serenity's
+`set_always_on_top` is any client's request). Let go, a window stays on top
+of the ordinary ones. Only an ordinary window is pinned (`wm_pin`); a pinned
+one is still minimised, activated and cycled like any other.
+
+It is remembered per app (2.8c3b). An app is the program the server started
+and the signer the kernel found on it (`dsv_identify`), never what the app
+says of itself: a program moved, or signed again by another key, is another
+app, so no app can stand in for one the user keeps on top. Pinning or
+letting go of any of its windows is saved at once (`dsv_top_settle`) in
+`on_top` of `/Shared/Config/apps.xuco`, the domain Settings' Apps page will
+show (`settings_top_*`, written as every settings domain is: two slots and
+a commit marker), and told to the app's other running copies; its windows
+open pinned while it is kept so. Ten apps are remembered, the oldest put out
+for an eleventh. A platform-signed app may offer "Always on top" for its own
+windows (`DS_OP_ON_TOP`, `win_on_top`), as Task Manager does: the same pin,
+remembered the same way; any other app is refused (`E_ACCESS_DENIED`). Not
+yet: the frame's menu (there is no frame menu; the pin stands in for it),
+and the Process Manager's own option, which waits for it to have a window.
 
 ## 7. Input and trusted UI
 

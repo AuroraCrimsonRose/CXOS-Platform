@@ -274,3 +274,147 @@ fn settings_ui_save(face: *u8, scale: u32) -> i32 {
     n = settings_cat(&body[0], sizeof body, n, "\"");
     return settings_store("/Shared/Config", "ui", "xuco", &body[0]);
 }
+
+// ---- the apps (roadmap 2.8c3b) ----
+//
+// /Shared/Config/apps.<slot>.xuco: `on_top`, the apps the user keeps
+// always on top, oldest first, each "<signer> <program>": the first eight
+// bytes of its signer's fingerprint as the kernel found them (16 hex
+// digits, 0 for none) and the program the display server started. Both
+// are the system's word, never the app's: a program that is moved, or
+// signed again by another key, is another app. The display server reads
+// it when it starts and writes it when the user pins or lets go of an
+// app's window (std/dserver.xfxn); Settings' Apps page will show it.
+
+const SETTINGS_TOP_MAX: u32 = 10;       // apps remembered; the oldest goes for a new one
+const SETTINGS_TOP_LEN: u32 = 148;      // "<16 hex> <program>" and a NUL: a program of 130 bytes at most
+
+struct settings_app {
+    id: [148]u8         // SETTINGS_TOP_LEN; "" none
+}
+
+struct settings_top {
+    n: u32,
+    app: [10]settings_app   // SETTINGS_TOP_MAX
+}
+
+// An app's name in the document, into out (SETTINGS_TOP_LEN bytes): 0, or
+// E_INVALID_ARGS for a program that cannot be one (empty, too long, or
+// holding a quote, a backslash or a control character, which the
+// document's strings would have to escape).
+fn settings_top_id(out: *u8, signer: u64, program: *u8) -> i32 {
+    let n: u32 = strlen(program);
+    if (n == 0 || n > SETTINGS_TOP_LEN - 18) { return E_INVALID_ARGS; }
+    let k: u32 = 0;
+    while (k < n) {
+        let c: u8 = program[k];
+        if (c < 32 || c == 34 || c == 92 || c == 127) { return E_INVALID_ARGS; }
+        k += 1;
+    }
+    k = 0;
+    while (k < 16) {
+        let d: u32 = ((signer >> (60 - 4 * k)) & 15) as u32;
+        if (d < 10) { out[k] = (48 + d) as u8; } else { out[k] = (87 + d) as u8; }
+        k += 1;
+    }
+    out[16] = 32;
+    strcopy(&out[17], program, SETTINGS_TOP_LEN - 17);
+    return 0;
+}
+
+// Where id is in t, or SETTINGS_TOP_MAX.
+fn settings_top_find(t: *settings_top, id: *u8) -> u32 {
+    let i: u32 = 0;
+    while (i < t.n) {
+        if (streq(&t.app[i].id[0], id) == 1) { return i; }
+        i += 1;
+    }
+    return SETTINGS_TOP_MAX;
+}
+
+// Keep id on top (on 1) or not (0): 1 if t changed. A new one when t is
+// full puts out the oldest.
+fn settings_top_set(t: *settings_top, id: *u8, on: u32) -> u32 {
+    let at: u32 = settings_top_find(t, id);
+    if (on == 1) {
+        if (at != SETTINGS_TOP_MAX) { return 0; }
+        if (t.n == SETTINGS_TOP_MAX) {
+            let i: u32 = 1;
+            while (i < t.n) { t.app[i - 1] = t.app[i]; i += 1; }
+            t.n = t.n - 1;
+        }
+        strcopy(&t.app[t.n].id[0], id, SETTINGS_TOP_LEN);
+        t.n = t.n + 1;
+        return 1;
+    }
+    if (at == SETTINGS_TOP_MAX) { return 0; }
+    let i: u32 = at + 1;
+    while (i < t.n) { t.app[i - 1] = t.app[i]; i += 1; }
+    t.n = t.n - 1;
+    return 1;
+}
+
+// t from a document: its strings that are names, up to SETTINGS_TOP_MAX;
+// anything else in the list is passed over.
+fn settings_top_parse(t: *settings_top, text: *u8, len: u32) -> void {
+    t.n = 0;
+    let root: xd_val;
+    let list: xd_val;
+    let v: xd_val;
+    xd_root(text, len, &root);
+    if (xd_get(text, &root, "on_top", &list) != 1) { return; }
+    let count: u32 = xd_count(text, &list);
+    let i: u32 = 0;
+    while (i < count && t.n < SETTINGS_TOP_MAX) {
+        if (xd_item(text, &list, i, &v) == 1) {
+            let s: [148]u8;     // SETTINGS_TOP_LEN
+            if (xd_str(text, &v, &s[0], sizeof s) > 18 && s[16] == 32) {
+                let again: [148]u8;
+                let sig: u64 = 0;
+                let k: u32 = 0;
+                while (k < 16) {
+                    let c: u8 = s[k];
+                    if (c >= 97) { sig = (sig << 4) | (((c - 87) & 15) as u64); }
+                    else { sig = (sig << 4) | (((c - 48) & 15) as u64); }
+                    k += 1;
+                }
+                // only what settings_top_id would have written, once: a
+                // digit that is not lowercase hex writes back as another
+                if (settings_top_id(&again[0], sig, &s[17]) == 0 && streq(&again[0], &s[0]) == 1
+                    && settings_top_find(t, &s[0]) == SETTINGS_TOP_MAX) {
+                    strcopy(&t.app[t.n].id[0], &s[0], SETTINGS_TOP_LEN);
+                    t.n = t.n + 1;
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+// The saved apps of domain `name` in /Shared/Config ("apps"; a test's own
+// otherwise): none if there are none, or none readable.
+fn settings_top_read(name: *u8, t: *settings_top) -> void {
+    let text: [2048]u8;     // SETTINGS_MAX
+    let seq: u32 = 0;
+    t.n = 0;
+    let n: i32 = settings_load("/Shared/Config", name, "xuco", &text[0], sizeof text, &seq);
+    if (n > 0) { settings_top_parse(t, &text[0], n as u32); }
+}
+
+// Save t as domain `name`: 0 or an error.
+fn settings_top_save(name: *u8, t: *settings_top) -> i32 {
+    let body: [1792]u8;     // SETTINGS_TOP_MAX of them, quoted, and the key
+    let n: u32 = 0;
+    body[0] = 0;
+    n = settings_cat(&body[0], sizeof body, n, "on_top = [");
+    let i: u32 = 0;
+    while (i < t.n) {
+        if (i > 0) { n = settings_cat(&body[0], sizeof body, n, ","); }
+        n = settings_cat(&body[0], sizeof body, n, "\n    \"");
+        n = settings_cat(&body[0], sizeof body, n, &t.app[i].id[0]);
+        n = settings_cat(&body[0], sizeof body, n, "\"");
+        i += 1;
+    }
+    n = settings_cat(&body[0], sizeof body, n, "\n]");
+    return settings_store("/Shared/Config", name, "xuco", &body[0]);
+}

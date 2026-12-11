@@ -1712,6 +1712,14 @@ language work in `language/CX_X_PLAN.md`.
      frame, never by a client (`system/CX_DISPLAY.md` §6). Left for c3b:
      remembered per app, the built-in option for platform-signed apps;
      the frame's menu waits for a frame menu.
+     **c3b done** (2026-12-10) always on top remembered per app: an app is
+     the program the server started and its signer as the kernel found
+     it, never its own word; the user's pin is saved in
+     `/Shared/Config/apps.xuco` and the app's windows open pinned; a
+     platform-signed app may offer it for its own windows
+     (`DS_OP_ON_TOP`), any other is refused (`system/CX_DISPLAY.md` §6).
+     Left for later: the Process Manager's option (it has no window yet),
+     the frame's menu, the Settings Apps page that shows the list.
      **The desktop** (Aurora, 2026-11-11): a launcher opened by Super that
      searches first (apps, files, settings and every app's registered
      commands, so it is also the system command palette), with pinned apps

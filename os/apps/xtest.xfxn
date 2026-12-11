@@ -4442,6 +4442,203 @@ fn tw_until_min(i: u32, want: u32) -> u32 {
     return 0;
 }
 
+// ---- always on top, remembered per app, and a system app's own (2.8c3b) ----
+
+// The first window of client c, or WM_NONE.
+fn tp_win_of(c: u32) -> u32 {
+    let i: u32 = 0;
+    while (i < WM_WIN_MAX) {
+        if (wx.w.win[i].used == 1 && wx.w.win[i].client == c) { return i; }
+        i = i + 1;
+    }
+    return WM_NONE;
+}
+
+// 1 if domain kttop on the disk holds exactly `want` ("" none).
+fn tp_disk(want: *u8) -> u32 {
+    let t: settings_top;
+    settings_top_read("kttop", &t);
+    if (want[0] == 0) { if (t.n == 0) { return 1; } return 0; }
+    if (t.n == 1 && streq(&t.app[0].id[0], want) == 1) { return 1; }
+    return 0;
+}
+
+// 8800: a real program, started by the server, is known as an app by its
+// program and its signer, as the kernel found them. The user's pin is
+// remembered for it on the disk; another client that is the same app is
+// told, and its windows open pinned, while one moved or signed by another
+// key is not the same app; let go, it is forgotten, on the disk too. And
+// the names are checked: a quote, a backslash, a control character or too
+// long a program is no app, a damaged document gives what it can, and the
+// oldest is put out for an eleventh.
+fn tp_remember(arg: u64) -> i32 {
+    let id: [148]u8;
+    // the names
+    if (settings_top_id(&id[0], 0x0123456789ABCDEF, "/a/b.xuex") != 0 || streq(&id[0], "0123456789abcdef /a/b.xuex") != 1) { return 8801; }
+    if (settings_top_id(&id[0], 1, "") != E_INVALID_ARGS || settings_top_id(&id[0], 1, "/a\"b") != E_INVALID_ARGS
+        || settings_top_id(&id[0], 1, "/a\\b") != E_INVALID_ARGS || settings_top_id(&id[0], 1, "/a\tb") != E_INVALID_ARGS) { return 8802; }
+    let long: [140]u8;
+    let k: u32 = 0;
+    while (k < 131) { long[k] = 97; k = k + 1; }
+    long[131] = 0;
+    if (settings_top_id(&id[0], 1, &long[0]) != E_INVALID_ARGS) { return 8803; }
+    long[130] = 0;
+    if (settings_top_id(&id[0], 1, &long[0]) != 0 || strlen(&id[0]) != 147) { return 8803; }
+    // a document with what is not a name in it: the names alone, once
+    let doc: *u8 = "on_top = [\"0000000000000001 /x\", 7, \"zz00000000000001 /y\", \"0000000000000001 /x\", \"0000000000000002 /z\"]\n";
+    let t: settings_top;
+    settings_top_parse(&t, doc, strlen(doc));
+    if (t.n != 2 || streq(&t.app[0].id[0], "0000000000000001 /x") != 1 || streq(&t.app[1].id[0], "0000000000000002 /z") != 1) { return 8804; }
+    // full: the oldest goes for a new one; set twice is no change
+    t.n = 0;
+    k = 0;
+    while (k < SETTINGS_TOP_MAX) {
+        settings_top_id(&id[0], k as u64, "/p");
+        if (settings_top_set(&t, &id[0], 1) != 1) { return 8805; }
+        k = k + 1;
+    }
+    settings_top_id(&id[0], 99, "/p");
+    if (settings_top_set(&t, &id[0], 1) != 1 || t.n != SETTINGS_TOP_MAX || settings_top_set(&t, &id[0], 1) != 0) { return 8806; }
+    settings_top_id(&id[0], 0, "/p");
+    if (settings_top_find(&t, &id[0]) != SETTINGS_TOP_MAX) { return 8806; }
+    settings_top_id(&id[0], 1, "/p");
+    if (settings_top_find(&t, &id[0]) != 0) { return 8806; }
+
+    // the real one
+    if (wx_up() != 0) { return 8807; }
+    dsv_top_load(&wx, "kttop");
+    wx.top.n = 0;
+    if (settings_top_save("kttop", &wx.top) != 0) { wx_down(); return 8807; }
+    let c: i32 = wx_start("aa0000", 0 as *u8);
+    if (c < 0) { wx_down(); return 8808; }
+    let cu: u32 = c as u32;
+    let rc: i32 = 0;
+    if (wx_shown(1) == 0) { rc = 8809; }
+    let a: u32 = tp_win_of(cu);
+    let pi: process_info;
+    let oi: object_info_args;
+    memzero((&oi) as *u8, sizeof oi);
+    oi.handle = wx.proc[cu]; oi.topic = OBJINFO_PROCESS; oi.buf = (&pi) as u64; oi.cap = sizeof pi;
+    let want: [148]u8;
+    if (rc == 0 && (a == WM_NONE || object_info(&oi) < 0)) { rc = 8810; }
+    if (rc == 0 && settings_top_id(&want[0], pi.signer, "/Shared/Programs/wdemo.xuex") != 0) { rc = 8810; }
+    // known, and not kept on top yet
+    if (rc == 0 && (wx.w.client[cu].remember != 1 || wx.w.client[cu].top != 0 || wx.w.win[a].pinned != 0)) { rc = 8811; }
+    // the user pins it: remembered, on the disk
+    if (rc == 0) {
+        wm_pin(&wx.w, a, 1);
+        dsv_settle(&wx);
+        if (wx.top.n != 1 || streq(&wx.top.app[0].id[0], &want[0]) != 1 || wx.w.client[cu].top != 1) { rc = 8812; }
+        else if (tp_disk(&want[0]) == 0) { rc = 8813; }
+    }
+    // read back as a server starting would: the same app opens pinned; one
+    // moved, or signed by another key, does not
+    let same: u32 = WM_NONE;
+    if (rc == 0) {
+        wx.top.n = 0;
+        dsv_top_load(&wx, "kttop");
+        let d: u32 = wm_client_new(&wx.w);
+        let e: u32 = wm_client_new(&wx.w);
+        let f: u32 = wm_client_new(&wx.w);
+        dsv_identify(&wx, d, "/Shared/Programs/wdemo.xuex", pi.signer);
+        dsv_identify(&wx, e, "/Shared/Programs/wdemo.xuex", pi.signer ^ 1);
+        dsv_identify(&wx, f, "/Shared/Programs/wdemo2.xuex", pi.signer);
+        same = wx_window(d, 40, 30, 0, 0xFF0000FF);
+        let other: u32 = wx_window(e, 40, 30, 0, 0xFF0000FF);
+        let moved: u32 = wx_window(f, 40, 30, 0, 0xFF0000FF);
+        if (same == WM_NONE || other == WM_NONE || moved == WM_NONE) { rc = 8814; }
+        else if (wx.w.win[same].pinned != 1 || wx.w.win[other].pinned != 0 || wx.w.win[moved].pinned != 0) { rc = 8815; }
+    }
+    // the same app's other window let go: forgotten, the real one told, the disk too
+    if (rc == 0) {
+        wm_pin(&wx.w, same, 0);
+        dsv_settle(&wx);
+        if (wx.top.n != 0 || wx.w.client[cu].top != 0) { rc = 8816; }
+        else if (tp_disk("") == 0) { rc = 8817; }
+        // its own window is the user's to let go: still pinned
+        else if (wx.w.win[a].pinned != 1) { rc = 8818; }
+    }
+    wx_down();
+    return rc;
+}
+
+// 8820: "Always on top" as a platform-signed app's own option
+// (DS_OP_ON_TOP), through the real protocol: refused to any other, for
+// its own window alone, on or off and nothing else. Not remembered for a
+// client the server does not know as an app.
+global tp_ep: i32;
+global tp_rc: i32;
+global tp_stage: i32;   // 1: the client asked as a publisher's; 2: it is the system's now; 3: done
+global tp_other: u32;
+global tp_win: win;
+
+fn tp_wait_stage(want: i32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (tp_stage != want && time_now_ms() - t0 < WX_WAIT_MS) { time_sleep_ms(1); }
+    if (tp_stage == want) { return 1; }
+    return 0;
+}
+
+fn tp_client_body() -> i32 {
+    let w: *win = &tp_win;
+    if (win_open(w, tp_ep, 40, 30, 0, "t") != 0) { return 1; }
+    if (win_on_top(w, 1) != E_ACCESS_DENIED || wx.w.win[w.id].pinned != 0) { return 2; }
+    tp_stage = 1;
+    if (tp_wait_stage(2) == 0) { return 3; }
+    if (win_on_top(w, 1) != 0 || wx.w.win[w.id].pinned != 1) { return 4; }
+    if (win_on_top(w, 0) != 0 || wx.w.win[w.id].pinned != 0) { return 5; }
+    if (win_on_top(w, 2) != E_INVALID_ARGS || wx.w.win[w.id].pinned != 0) { return 6; }
+    // another's window
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_ON_TOP; req.win = tp_other; req.flags = 1;
+    if (wx_call_raw(tp_ep, (&req) as *u8, sizeof req, 0 as *ipc_handle, 0, &rep) != E_INVALID_ARGS || wx.w.win[tp_other].pinned != 0) { return 7; }
+    return 0;
+}
+
+fn tp_client(arg: u64) -> i32 {
+    tp_rc = tp_client_body();
+    tp_stage = 3;
+    return 0;
+}
+
+fn tp_option(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 8820; }
+    let c: u32 = wm_client_new(&wx.w);
+    // the kernel's word sets what it may do
+    wm_client_signer(&wx.w, c, PROC_TRUST_PLATFORM, 1);
+    if (wx.w.client[c].trust != PROC_TRUST_PLATFORM) { wx_down(); return 8821; }
+    wm_client_signer(&wx.w, c, PROC_TRUST_PUBLISHER, 1);
+    if (wx.w.client[c].trust != PROC_TRUST_PUBLISHER) { wx_down(); return 8821; }
+    let o: u32 = wm_client_new(&wx.w);
+    tp_other = wx_window(o, 40, 30, 0, 0xFF00FF00);
+    if (tp_other == WM_NONE) { wx_down(); return 8822; }
+    tp_ep = ep_mint(wx.ep, (c + 1) as u64, HRIGHT_SEND);
+    if (tp_ep <= 0) { wx_down(); return 8823; }
+    tp_stage = 0;
+    tp_rc = 0 - 1;
+    let t: i32 = thread_spawn(tp_client, 0, 0);
+    if (t <= 0) { wx_down(); return 8824; }
+    let t0: u64 = time_now_ms();
+    while (tp_stage != 3 && time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (tp_stage == 1) {
+            wm_client_signer(&wx.w, c, PROC_TRUST_PLATFORM, 1);
+            tp_stage = 2;
+        }
+    }
+    let rc: i32 = 0;
+    if (tp_stage != 3) { rc = 8825; }
+    let tc: i32 = 0;
+    if (thread_join(t, time_deadline_ms(10000), &tc) != 0 && rc == 0) { rc = 8826; }
+    if (rc == 0 && tp_rc != 0) { rc = 8826 + tp_rc; }
+    // the system's own option is not remembered for a client not known as an app
+    if (rc == 0 && (wx.w.client[c].remember != 0 || wx.top.n != 0)) { rc = 8834; }
+    wx_down();
+    return rc;
+}
+
 // 8760: the taskbar, a real program, the whole way: started as the
 // session's, its panel stands on the screen's foot at the screen's width;
 // the gallery's button, clicked, minimises it, and clicked again brings it
@@ -4639,6 +4836,8 @@ fn all() -> void {
     test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);
     test_run("taskbar: the window list and activation", tb_list,                    30000);
     test_run("always on top: the stack, the key, the pin", tb_pin,                  30000);
+    test_run("always on top: remembered for the app",   tp_remember,                300000);
+    test_run("always on top: a system app's own option", tp_option,                 30000);
     test_run("taskbar: a button for each window",       tb_window,                  300000);
 }
 

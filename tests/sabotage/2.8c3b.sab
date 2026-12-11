@@ -1,0 +1,192 @@
+# 2.8c3b: always on top remembered per app, and a platform-signed app's own
+# option. The app's name and the apps setting (settings.xfxn settings_top_*),
+# the server knowing each client's app and saving what the user changed
+# (dserver.xfxn dsv_identify, dsv_top_settle), wm_pin recording it and a new
+# window opening pinned (wm.xfxn), and DS_OP_ON_TOP (dsv_on_top, the
+# client's trust in wm_client_signer). Tests: xtest.xfxn's tp_remember and
+# tp_option; one in taskbar_tests.xfxn's tb_pin. Sabotages in one test
+# boot alone.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[signer-not-named]
+# an app's name leaves out its signer: every signer's copy is one app
+expect = x: always on top: remembered for the app @ step 8801
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+        let d: u32 = ((signer >> (60 - 4 * k)) & 15) as u32;
+===
+        let d: u32 = ((0 >> (60 - 4 * k)) & 15) as u32;
+>>>
+
+[quote-named]
+# a program with a quote in it is a name, which the document cannot hold
+expect = x: always on top: remembered for the app @ step 8802
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+        if (c < 32 || c == 34 || c == 92 || c == 127) { return E_INVALID_ARGS; }
+===
+        if (c < 32 || c == 92 || c == 127) { return E_INVALID_ARGS; }
+>>>
+
+[parse-takes-any]
+# a string in the document that is not a name is taken as one
+expect = x: always on top: remembered for the app @ step 8804
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+                if (settings_top_id(&again[0], sig, &s[17]) == 0 && streq(&again[0], &s[0]) == 1
+===
+                if (settings_top_id(&again[0], sig, &s[17]) == 0 && streq(&again[0], &again[0]) == 1
+>>>
+
+[parse-twice]
+# a name the document holds twice is taken twice
+expect = x: always on top: remembered for the app @ step 8804
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+                    && settings_top_find(t, &s[0]) == SETTINGS_TOP_MAX) {
+===
+                    && settings_top_find(t, &s[0]) != 99) {
+>>>
+
+[not-identified]
+# a program the server starts is not known as an app
+expect = x: always on top: remembered for the app @ step 8811
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        dsv_identify(s, c, path, pi.signer);
+===
+        if (c == 99) { dsv_identify(s, c, path, pi.signer); }
+>>>
+
+[pin-not-recorded]
+# the user's pin is not passed on to be saved
+expect = x: always on top: remembered for the app @ step 8812
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        w.top_changes = w.top_changes + 1;
+===
+        w.top_changes = w.top_changes + 0;
+>>>
+
+[settle-skips-it]
+# the server never takes the window manager's changes
+expect = x: always on top: remembered for the app @ step 8812
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    dsv_list_settle(s);
+    dsv_top_settle(s);
+===
+    dsv_list_settle(s);
+>>>
+
+[not-saved]
+# remembered while the server runs, never written to the disk
+expect = x: always on top: remembered for the app @ step 8813
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (changed == 1 && s.top_name[0] != 0) { settings_top_save(&s.top_name[0], &s.top); }
+===
+    if (changed == 9 && s.top_name[0] != 0) { settings_top_save(&s.top_name[0], &s.top); }
+>>>
+
+[opens-unpinned]
+# an app kept on top opens its windows like any other
+expect = x: always on top: remembered for the app @ step 8815
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (wm_kind(win) == 0 && w.client[c].top == 1) { win.pinned = 1; }
+===
+    if (wm_kind(win) == 0 && w.client[c].top == 9) { win.pinned = 1; }
+>>>
+
+[let-go-kept]
+# let go, an app is still remembered
+expect = x: always on top: remembered for the app @ step 8816
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if (at == SETTINGS_TOP_MAX) { return 0; }
+    let i: u32 = at + 1;
+===
+    if (at != 99) { return 0; }
+    let i: u32 = at + 1;
+>>>
+
+[others-not-told]
+# the app's other running clients still think it is kept on top
+expect = x: always on top: remembered for the app @ step 8816
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+                    if (s.w.client[d].used == 1 && streq(&s.app[d].id[0], &s.app[c].id[0]) == 1) { s.w.client[d].top = cl.top; }
+===
+                    if (s.w.client[d].used == 9 && streq(&s.app[d].id[0], &s.app[c].id[0]) == 1) { s.w.client[d].top = cl.top; }
+>>>
+
+[unknown-remembered]
+# a client the server does not know as an app is kept on top anyway: its
+# next window opens pinned
+expect = x: always on top: the stack, the key, the pin @ step 8788
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (cl.remember == 1) {
+        cl.top = on;
+===
+    if (cl.remember <= 1) {
+        cl.top = on;
+>>>
+
+[trust-not-kept]
+# the kernel's word on the signer is not kept for what the client may do
+expect = x: always on top: a system app's own option @ step 8821
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    cl.trust = trust;
+===
+    cl.trust = 0;
+>>>
+
+[option-for-anyone]
+# any app may keep its window on top
+expect = x: always on top: a system app's own option @ step 8828
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+===
+    if (s.w.client[c].trust == 99) { return E_ACCESS_DENIED; }
+>>>
+
+[option-not-served]
+# the server does not answer the op
+expect = x: always on top: a system app's own option @ step 8828
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (req.op == DS_OP_ON_TOP && count == 0) { rep.status = dsv_on_top(s, c, req); }
+===
+        if (req.op == 99 && count == 0) { rep.status = dsv_on_top(s, c, req); }
+>>>
+
+[option-any-window]
+# an app may pin another's window
+expect = x: always on top: a system app's own option @ step 8833
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (wm_owns(&s.w, c, req.win) != 1) { return E_INVALID_ARGS; }
+    return wm_pin(&s.w, req.win, req.flags);
+===
+    return wm_pin(&s.w, req.win, req.flags);
+>>>
