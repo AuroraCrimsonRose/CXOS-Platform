@@ -299,6 +299,24 @@ button (Haiku's Deskbar), icons, a menu on the button, other workspaces'
 windows, keeping windows from under the panel, restarting a taskbar that
 ended.
 
+**Always on top** (2.8c3a). The stack has four layers (`wm_layer`):
+ordinary windows, the ones the user pinned always on top, the panel, then
+overlays; the system's own stand above the user's pinned windows, as
+roadmap 2.8c puts them. A window goes on top of its own layer when raised
+or opened (`wm_z_put`), so nothing ordinary covers a pinned one, and a new
+window opens beneath it, focused. Serenity keeps one list and moves its
+always-on-top windows back to the front after every raise
+(`WindowStack::move_always_on_top_windows_to_front`); a layer kept by the
+insertion does the same in one place. Only the user pins: Super+Ctrl+T
+(PowerToys' key) for the focused window, or the pin the server draws on
+every frame left of the close box (`WM_ZONE_PIN`), lit while it is pinned.
+No client can set it, unlike Serenity's `set_always_on_top` request. Let go,
+a window stays on top of the ordinary ones. Only an ordinary window is
+pinned (`wm_pin`); a pinned one is still minimised, activated and cycled
+like any other. Not yet: the frame's menu (there is no frame menu; the pin
+stands in for it), remembering it per app as a setting, and the built-in
+option for platform-signed apps (the Process Manager's).
+
 ## 7. Input and trusted UI
 
 - Input goes only to the focused window. Global hotkeys need a capability.

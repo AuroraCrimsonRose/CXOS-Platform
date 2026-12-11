@@ -232,3 +232,101 @@ fn tb_list(arg: u64) -> i32 {
     tx_down();
     return rc;
 }
+
+// Where window i is in the stack, bottom first, or WM_NONE.
+fn tx_pos(i: u32) -> u32 {
+    let k: u32 = 0;
+    while (k < tx.w.zn) {
+        if (tx.w.z[k] == i) { return k; }
+        k = k + 1;
+    }
+    return WM_NONE;
+}
+
+// The pin on window i's frame: its colour, and a press on it.
+fn tx_pin_col(i: u32) -> u32 {
+    let win: *wm_win = &tx.w.win[i];
+    return ds_pixel(&win.frame, wm_frame_w(win) - WM_EDGE - WM_CLOSE_W - WM_PIN_W / 2, WM_TITLE_H / 2);
+}
+fn tx_pin_click(i: u32) -> void {
+    let win: *wm_win = &tx.w.win[i];
+    let x: i32 = (win.x + wm_frame_w(win) - WM_EDGE - WM_CLOSE_W - WM_PIN_W / 2) as i32;
+    let y: i32 = (win.y + WM_TITLE_H / 2) as i32;
+    wm_pointer(&tx.w, x, y, 0);
+    wm_pointer(&tx.w, x, y, 1);
+    wm_pointer(&tx.w, x, y, 0);
+}
+
+// 8780: always on top (2.8c3a). A pinned window stays above ordinary ones
+// however they are raised or opened, below the panel; Super+Ctrl+T and the
+// pin on the frame set it and let it go, the frame shows it, and the client
+// is never told the key; a let-go window stays on top of the ordinary ones;
+// only an ordinary window is pinned; and a pinned one is still activated.
+fn tb_pin(arg: u64) -> i32 {
+    if (tx_up() != 0) { return 8780; }
+    let w: *wm = &tx.w;
+    let rc: i32 = 0;
+    let app: u32 = wm_client_new(w);
+    let bar: u32 = wm_client_new(w);
+    let a: u32 = tx_window(app, 60, 30, 0, "a");
+    let b: u32 = tx_window(app, 60, 30, 0, "b");
+    let p: u32 = tx_window(bar, 50, 20, WM_F_PANEL | WM_F_RESIZE, "p");
+    if (a == WM_NONE || b == WM_NONE || p == WM_NONE) { rc = 8781; }
+    if (rc == 0) {
+        wm_move(w, a, 0, 0);
+        wm_move(w, b, 100, 0);
+        if (tx_pin_col(a) != WM_COL_PIN_OFF) { rc = 8782; }
+    }
+    // pinned: above b, which was above it, and still below the panel
+    if (rc == 0 && wm_pin(w, a, 1) != 0) { rc = 8783; }
+    if (rc == 0 && (tx_pos(a) < tx_pos(b) || tx_pos(p) < tx_pos(a))) { rc = 8784; }
+    if (rc == 0 && tx_pin_col(a) != WM_COL_PIN_ON) { rc = 8785; }
+    // b raised, and a window opened: both stay under it, and the new one is focused
+    let c: u32 = WM_NONE;
+    if (rc == 0) {
+        wm_raise(w, b);
+        wm_focus_set(w, b);
+        if (tx_pos(a) < tx_pos(b)) { rc = 8786; }
+    }
+    if (rc == 0) {
+        c = tx_window(app, 60, 30, 0, "c");
+        if (c == WM_NONE) { rc = 8787; }
+        else {
+            wm_move(w, c, 200, 0);
+            if (tx_pos(a) < tx_pos(c) || w.focus != c) { rc = 8788; }
+        }
+    }
+    // Super+Ctrl+T pins the focused window, above the one pinned before it,
+    // and lets it go again, on top of the ordinary ones; the client hears nothing
+    if (rc == 0) {
+        tx_clear(app);
+        wm_key(w, KC_T, 0, KEYMOD_SUPER | KEYMOD_CTRL);
+        wm_key(w, KC_T, 0, KEYMOD_SUPER | KEYMOD_CTRL | KEYEV_RELEASE);
+        if (w.win[c].pinned != 1 || tx_pos(c) < tx_pos(a) || tx_pos(p) < tx_pos(c)) { rc = 8789; }
+    }
+    if (rc == 0) {
+        wm_key(w, KC_T, 0, KEYMOD_SUPER | KEYMOD_CTRL);
+        if (w.win[c].pinned != 0 || tx_pos(c) > tx_pos(a) || tx_pos(c) < tx_pos(b)) { rc = 8790; }
+        else if (tx_count(app, WM_EV_KEY) != 0) { rc = 8791; }
+    }
+    // the pin on b's frame: pressed, b is pinned; pressed again, let go
+    if (rc == 0) {
+        tx_pin_click(b);
+        if (w.win[b].pinned != 1 || tx_pos(b) < tx_pos(a) || tx_pin_col(b) != WM_COL_PIN_ON) { rc = 8792; }
+        else if (w.drag != WM_NONE) { rc = 8793; }
+    }
+    if (rc == 0) {
+        tx_pin_click(b);
+        if (w.win[b].pinned != 0 || tx_pos(b) > tx_pos(a) || tx_pin_col(b) != WM_COL_PIN_OFF) { rc = 8794; }
+    }
+    // only an ordinary window: not the panel
+    if (rc == 0 && (wm_pin(w, p, 1) != E_INVALID_ARGS || w.win[p].pinned != 0)) { rc = 8795; }
+    // the taskbar still activates a pinned window: minimised and brought back
+    if (rc == 0) {
+        wm_focus_set(w, a);
+        if (wm_activate(w, a) != 0 || w.win[a].min != 1) { rc = 8796; }
+        else if (wm_activate(w, a) != 0 || w.win[a].min != 0 || w.focus != a || w.win[a].pinned != 1) { rc = 8797; }
+    }
+    tx_down();
+    return rc;
+}

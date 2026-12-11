@@ -4638,6 +4638,7 @@ fn all() -> void {
     test_run("launcher: Super, a search, Enter",        ln_window,                  300000);
     test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);
     test_run("taskbar: the window list and activation", tb_list,                    30000);
+    test_run("always on top: the stack, the key, the pin", tb_pin,                  30000);
     test_run("taskbar: a button for each window",       tb_window,                  300000);
 }
 

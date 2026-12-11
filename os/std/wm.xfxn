@@ -38,6 +38,8 @@ const WM_DIM_MAX: u32 = 4096;       // a window's largest side
 const WM_TITLE_H: u32 = 20;
 const WM_EDGE: u32 = 2;
 const WM_CLOSE_W: u32 = 16;
+// 2.8c3a: the pin, left of the close box: always on top, on and off
+const WM_PIN_W: u32 = 16;
 // 2.8b2b: a resizable window's corner, inside its content, takes a press
 // as the start of a resize (Haiku's resize knob); so do its right and
 // bottom edges, one way each
@@ -62,6 +64,7 @@ const WM_KEY_MINIMISE: u32 = 0x05;  // Super+B (KC_B); Alt+Tab brings it back
 const WM_KEY_WORKSPACE: u32 = 0x1A; // Super+W: the next workspace
 const WM_KEY_SEND: u32 = 0x08;      // Super+E: this window to the next workspace
 const WM_KEY_MOTION: u32 = 0x15;    // Super+R: reduce motion, on and off
+const WM_KEY_PIN: u32 = 0x17;       // Super+Ctrl+T (KC_T, PowerToys' key): the focused window always on top, on and off
 
 // The clipboard (roadmap goal 7): text, held by the server. Written by the
 // focused window's client, and read by it only within WM_GESTURE_MS of its
@@ -145,6 +148,8 @@ const WM_COL_FOCUS: u32 = 0xFF2F5F9F;
 const WM_COL_IDLE: u32 = 0xFF4A5058;
 const WM_COL_HUNG: u32 = 0xFF8C8C8C;
 const WM_COL_CLOSE: u32 = 0xFFB83A3A;
+const WM_COL_PIN_ON: u32 = 0xFFE0B040;
+const WM_COL_PIN_OFF: u32 = 0xFF6A7480;
 const WM_COL_TEXT: u32 = 0xFFFFFFFF;
 
 // What a client is told (std/window.xfxn carries it).
@@ -208,6 +213,7 @@ struct wm_win {
     title: [32]u8,      // WM_TITLE_LEN
     ghost: u32,         // closed, and fading: nobody's, and takes no input
     min: u32,           // minimised
+    pinned: u32,        // always on top, the user's choice (2.8c3a)
     ws: u32,            // its workspace
     born: u32,          // the order windows were made in (w.births), for the taskbar (2.8c2b)
     head: u32,          // its layers (scene nodes), or SC_NONE
@@ -382,11 +388,18 @@ fn wm_paint_frame(w: *wm, i: u32) -> void {
     if (fw > WM_CLOSE_W + 2 * WM_EDGE) {
         ds_fill(&win.frame, fw - WM_EDGE - WM_CLOSE_W, WM_EDGE, WM_CLOSE_W, WM_TITLE_H - 2 * WM_EDGE, WM_COL_CLOSE);
     }
-    if (w.font != (0 as *ds_font) && fw > WM_CLOSE_W + 16) {
+    // the pin: the server's mark of always on top, drawn whether it is on or
+    // not, so it is also where the user sets it; no client draws the frame
+    if (fw > WM_CLOSE_W + WM_PIN_W + 2 * WM_EDGE) {
+        let pin: u32 = WM_COL_PIN_OFF;
+        if (win.pinned == 1) { pin = WM_COL_PIN_ON; }
+        ds_fill(&win.frame, fw - WM_EDGE - WM_CLOSE_W - WM_PIN_W + 3, WM_EDGE + 3, WM_PIN_W - 6, WM_TITLE_H - 2 * WM_EDGE - 6, pin);
+    }
+    if (w.font != (0 as *ds_font) && fw > WM_CLOSE_W + WM_PIN_W + 16) {
         // who signed it first and in its own colour: the title is the client's
         // own words, and however long they are they cannot push this away
         let cl: *wm_client = &w.client[win.client];
-        let room: u32 = fw - WM_CLOSE_W - 12;
+        let room: u32 = fw - WM_CLOSE_W - WM_PIN_W - 12;
         let used: u32 = (strlen(&cl.signer[0]) + 1) * w.font.width;
         ds_text(&win.frame, w.font, 6, 2, room, &cl.signer[0], cl.signer_col);
         if (room > used) { ds_text(&win.frame, w.font, 6 + used, 2, room - used, &win.title[0], WM_COL_TEXT); }
@@ -409,30 +422,40 @@ fn wm_overlay(win: *wm_win) -> u32 {
     return 0;
 }
 
-// Its place in the stack: 0 an ordinary window, 1 a panel, 2 an overlay.
+// What it is: 0 an ordinary window (pinned or not), 1 a panel, 2 an overlay.
 fn wm_kind(win: *wm_win) -> u32 {
     if (wm_overlay(win) == 1) { return 2; }
     return wm_panel(win);
 }
 
-// Window i on top of its own kind: panels are above ordinary windows, and
-// overlays above everything else.
+// Its layer in the stack (2.8c3a; roadmap 2.8c, "Always on top"): 0 an
+// ordinary window, 1 one the user pinned always on top, 2 a panel, 3 an
+// overlay. The system's own stand above the user's pinned windows.
+fn wm_layer(win: *wm_win) -> u32 {
+    if (wm_overlay(win) == 1) { return 3; }
+    if (wm_panel(win) == 1) { return 2; }
+    if (win.pinned == 1) { return 1; }
+    return 0;
+}
+
+// Window i on top of its own layer: pinned windows are above ordinary ones,
+// panels above both, and overlays above everything else.
 fn wm_z_put(w: *wm, i: u32) -> void {
     let at: u32 = w.zn;
-    let kind: u32 = wm_kind(&w.win[i]);
-    while (at > 0 && wm_kind(&w.win[w.z[at - 1]]) > kind) { at = at - 1; }
+    let layer: u32 = wm_layer(&w.win[i]);
+    while (at > 0 && wm_layer(&w.win[w.z[at - 1]]) > layer) { at = at - 1; }
     let k: u32 = w.zn;
     while (k > at) { w.z[k] = w.z[k - 1]; k = k - 1; }
     w.z[at] = i;
     w.zn = w.zn + 1;
 }
 
-// Is window i the top of its own kind already?
+// Is window i the top of its own layer already?
 fn wm_on_top(w: *wm, i: u32) -> u32 {
     let k: u32 = w.zn;
     while (k > 0) {
         k = k - 1;
-        if (wm_kind(&w.win[w.z[k]]) == wm_kind(&w.win[i])) {
+        if (wm_layer(&w.win[w.z[k]]) == wm_layer(&w.win[i])) {
             if (w.z[k] == i) { return 1; }
             return 0;
         }
@@ -583,6 +606,24 @@ fn wm_activate(w: *wm, i: u32) -> i32 {
     return 0;
 }
 
+// Always on top for window i, on or off (2.8c3a): the user's alone, from the
+// pin on its frame or Super+Ctrl+T, never a client's. Pinned, it is on top of
+// the pinned layer; let go, on top of the ordinary windows, so it stays where
+// the user is looking. 0, or E_INVALID_ARGS for one that is not an ordinary
+// window.
+fn wm_pin(w: *wm, i: u32, on: u32) -> i32 {
+    if (i >= WM_WIN_MAX) { return E_INVALID_ARGS; }
+    let win: *wm_win = &w.win[i];
+    if (win.used == 0 || win.ghost == 1 || wm_kind(win) != 0 || on > 1) { return E_INVALID_ARGS; }
+    if (win.pinned == on) { return 0; }
+    win.pinned = on;
+    wm_z_remove(w, i);
+    wm_z_put(w, i);
+    wm_restack(w);
+    wm_paint_frame(w, i);
+    return 0;
+}
+
 // ---- input ----
 
 // A key that is the system's: 1, and it is done (on a press); 0 for a client.
@@ -608,6 +649,10 @@ fn wm_system_key(w: *wm, code: u32, mods: u32) -> u32 {
     }
     if (held == (KEYMOD_SUPER | KEYMOD_CTRL) && (code == KC_ENTER || code == KC_KP_ENTER)) {
         if (press == 1) { w.reader_asked = w.reader_asked + 1; }
+        return 1;
+    }
+    if (held == (KEYMOD_SUPER | KEYMOD_CTRL) && code == WM_KEY_PIN) {
+        if (press == 1 && w.focus != WM_NONE) { wm_pin(w, w.focus, 1 - w.win[w.focus].pinned); }
         return 1;
     }
     if ((held & KEYMOD_SUPER) != 0) {
@@ -664,6 +709,7 @@ const WM_ZONE_TITLE: u32 = 2;
 const WM_ZONE_CLOSE: u32 = 3;
 const WM_ZONE_EDGE: u32 = 4;
 const WM_ZONE_GRIP: u32 = 5;        // a resizable window's corner (2.8b2b)
+const WM_ZONE_PIN: u32 = 6;         // the pin: always on top (2.8c3a)
 
 fn wm_zone(win: *wm_win, x: u32, y: u32) -> u32 {
     let fw: u32 = wm_frame_w(win);
@@ -678,6 +724,7 @@ fn wm_zone(win: *wm_win, x: u32, y: u32) -> u32 {
         return WM_ZONE_EDGE;
     }
     if (fw > WM_CLOSE_W + 2 * WM_EDGE && fx >= fw - WM_EDGE - WM_CLOSE_W && fx < fw - WM_EDGE) { return WM_ZONE_CLOSE; }
+    if (fw > WM_CLOSE_W + WM_PIN_W + 2 * WM_EDGE && fx >= fw - WM_EDGE - WM_CLOSE_W - WM_PIN_W && fx < fw - WM_EDGE - WM_CLOSE_W) { return WM_ZONE_PIN; }
     return WM_ZONE_TITLE;
 }
 
@@ -866,6 +913,7 @@ fn wm_pointer(w: *wm, x: i32, y: i32, buttons: u32) -> void {
         wm_raise(w, top);
         wm_focus_set(w, top);
         if (zone == WM_ZONE_CLOSE) { wm_request_close(w, top); return; }
+        if (zone == WM_ZONE_PIN) { wm_pin(w, top, 1 - w.win[top].pinned); return; }
         if (axes != 0) {
             w.sizing = top;
             w.size_axes = axes;

@@ -1706,6 +1706,12 @@ language work in `language/CX_X_PLAN.md`.
      brought back and focused) (`system/CX_DISPLAY.md` §6). Left for later:
      grouping by app, icons, a button's menu, other workspaces, a work
      area kept clear of the panel.
+     **c3a done** (2026-12-10) always on top, the stacking: a layer for
+     the user's pinned windows between the ordinary ones and the panel
+     (`wm_layer`), set by Super+Ctrl+T or the pin the server draws on the
+     frame, never by a client (`system/CX_DISPLAY.md` §6). Left for c3b:
+     remembered per app, the built-in option for platform-signed apps;
+     the frame's menu waits for a frame menu.
      **The desktop** (Aurora, 2026-11-11): a launcher opened by Super that
      searches first (apps, files, settings and every app's registered
      commands, so it is also the system command palette), with pinned apps

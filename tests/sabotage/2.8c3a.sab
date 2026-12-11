@@ -1,0 +1,98 @@
+# 2.8c3a: always on top. The pinned layer (wm.xfxn wm_layer, wm_z_put),
+# setting it (wm_pin, Super+Ctrl+T in wm_system_key, the pin's zone and
+# press in wm_zone and wm_pointer) and the pin drawn on the frame
+# (wm_paint_frame). Test: taskbar_tests.xfxn's tb_pin. Every sabotage is in
+# that one test, so each boots alone.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[pinned-not-layered]
+# a pinned window is in the ordinary layer: pinned, it is on top of them,
+# but the next window raised covers it
+expect = x: always on top: the stack, the key, the pin @ step 8786
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (win.pinned == 1) { return 1; }
+===
+    if (win.pinned == 9) { return 1; }
+>>>
+
+[panel-with-pinned]
+# the panel shares the pinned windows' layer, so a window pinned after it
+# stands over it
+expect = x: always on top: the stack, the key, the pin @ step 8784
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (wm_panel(win) == 1) { return 2; }
+===
+    if (wm_panel(win) == 1) { return 1; }
+>>>
+
+[pin-not-restacked]
+# pinning marks the window but leaves it where it was in the stack
+expect = x: always on top: the stack, the key, the pin @ step 8784
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    win.pinned = on;
+    wm_z_remove(w, i);
+    wm_z_put(w, i);
+===
+    win.pinned = on;
+>>>
+
+[pin-not-drawn]
+# the frame's pin looks the same pinned or not
+expect = x: always on top: the stack, the key, the pin @ step 8785
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (win.pinned == 1) { pin = WM_COL_PIN_ON; }
+===
+        if (win.pinned == 9) { pin = WM_COL_PIN_ON; }
+>>>
+
+[key-unbound]
+# Super+Ctrl+T does nothing (U is bound instead)
+expect = x: always on top: the stack, the key, the pin @ step 8789
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+const WM_KEY_PIN: u32 = 0x17;
+===
+const WM_KEY_PIN: u32 = 0x18;
+>>>
+
+[key-only-pins]
+# Super+Ctrl+T pins but never lets go
+expect = x: always on top: the stack, the key, the pin @ step 8790
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+wm_pin(w, w.focus, 1 - w.win[w.focus].pinned); }
+===
+wm_pin(w, w.focus, 1); }
+>>>
+
+[pin-is-title]
+# the pin is part of the title: a press there starts a drag
+expect = x: always on top: the stack, the key, the pin @ step 8792
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+fx < fw - WM_EDGE - WM_CLOSE_W) { return WM_ZONE_PIN; }
+===
+fx < fw - WM_EDGE - WM_CLOSE_W) { return WM_ZONE_TITLE; }
+>>>
+
+[panel-pinnable]
+# any window may be pinned, the panel too
+expect = x: always on top: the stack, the key, the pin @ step 8795
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (win.used == 0 || win.ghost == 1 || wm_kind(win) != 0 || on > 1) { return E_INVALID_ARGS; }
+===
+    if (win.used == 0 || win.ghost == 1 || on > 1) { return E_INVALID_ARGS; }
+>>>
