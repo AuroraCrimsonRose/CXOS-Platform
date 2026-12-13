@@ -543,7 +543,7 @@ fn _start() -> void {
     if (sg_build() != 0) { exit(3); }
     if (counting == 1) { exit((sg_ui.cmd_n - base) as i32); }
     if (open[0] != 0) { sg_run(&open[0]); }
-    // resizable, so a new scale can make it larger (tk_win_relook), as the user may
+    // resizable by the user too (a new scale resizes it either way: tk_win_relook)
     if (tk_win_open(&sg_win, &sg_ui, ep, "Settings", WM_F_RESIZE) != 0) { exit(4); }
     sg_show(sg_cur);    // the title, now there is a window to give it to
     if (sg_pending[0] != 0) { sg_option(&sg_pending[0]); sg_pending[0] = 0; }

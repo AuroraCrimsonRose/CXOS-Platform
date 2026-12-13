@@ -112,7 +112,7 @@ count of its changes (2.8c5b1). displayd fills it from
 command shows the face and scale and changes them for displayd's next
 start. Settings' Appearance page changes the scale and the look at once,
 in every window (2.8c5b1, `CX_DISPLAY.md` §6): the toolkit takes
-`WM_EV_LOOK` itself (`tk_win_relook`), keeping a resizable window's size in logical
+`WM_EV_LOOK` itself (`tk_win_relook`), keeping every window's size in logical
 units, and a window opens in the look the page says.
 
 **2.8a′5b, as built (2026-12-09): icons.** A `TK_ICON` widget shows a

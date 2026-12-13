@@ -1374,7 +1374,8 @@ fn w_resize(arg: u64) -> i32 {
     wx_draw();
     if (wx_at(30, 50) != 0x0000CC || wx_at(26 + 139, 44 + 79) != 0x0000CC) { return 7922; }
     if (wx_at(26 + 144, 44 + 84) != WX_DESK) { return 7923; }   // and no further than its frame
-    // a window not made resizable is not resized, by the pointer or the call
+    // a window not made resizable: the user's drag does not resize it, its
+    // client may (Aurora, 2026-12-13), held to the same least size
     let cb: u32 = wm_client_new(&wx.w);
     let b: u32 = wx_window(cb, 100, 60, 0, 0xFF00BB00);     // at (52,52)
     if (b == WM_NONE) { return 7924; }
@@ -1383,9 +1384,12 @@ fn w_resize(arg: u64) -> i32 {
     wm_pointer(&wx.w, 153, 131, 1);
     if (wx.w.sizing != WM_NONE) { return 7925; }
     wm_pointer(&wx.w, 153, 131, 0);
-    if (ds_surface_new(&t0, 120, 80) != 0 || ds_surface_new(&t1, 120, 80) != 0) { return 7926; }
-    if (wm_resize(&wx.w, b, 120, 80, &t0, &t1) != E_INVALID_ARGS) { return 7927; }
+    if (ds_surface_new(&t0, 63, 80) != 0 || ds_surface_new(&t1, 63, 80) != 0) { return 7926; }
+    if (wm_resize(&wx.w, b, 63, 80, &t0, &t1) != E_INVALID_ARGS) { return 7929; }
     ds_surface_free(&t0); ds_surface_free(&t1);
+    if (ds_surface_new(&t0, 120, 80) != 0 || ds_surface_new(&t1, 120, 80) != 0) { return 7926; }
+    if (wm_resize(&wx.w, b, 120, 80, &t0, &t1) != 0) { return 7927; }
+    if (wx.w.win[b].w != 120 || wx.w.win[b].h != 80) { return 7930; }
     wx_down();
     return 0;
 }
@@ -1466,10 +1470,11 @@ fn wx_rs_body() -> i32 {
     if (w.width != 120 || w.height != 50 || w.s.width != 120 || w.s.height != 50) { return 9; }
     ds_fill(&w.s, 0, 0, 120, 50, 0xFF00C0C0);
     if (win_commit(w) != 0) { return 10; }
-    // a window opened without the flag is not resized
+    // a window opened without the flag: its client may resize it all the
+    // same (the flag is the user's grip, Aurora 2026-12-13)
     if (win_open(&wx_rs_o, wx_rs_ep, 80, 40, 0, "o") != 0) { return 11; }
-    if (win_resize(&wx_rs_o, 100, 50) != E_INVALID_ARGS) { return 12; }
-    if (wx_rs_o.width != 80) { return 13; }
+    if (win_resize(&wx_rs_o, 100, 50) != 0) { return 12; }
+    if (wx_rs_o.width != 100 || wx_rs_o.s.width != 100) { return 13; }
     return 0;
 }
 
@@ -1498,6 +1503,7 @@ fn w_resize_ipc(arg: u64) -> i32 {
     // the server has the new size, and shows what was committed in it
     let win: *wm_win = &wx.w.win[wx_rs_win.id];
     if (win.w != 120 || win.h != 50) { return 7990; }
+    if (wx.w.win[wx_rs_o.id].w != 100 || wx.w.win[wx_rs_o.id].h != 50) { return 7992; }
     wx_draw();
     let cx: u32 = win.x + WM_EDGE;
     let cy: u32 = win.y + WM_TITLE_H;

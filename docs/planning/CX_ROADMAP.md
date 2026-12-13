@@ -1859,13 +1859,13 @@ language work in `language/CX_X_PLAN.md`.
      its size in logical units) and opens new windows in it
      (`system/CX_DISPLAY.md` §6). Left: the server's frames and title bars
      keep their own colours and size; the face is still the shell's `ui`,
-     from the server's next start; a window not opened resizable keeps
-     its pixels at a new scale (the server refuses a client's own resize of
-     it, 2.8b2b: for Aurora to decide), so Settings opens resizable; a new
+     from the server's next start; a window not opened resizable kept
+     its pixels at a new scale (the server refused a client's own resize of
+     it, 2.8b2b; no longer, below), so Settings opens resizable; a new
      scale lays out and draws Settings again in 25 to 50 s guest under
      -icount; the terminal's margins stay those of
      the scale it started at.
-**Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip); Revert and Defaults are buttons, not commands; the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite.
+**Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands; the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite.
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),
      after the toolkit, its first user. What 2.4-2.5 built, for anyone: windows,

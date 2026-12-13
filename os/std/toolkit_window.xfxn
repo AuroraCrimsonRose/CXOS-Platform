@@ -99,7 +99,7 @@ fn tk_look_set(ui: *tk_ui, look: u32) -> void {
 }
 
 // The look the server says now (WM_EV_LOOK, 2.8c5b1) taken: dark and
-// contrast; and a new scale, a window opened WM_F_RESIZE kept its size in
+// contrast; and a new scale, the window kept its size in
 // logical units
 // (never less than its tree asks for, and a side that was what it asked
 // stays so; a panel keeps the width the server
@@ -135,9 +135,9 @@ fn tk_win_relook(tw: *tk_win) -> i32 {
     if ((tw.flags & WM_F_PANEL) != 0) { w = ow; }
     if (w == 0) { w = 1; }
     if (h == 0) { h = 1; }
-    // a window not opened resizable keeps its pixels (the server refuses
-    // any other size, 2.8b2b): laid out again in them, at the new scale
-    if (tw.open == 0 || (tw.flags & WM_F_RESIZE) == 0) { return tk_size(tw.ui, ow, oh); }
+    // resizable by the user or not: WM_F_RESIZE is the user's grip, and
+    // the client may always resize its own window (Aurora, 2026-12-13)
+    if (tw.open == 0) { return tk_size(tw.ui, w, h); }
     return tk_win_resize(tw, w, h);
 }
 
@@ -281,8 +281,8 @@ fn tk_win_open(tw: *tk_win, ui: *tk_ui, ep: i32, title: *u8, flags: u32) -> i32 
     return tk_win_flush(tw);
 }
 
-// The window and the ui become w x h device pixels (2.8b2b: a window opened
-// with WM_F_RESIZE, answering WM_EV_RESIZE): 0, or an error. A size the
+// The window and the ui become w x h device pixels (2.8b2b: answering
+// WM_EV_RESIZE, or of the client's own accord): 0, or an error. A size the
 // server refuses leaves the window as it was. Everything is drawn again.
 fn tk_win_resize(tw: *tk_win, w: u32, h: u32) -> i32 {
     let ow: u32 = tw.ui.canvas.width;

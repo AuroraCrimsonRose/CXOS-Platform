@@ -111,7 +111,7 @@ struct ds_lprops {
 
 const WM_F_ALPHA: u32 = 1;          // the client's pixels carry alpha
 const WM_F_OVERLAY: u32 = 2;        // above every ordinary window; takes no input
-const WM_F_RESIZE: u32 = 4;         // the user may resize it: it answers WM_EV_RESIZE (2.8b2b)
+const WM_F_RESIZE: u32 = 4;         // the user may resize it: it answers WM_EV_RESIZE (2.8b2b); its client may regardless
 // The system's strip along the screen's foot (2.8c2b, the taskbar's; the
 // server gives it to nobody else): no frame, the screen's width (asked of
 // it by WM_EV_RESIZE, so open it WM_F_RESIZE too), on every workspace,
@@ -1325,14 +1325,16 @@ fn wm_window_reap(w: *wm, i: u32) -> void {
 }
 
 // Window i's content becomes width x height, in the client's two new
-// buffers s0 and s1 (2.8b2b): 0, E_INVALID_ARGS (not resizable, or a size
-// it may not be), or the error making its frame. The old buffers, their
+// buffers s0 and s1 (2.8b2b): 0, E_INVALID_ARGS (a size it may not be), or
+// the error making its frame. WM_F_RESIZE is the user's grip alone: its
+// client may resize a window opened without it (Aurora, 2026-12-13), as a
+// new scale asks of every window. The old buffers, their
 // leases and the frame go; nothing is shown in it until it commits, and
 // what it had committed and not yet been told of is still told of
 // (want_frame), so a client waiting for that frame is not left waiting.
 fn wm_resize(w: *wm, i: u32, width: u32, height: u32, s0: *ds_surface, s1: *ds_surface) -> i32 {
     let win: *wm_win = &w.win[i];
-    if (win.used == 0 || win.ghost == 1 || (win.flags & WM_F_RESIZE) == 0) { return E_INVALID_ARGS; }
+    if (win.used == 0 || win.ghost == 1) { return E_INVALID_ARGS; }
     // a panel has no close box or title to keep room for: any size
     let minw: u32 = WM_SIZE_MIN_W;
     let minh: u32 = WM_SIZE_MIN_H;

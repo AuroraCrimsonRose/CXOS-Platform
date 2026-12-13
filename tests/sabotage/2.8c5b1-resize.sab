@@ -1,0 +1,50 @@
+# After 2.8c5b1 (Aurora, 2026-12-13): WM_F_RESIZE is the user's grip alone.
+# A client may resize its own window opened without it (std/wm.xfxn
+# wm_resize), held to the same sizes; the drag still is not offered
+# (2.8b2b1.sab pointer-flag-ignored, 7925). Replaces 2.8b2b1.sab's
+# resize-flag-ignored, whose subject (the refusal) is gone: the rule it
+# protected is now "the client may", seen to fail here.
+# Tests: xtest.xfxn's w_resize (7927, 7929, 7930) and w_resize_ipc (7987,
+# 7988, 7992).
+# Not covered: tk_win_relook resizing a window not opened WM_F_RESIZE at a
+# new scale (std/toolkit_window.xfxn); no x test relooks such a window.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[client-refused]
+# the old rule back: the client may not resize a window not made resizable
+expect = x: windows: a corner or an edge resizes @ step 7927
+expect = x: windows: resized through the protocol @ step 7987
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (win.used == 0 || win.ghost == 1) { return E_INVALID_ARGS; }
+    // a panel has no close
+===
+    if (win.used == 0 || win.ghost == 1 || (win.flags & WM_F_RESIZE) == 0) { return E_INVALID_ARGS; }
+    // a panel has no close
+>>>
+
+[client-any-size]
+# a window not made resizable is held to no least size
+expect = x: windows: a corner or an edge resizes @ step 7929
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (wm_panel(win) == 1) { minw = 1; minh = 1; }
+===
+    if (wm_panel(win) == 1 || (win.flags & WM_F_RESIZE) == 0) { minw = 1; minh = 1; }
+>>>
+
+[client-size-unkept]
+# the new size taken for a resizable window alone
+expect = x: windows: a corner or an edge resizes @ step 7930
+expect = x: windows: resized through the protocol @ step 7992
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    win.w = width; win.h = height;
+    win.buf[0] = *s0;
+===
+    if ((win.flags & WM_F_RESIZE) != 0) { win.w = width; win.h = height; }
+    win.buf[0] = *s0;
+>>>

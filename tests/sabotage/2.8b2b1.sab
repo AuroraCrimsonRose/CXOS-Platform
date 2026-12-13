@@ -110,16 +110,8 @@ edit = os/std/wm.xfxn
     if (zone == WM_ZONE_CONTENT && x - win.x + WM_GRIP >= wm_frame_w(win) && y - win.y + WM_GRIP >= wm_frame_h(win)) { return 3; }
 >>>
 
-[resize-flag-ignored]
-# wm_resize resizes a window not made resizable
-expect = x: windows: a corner or an edge resizes @ step 7927
-narrow = yes
-edit = os/std/wm.xfxn
-<<<
-    if (win.used == 0 || win.ghost == 1 || (win.flags & WM_F_RESIZE) == 0) { return E_INVALID_ARGS; }
-===
-    if (win.used == 0 || win.ghost == 1) { return E_INVALID_ARGS; }
->>>
+# resize-flag-ignored went after 2.8c5b1: a client may now resize its own
+# window not made resizable; 2.8c5b1-resize.sab's client-refused replaces it.
 
 # ---- frames (dserver.xfxn) ----
 

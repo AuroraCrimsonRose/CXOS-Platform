@@ -376,7 +376,7 @@ fn win_commit_rects(w: *win, rects: *ds_rect, n: u32) -> i32 {
 fn win_commit(w: *win) -> i32 { return win_commit_rects(w, 0 as *ds_rect, 0); }
 
 // The window's content becomes width x height (2.8b2b): what a window opened
-// with WM_F_RESIZE does with a WM_EV_RESIZE. Two new buffers go to the
+// with WM_F_RESIZE does with a WM_EV_RESIZE, and any window may ask. Two new buffers go to the
 // server and the old ones are let go; w.s is the new back buffer, blank,
 // and nothing shows until the next commit. 0, or an error, and the window
 // is as it was.

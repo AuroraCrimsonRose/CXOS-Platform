@@ -182,8 +182,8 @@ replaced by the newer one, so a long drag queues one event. The client
 answers with `DS_OP_WINDOW_SIZE` and two new buffers of that size
 (`win_resize`). The server then lets the old buffers and their leases go,
 and shows nothing in the window until the client's next commit. A client
-may also ask for a size of its own accord. A window without the flag is
-never resized. The server composes at most one frame per `DSV_FRAME_MS`
+may also ask for a size of its own accord, whatever the flag says: the
+flag is the user's grip alone (Aurora, 2026-12-13). The server composes at most one frame per `DSV_FRAME_MS`
 (16 ms). Damage that arrives sooner waits for its frame, and the loop
 wakes when that frame is due. Before this, every batch of input composed,
 and a drag redrew its window several times a frame. Gaps: the grip is not
@@ -417,9 +417,8 @@ writes it into the page every client maps read-only (`WIN_UI_SLOT`:
 version 2, the scale, the look, a count of changes) and tells every
 client `WM_EV_LOOK`, one waiting at most. The toolkit takes it in
 `tk_win_next` (`tk_win_relook`): dark and contrast at once, and a new
-scale with a resizable window kept its size in logical units (never less than
-its tree asks; a panel keeps its width; one not opened `WM_F_RESIZE`
-keeps its pixels, as the server holds it to; Settings opens resizable),
+scale with every window kept its size in logical units (never less than
+its tree asks; a panel keeps its width; resizable by the user or not),
 then hands the app `TK_EV_LOOK`
 (the terminal counts its cells again). A window opens in the look the page
 says (`tk_win_open`; an app may force its own after, as the gallery's
