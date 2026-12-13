@@ -51,6 +51,17 @@ uint64_t arch_tls_base_current(void);
 int arch_cpu_has_random(void);
 int arch_cpu_random(uint64_t *v);
 
+/* What the processor says it is, for SYS_SYSTEM_QUERY (2.8c5a2b): its
+   vendor's name and its brand string, NUL-terminated and cut to fit, each
+   empty when it gives none (the brand's leading spaces dropped), and its
+   family, model and stepping as it reports them. */
+struct arch_cpu_id {
+    char     vendor[16];
+    char     name[48];
+    uint32_t family, model, stepping;
+};
+void arch_cpu_identity(struct arch_cpu_id *out);
+
 /* Switch threads: save the running thread's callee-saved state on its own
    stack and its stack pointer in *old_sp, then resume the thread whose saved
    stack pointer is new_sp. Returns when something switches back. */

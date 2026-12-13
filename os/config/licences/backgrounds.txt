@@ -1,0 +1,17 @@
+The desktop backgrounds
+
+/System/Backgrounds/1.qoi to 5.qoi are five photographs from
+free-images.com, which states of every image it offers that it is in the
+public domain or under Creative Commons CC0 1.0 Universal (CC0-1.0). The
+page each one came from was not recorded.
+
+  1  mountain_dawn.jpg
+  2  facets.jpg
+  3  paper_fan_dark.jpg
+  4  paper_fan.jpg
+  5  light_trails.jpg
+
+They were renamed and their metadata removed (EXIF, XMP, IPTC); the image
+data is as downloaded, converted to QOI for the system. Neither the public
+domain nor CC0 asks for this notice; it is here so that what the system
+carries says where it came from.

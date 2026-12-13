@@ -1833,6 +1833,17 @@ language work in `language/CX_X_PLAN.md`.
      (needs a call for the CPU, memory and versions; none exists), "copy
      system info", and the licences under `/System/Licenses/` with an index
      held to `THIRD-PARTY-NOTICES.md`.
+     **c5a2b done** (2026-12-12): About shows the release and its name,
+     the kernel and its ABI, the processor, how many run and the memory,
+     from a new call (`SYS_SYSTEM_QUERY`, no grant; ABI 43), and every
+     part written by others with its licence; "Copy system info" copies
+     the facts in one fixed form (a command the launcher finds). Every
+     licence's text ships in `/System/Licenses/` beside `index.tsv`, both
+     staged from `os/config/licences.tsv`, which a DevKit test holds to
+     `THIRD-PARTY-NOTICES.md`. The photographs ship with a notice of ours
+     (neither the public domain nor CC0 asks one). Left: the texts are
+     listed, not shown (no viewer yet); the page does not scroll, so a
+     short window clips its foot.
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),
      after the toolkit, its first user. What 2.4-2.5 built, for anyone: windows,

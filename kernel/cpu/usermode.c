@@ -55,6 +55,9 @@
 #include "netif.h"
 #include "timer.h"
 #include "platform/platform.h"
+#include "percpu.h"           /* cpu_count, for SYS_SYSTEM_QUERY */
+#include "arch/cpu.h"         /* arch_cpu_identity */
+#include "cxk_version.h"      /* CXK_VERSION_STR, CXOS_VERSION_STR, CXOS_RELEASE_NAME (generated) */
 #include "datetime.h"
 
 
@@ -361,6 +364,40 @@ int syscall_process_self(void) {
     if (!p) return E_BAD_HANDLE;
     int32_t h = htab_install(thread_htab(thread_current_id()), &p->hdr, HRIGHT_INSPECT, 0);
     return h;   /* HTAB_E_* are the E_* of the same names */
+}
+
+/* What this computer and its system are (SYS_SYSTEM_QUERY, 2.8c5a2b): no
+   grant, since nothing in it is anyone's. Built whole in kernel memory and
+   copied out once, so a bad address leaves the caller's memory as it was. */
+static void sysinfo_text(char *dst, unsigned cap, const char *src) {
+    unsigned n = 0;
+    for (; src[n] && n < cap - 1; n++) dst[n] = src[n];
+    for (; n < cap; n++) dst[n] = 0;
+}
+
+static void system_info_fill(struct system_info *si) {
+    struct arch_cpu_id id;
+    arch_cpu_identity(&id);
+    for (unsigned i = 0; i < sizeof *si; i++) ((uint8_t *)si)[i] = 0;
+    si->mem_total = (uint64_t)pmm_total_pages() * PAGE_SIZE;
+    si->mem_free = (uint64_t)pmm_free_count() * PAGE_SIZE;
+    si->abi_version = CXK_ABI_VERSION;
+    si->cpus = cpu_count();
+    si->cpu_family = id.family;
+    si->cpu_model = id.model;
+    si->cpu_stepping = id.stepping;
+    sysinfo_text(si->os_version, sizeof si->os_version, CXOS_VERSION_STR);
+    sysinfo_text(si->os_name, sizeof si->os_name, CXOS_RELEASE_NAME);
+    sysinfo_text(si->kernel_version, sizeof si->kernel_version, CXK_VERSION_STR);
+    sysinfo_text(si->cpu_vendor, sizeof si->cpu_vendor, id.vendor);
+    sysinfo_text(si->cpu_name, sizeof si->cpu_name, id.name);
+}
+
+int syscall_system_query(uint64_t usi) {
+    if (!user_ptr_writable(usi, sizeof(struct system_info))) return E_BAD_ADDRESS;
+    struct system_info si;
+    system_info_fill(&si);
+    return user_copy_out(usi, &si, sizeof si) == 0 ? E_OK : E_BAD_ADDRESS;
 }
 
 /* The gate is all the authority there is: the answer names no object, so
@@ -7808,6 +7845,75 @@ done:
     mine->signer = signer0;
     dh_close(e.tab, &h);
     dh_close(e.tab, &h2);
+    dh_end(&e);
+    return ok;
+}
+
+/* SYS_SYSTEM_QUERY (2.8c5a2b): with no grant, the kernel's own word on
+   what it is: the versions it was built as, the CPUs running, the memory
+   it manages; and a bad address refused with nothing written. 1 = pass. */
+static int sq_text_is(const char *got, unsigned cap, const char *want) {
+    unsigned n = 0;
+    while (want[n] && n < cap - 1) { if (got[n] != want[n]) return 0; n++; }
+    if (want[n]) return 0;                  /* longer than the field: never expected */
+    for (; n < cap; n++) if (got[n] != 0) return 0;   /* NUL to the end */
+    return 1;
+}
+
+int usermode_system_query_test(void) {
+    struct dh_env e;
+    if (!dh_begin(&e)) return 0;
+    struct system_info *si = (struct system_info *)ktest_umem(PT_INFO);
+    uint8_t *page = (uint8_t *)ktest_umem(TEST_CODE_VIRT);
+    struct arch_cpu_id id;
+    arch_cpu_identity(&id);
+    int step = 0, ok = 0;
+
+    /* 1: with no grant, an answer */
+    thread_set_caps(e.me, 0);
+    for (unsigned i = 0; i < sizeof *si; i++) ((uint8_t *)si)[i] = 0xA5;
+    step = 1; if (syscall_dispatch(SYS_SYSTEM_QUERY, PT_INFO, 0, 0, 0, 0) != E_OK) goto done;
+
+    /* 2: the versions this kernel was built as, from versions.json */
+    step = 2; if (si->abi_version != CXK_ABI_VERSION || si->reserved != 0
+                  || !sq_text_is(si->os_version, sizeof si->os_version, CXOS_VERSION_STR)
+                  || !sq_text_is(si->os_name, sizeof si->os_name, CXOS_RELEASE_NAME)
+                  || !sq_text_is(si->kernel_version, sizeof si->kernel_version, CXK_VERSION_STR)
+                  || si->os_version[0] == 0 || si->kernel_version[0] == 0) goto done;
+
+    /* 3: the processors: as many as run, as the CPU names itself */
+    step = 3; if (si->cpus != cpu_count() || si->cpus == 0
+                  || !sq_text_is(si->cpu_vendor, sizeof si->cpu_vendor, id.vendor)
+                  || !sq_text_is(si->cpu_name, sizeof si->cpu_name, id.name)
+                  || si->cpu_vendor[0] == 0 || si->cpu_name[0] == ' '
+                  || si->cpu_family != id.family || si->cpu_model != id.model
+                  || si->cpu_stepping != id.stepping) goto done;
+
+    /* 4: the memory it manages, and some of it free; then less free while
+       64 pages are held: at least half of them seen, the rest a margin for
+       whatever the other CPUs take or give back meanwhile */
+    step = 4; if (si->mem_total != (uint64_t)pmm_total_pages() * PAGE_SIZE
+                  || si->mem_free == 0 || si->mem_free > si->mem_total) goto done;
+    paddr_t held[64];
+    unsigned nheld = 0;
+    uint64_t before = si->mem_free;
+    while (nheld < 64 && (held[nheld] = pmm_alloc()) != 0) nheld++;
+    int rc = syscall_dispatch(SYS_SYSTEM_QUERY, PT_INFO, 0, 0, 0, 0);
+    uint64_t after = si->mem_free;
+    while (nheld > 0) pmm_free(held[--nheld]);
+    step = 5; if (rc != E_OK || after + 32u * PAGE_SIZE > before) goto done;
+
+    /* 6: past the page's end, or the kernel's own memory: refused, and the
+       caller's bytes left as they were */
+    unsigned tail = PAGE_SIZE - 16u;
+    for (unsigned i = tail; i < PAGE_SIZE; i++) page[i] = 0x5A;
+    step = 6; if (syscall_dispatch(SYS_SYSTEM_QUERY, TEST_CODE_VIRT + tail, 0, 0, 0, 0) != E_BAD_ADDRESS) goto done;
+    for (unsigned i = tail; i < PAGE_SIZE; i++) if (page[i] != 0x5A) goto done;
+    step = 7; if (syscall_dispatch(SYS_SYSTEM_QUERY, (uintptr_t)&id, 0, 0, 0, 0) != E_BAD_ADDRESS) goto done;
+    ok = 1;
+
+done:
+    if (!ok) klog_u32("KTEST", SEV_ERR, "system query test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
     dh_end(&e);
     return ok;
 }

@@ -389,6 +389,22 @@ that way, with a file the kernel's test loader puts in the vault for the X
 tests' run and takes out after (`st_security`; an image ships an empty
 vault).
 
+About (2.8c5a2b) is read-only: the release and its name, the kernel and
+the ABI it keeps, the processor as it names itself and how many run, the
+memory the kernel manages and how much is free (`SYS_SYSTEM_QUERY`); then
+each part of the system written by others with its licence, from
+`/System/Licenses/index.tsv` (`std/licences.xfxn`), whose texts lie beside
+it. The build stages the index and every text from
+`os/config/licences.tsv`; a DevKit test (`LicenceIndexTests`) holds the
+index to `THIRD-PARTY-NOTICES.md`: every path the notice ships has a row
+with the notice's licence, every row a notice, every text there, and
+everything under `vendor/` under a row. "Copy system info" (a button, and
+the command `about.copy-info`, which the launcher finds) puts the facts on
+the clipboard in one fixed English form for a report; the launcher's press
+was its own, so opened from there it shows About with the button focused
+and copies once Enter is pressed. An option's command shows the page it
+is on (`about.x` on `page.about`), which the index's boot test holds.
+
 ## 7. Input and trusted UI
 
 - Input goes only to the focused window. Global hotkeys need a capability.

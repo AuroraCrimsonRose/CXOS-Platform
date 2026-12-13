@@ -18,3 +18,17 @@ settings-security-more = { $n ->
    *[other] and { $n } more keys
  }
 settings-security-note = Read-only for now: who may change these is decided with the system's users.
+settings-about-cpus = { $n ->
+    [one] One processor running
+   *[other] { $n } processors running
+ }
+settings-about-memory = { $mib } MiB of memory
+settings-about-free = { $mib } MiB free
+settings-about-unknown = The system did not say what it is.
+settings-about-copy-info = Copy system info
+settings-about-licences = Parts made by others, each under its own licence (the full texts are in /System/Licenses):
+settings-about-no-licences = The list of licences could not be read.
+settings-about-more = { $n ->
+    [one] and one more
+   *[other] and { $n } more
+ }

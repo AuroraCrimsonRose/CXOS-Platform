@@ -36,6 +36,7 @@ import "term_tests.xfxn";
 import "launch_tests.xfxn";
 import "taskbar_tests.xfxn";
 import "keyvault_tests.xfxn";
+import "licence_tests.xfxn";
 
 const MS: u64 = 1000000;
 
@@ -4740,6 +4741,9 @@ fn st_window(arg: u64) -> i32 {
         if (dsv_clients(&wx) != n || wx.settings != c + 1 || st_windows(c) != 1) { rc = 8962; }
         else if (wx.w.focus != lw_titled("About - Settings")) { rc = 8963; }
     }
+    // About's first paint can outlast WM_HANG_MS under -icount, and the
+    // not-responding sheet would take the launcher's keys
+    if (rc == 0) { st_settle(); }
     // the launcher, to the one running: told, not started again
     if (rc == 0 && st_launch("secu") == 0) { rc = 8964; }
     if (rc == 0 && lw_until("Security - Settings", 1) == 0) { rc = 8965; }
@@ -4761,8 +4765,10 @@ fn st_window(arg: u64) -> i32 {
         let a: *ln_app = &st_apps.app[k];
         if (a.cmd[0] != 0 && streq(&a.program[0], "settings") == 1) {
             indexed = indexed + 1;
+            // a page's command opens it; an option's ("about.copy-info")
+            // the page it is on ("page.about"), so the title names that
             let want: [64]u8;
-            let m: u32 = strcopy(&want[0], &a.name[0], 64);
+            let m: u32 = st_page_name(&a.cmd[0], &want[0]);
             strcopy(&want[m], " - Settings", 64 - m);
             if (dsv_open(&wx, "settings", dsv_settings(), &a.cmd[0]) != 0 || lw_until(&want[0], 1) == 0) { rc = 8971; }
         }
@@ -4795,6 +4801,34 @@ fn st_window(arg: u64) -> i32 {
     }
     wx_down();
     return rc;
+}
+
+// The name of the page settings command cmd opens, into out (64 bytes):
+// its own for "page.x", else page.x's for an option "x.y", as st_apps
+// indexes them -> its length, 0 for none.
+fn st_page_name(cmd: *u8, out: *u8) -> u32 {
+    let page: [32]u8;
+    let n: u32 = strcopy(&page[0], "page.", 32);
+    if (memcmp(cmd, &page[0], n) == 0) { strcopy(&page[0], cmd, 32); }
+    else {
+        let i: u32 = 0;
+        while (cmd[i] != 0 && cmd[i] != 46 && n + 1 < 32) {     // '.'
+            page[n] = cmd[i];
+            n = n + 1;
+            i = i + 1;
+        }
+        page[n] = 0;
+    }
+    out[0] = 0;
+    let k: u32 = 0;
+    while (k < st_apps.n) {
+        let a: *ln_app = &st_apps.app[k];
+        if (streq(&a.program[0], "settings") == 1 && streq(&a.cmd[0], &page[0]) == 1) {
+            return strcopy(out, &a.name[0], 64);
+        }
+        k = k + 1;
+    }
+    return 0;
 }
 
 // A line of text at s (its lines end in \n) that is exactly `line`: 1 or 0.
@@ -4835,35 +4869,42 @@ fn st_signer_lines(s: *u8) -> u32 {
 global st_clip: [4097]u8;
 global st_keys: kv_keys;
 
-// 8993: Settings' Security page says what the kernel trusts. Its Copy
-// (Ctrl+C) puts the page's text on the clipboard: the platform's key as
-// the kernel named this program's signer (both are the system's: one
-// key), or none on a --dev build; and each key in /System/KeyVault, by
-// the SHA-256 of its bytes, and no other: the loader's fixture among
-// them (8949), since an image ships an empty vault.
-fn st_security(arg: u64) -> i32 {
-    if (st_up() != 0) { return 8993; }
-    dsv_ui_load(&wx);
+// Settings opened on page cmd, its title seen, the page drawn and its
+// events read: under -icount a first paint of a page of text can outlast
+// WM_HANG_MS, and the not-responding sheet then takes the keys. 1, or 0.
+fn st_open(cmd: *u8, title: *u8) -> u32 {
+    if (dsv_open(&wx, "settings", dsv_settings(), cmd) != 0 || lw_until(title, 1) == 0) { return 0; }
+    st_settle();
+    return 1;
+}
+
+// Settings answering and its events read, or a long time passed.
+fn st_settle() -> void {
+    if (wx.settings == 0) { return; }
+    let t1: u64 = time_now_ms();
+    let cl: *wm_client = &wx.w.client[wx.settings - 1];
+    while ((cl.hung != 0 || cl.n > 0) && time_now_ms() - t1 < WX_WAIT_MS) { dsv_step(&wx); }
+}
+
+// Keys to Settings' focused window: Ctrl+C (how 0), or Enter (how 1, the
+// focused control pressed); then what it put on the clipboard, into
+// st_clip. 0, or why there is nothing there.
+fn st_clip_by(how: u32) -> i32 {
     let rc: i32 = 0;
-    if (dsv_open(&wx, "settings", dsv_settings(), "page.security") != 0
-        || lw_until("Security - Settings", 1) == 0) { rc = 8994; }
-    // the page drawn and its events read: under -icount a first paint of
-    // this much text can outlast WM_HANG_MS, and the sheet takes keys
-    if (rc == 0) {
-        let t1: u64 = time_now_ms();
-        let cl: *wm_client = &wx.w.client[wx.settings - 1];
-        while ((cl.hung != 0 || cl.n > 0) && time_now_ms() - t1 < WX_WAIT_MS) { dsv_step(&wx); }
-    }
-    // Ctrl+C, with the page's window focused
     wx.w.clip_n = 0;
-    if (rc == 0 && wm_focus_client(&wx.w) != wx.settings - 1) { rc = 8947; }
+    if (wm_focus_client(&wx.w) != wx.settings - 1) { rc = 8947; }
     if (rc == 0 && wx.w.focus == wx.w.sheet_win) { rc = 8979; }     // not responding: a sheet on it
     if (rc == 0) {
-        wm_key(&wx.w, KC_LCTRL, 0, KEYMOD_CTRL);
-        wm_key(&wx.w, KC_C, 0, KEYMOD_CTRL);
-        wm_key(&wx.w, KC_C, 0, KEYMOD_CTRL | KEYEV_RELEASE);
-        wm_key(&wx.w, KC_LCTRL, 0, KEYEV_RELEASE);
-        if (wx.w.client[wx.settings - 1].n < 4) { rc = 8978; }     // the keys never reached it
+        if (how == 0) {
+            wm_key(&wx.w, KC_LCTRL, 0, KEYMOD_CTRL);
+            wm_key(&wx.w, KC_C, 0, KEYMOD_CTRL);
+            wm_key(&wx.w, KC_C, 0, KEYMOD_CTRL | KEYEV_RELEASE);
+            wm_key(&wx.w, KC_LCTRL, 0, KEYEV_RELEASE);
+        } else {
+            wm_key(&wx.w, KC_ENTER, 10, 0);
+            wm_key(&wx.w, KC_ENTER, 10, KEYEV_RELEASE);
+        }
+        if (wx.w.client[wx.settings - 1].n < 4 - 2 * how) { rc = 8978; }     // the keys never reached it
         let t0: u64 = time_now_ms();
         while (rc == 0 && wx.w.clip_n == 0 && time_now_ms() - t0 < WX_WAIT_MS) { dsv_step(&wx); }
         if (rc == 0 && wx.w.clip_n == 0) {
@@ -4874,6 +4915,21 @@ fn st_security(arg: u64) -> i32 {
     }
     memcpy(&st_clip[0], &wx.w.clip[0], wx.w.clip_n);
     st_clip[wx.w.clip_n] = 0;
+    return rc;
+}
+
+// 8993: Settings' Security page says what the kernel trusts. Its Copy
+// (Ctrl+C) puts the page's text on the clipboard: the platform's key as
+// the kernel named this program's signer (both are the system's: one
+// key), or none on a --dev build; and each key in /System/KeyVault, by
+// the SHA-256 of its bytes, and no other: the loader's fixture among
+// them (8949), since an image ships an empty vault.
+fn st_security(arg: u64) -> i32 {
+    if (st_up() != 0) { return 8993; }
+    dsv_ui_load(&wx);
+    let rc: i32 = 0;
+    if (st_open("page.security", "Security - Settings") == 0) { rc = 8994; }
+    if (rc == 0) { rc = st_clip_by(0); }     // Ctrl+C
     // the platform's key, as the kernel names this program's signer
     let want: u32 = 0;
     if (rc == 0) {
@@ -4916,6 +4972,150 @@ fn st_security(arg: u64) -> i32 {
         }
         if (rc == 0 && st_signer_lines(&st_clip[0]) != want + st_keys.n) { rc = 8999; }
     }
+    wx_down();
+    return rc;
+}
+
+// ---- Settings' About (2.8c5a2b) ----
+
+global st_lic: lc_list;
+
+// A line of s that starts with prefix: 1 or 0.
+fn st_has_prefix(s: *u8, prefix: *u8) -> u32 {
+    let n: u32 = strlen(prefix);
+    let at: u32 = 0;
+    while (s[at] != 0) {
+        if (memcmp(&s[at], prefix, n) == 0) { return 1; }
+        while (s[at] != 0 && s[at] != 10) { at = at + 1; }
+        if (s[at] == 10) { at = at + 1; }
+    }
+    return 0;
+}
+
+// A line "<k> MiB free" with k at most most: 1 or 0.
+fn st_free_line(s: *u8, most: u64) -> u32 {
+    let at: u32 = 0;
+    while (s[at] != 0) {
+        let k: u64 = 0;
+        let i: u32 = at;
+        while (s[i] >= 48 && s[i] <= 57) { k = k * 10 + ((s[i] - 48) as u64); i = i + 1; }
+        if (i > at && memcmp(&s[i], " MiB free\n", 10) == 0 && k <= most) { return 1; }
+        while (s[at] != 0 && s[at] != 10) { at = at + 1; }
+        if (s[at] == 10) { at = at + 1; }
+    }
+    return 0;
+}
+
+// 9010: Settings' About page says what the kernel says the system is, and
+// lists every licence the image carries. Its Copy (Ctrl+C) gives the
+// page: the release and its name, the kernel and the contract it keeps
+// (the one this program was built to), the processor, how many run, the
+// memory; then each part of /System/Licenses/index.tsv with its licence,
+// each text there and nothing else beside them. Copy system info, run as
+// the launcher runs it, shows About with its button focused, and Enter on
+// it gives those facts in one fixed form, not the page.
+fn st_about(arg: u64) -> i32 {
+    if (st_up() != 0) { return 9010; }
+    dsv_ui_load(&wx);
+    let rc: i32 = 0;
+    if (st_open("page.about", "About - Settings") == 0) { rc = 9011; }
+    if (rc == 0) { rc = st_clip_by(0); }     // Ctrl+C: the page
+    let si: system_info;
+    memzero((&si) as *u8, sizeof si);
+    if (rc == 0 && system_query(&si) != 0) { rc = 9012; }
+    let t: [128]u8;
+    let os: [64]u8;
+    let kv: [64]u8;
+    let cpu: [64]u8;
+    // the release, as built
+    let n: u32 = strcopy(&os[0], "CXOS ", 64);
+    n = n + strcopy(&os[n], &si.os_version[0], 64 - n);
+    if (si.os_name[0] != 0) {
+        n = n + strcopy(&os[n], " ", 64 - n);
+        strcopy(&os[n], &si.os_name[0], 64 - n);
+    }
+    if (rc == 0 && (si.os_version[0] == 0 || st_has_line(&st_clip[0], &os[0]) == 0)) { rc = 9013; }
+    // the kernel, and the contract both it and this program keep
+    n = strcopy(&kv[0], "CXK ", 64);
+    n = n + strcopy(&kv[n], &si.kernel_version[0], 64 - n);
+    n = n + strcopy(&kv[n], ", ABI ", 64 - n);
+    u32_to_dec(&kv[n], 64 - n, CXK_ABI_VERSION);
+    if (rc == 0 && (si.abi_version != CXK_ABI_VERSION || si.kernel_version[0] == 0
+                    || st_has_line(&st_clip[0], &kv[0]) == 0)) { rc = 9014; }
+    // the processor, as it names itself, and how many run
+    if (si.cpu_name[0] != 0) { strcopy(&cpu[0], &si.cpu_name[0], 64); }
+    else { strcopy(&cpu[0], &si.cpu_vendor[0], 64); }
+    if (rc == 0 && (cpu[0] == 0 || st_has_line(&st_clip[0], &cpu[0]) == 0)) { rc = 9015; }
+    if (si.cpus == 1) { strcopy(&t[0], "One processor running", 128); }
+    else {
+        n = u32_to_dec(&t[0], 128, si.cpus);
+        strcopy(&t[n], " processors running", 128 - n);
+    }
+    if (rc == 0 && (si.cpus == 0 || st_has_line(&st_clip[0], &t[0]) == 0)) { rc = 9016; }
+    // the memory
+    n = u64_to_dec(&t[0], 128, si.mem_total >> 20);
+    strcopy(&t[n], " MiB of memory", 128 - n);
+    if (rc == 0 && (si.mem_total == 0 || st_has_line(&st_clip[0], &t[0]) == 0)) { rc = 9017; }
+    if (rc == 0 && st_free_line(&st_clip[0], si.mem_total >> 20) == 0) { rc = 9018; }
+    // the licences: every part the index names, with its licence
+    memzero((&st_lic) as *u8, sizeof st_lic);
+    let p: [64]u8;
+    n = strcopy(&p[0], lc_dir(), 64);
+    strcopy(&p[n], "/index.tsv", 64 - n);
+    if (rc == 0 && (lc_load(&p[0], &st_lic) != 0 || st_lic.n == 0 || st_lic.more != 0)) { rc = 9019; }
+    let k: u32 = 0;
+    while (rc == 0 && k < st_lic.n) {
+        n = strcopy(&t[0], &st_lic.part[k].name[0], 128);
+        n = n + strcopy(&t[n], "  ", 128 - n);
+        strcopy(&t[n], &st_lic.part[k].licence[0], 128 - n);
+        if (st_has_line(&st_clip[0], &t[0]) == 0) { rc = 9020; }
+        // and its text there
+        lc_path(&st_lic, k, &p[0], 64);
+        if (rc == 0 && file_size(&p[0]) <= 0) { rc = 9021; }
+        k = k + 1;
+    }
+    // nothing in the directory the index leaves out
+    let st: file_stat;
+    let i: u32 = 0;
+    while (rc == 0) {
+        let r: i32 = dir_entry(lc_dir(), i, &st);
+        if (r < 0) { rc = 9022; }
+        if (r <= 0) { break; }
+        i = i + 1;
+        let known: u32 = streq(&st.name[0], "index.tsv") as u32;
+        k = 0;
+        while (k < st_lic.n) {
+            if (streq(&st.name[0], &st_lic.part[k].file[0]) == 1) { known = 1; }
+            k = k + 1;
+        }
+        if (known == 0) { rc = 9022; }
+    }
+    if (rc == 0 && i != st_lic.n + 1) { rc = 9022; }
+    // Copy system info, as the launcher runs it: About shown with its
+    // button focused (the launcher's press was its own, so nothing is
+    // copied yet), then Enter on it: the facts in their one form, not the page
+    if (rc == 0 && st_open("about.copy-info", "About - Settings") == 0) { rc = 9027; }
+    if (rc == 0) { rc = st_clip_by(1); }
+    if (rc == 0 && (st_has_line(&st_clip[0], &os[0]) == 0 || st_has_line(&st_clip[0], &kv[0]) == 0)) { rc = 9023; }
+    n = strcopy(&t[0], "CPU: ", 128);
+    n = n + strcopy(&t[n], &cpu[0], 128 - n);
+    n = n + strcopy(&t[n], " (", 128 - n);
+    n = n + strcopy(&t[n], &si.cpu_vendor[0], 128 - n);
+    n = n + strcopy(&t[n], ", family ", 128 - n);
+    n = n + u32_to_dec(&t[n], 128 - n, si.cpu_family);
+    n = n + strcopy(&t[n], ", model ", 128 - n);
+    n = n + u32_to_dec(&t[n], 128 - n, si.cpu_model);
+    n = n + strcopy(&t[n], ", stepping ", 128 - n);
+    n = n + u32_to_dec(&t[n], 128 - n, si.cpu_stepping);
+    n = n + strcopy(&t[n], "), ", 128 - n);
+    n = n + u32_to_dec(&t[n], 128 - n, si.cpus);
+    strcopy(&t[n], " running", 128 - n);
+    if (rc == 0 && st_has_line(&st_clip[0], &t[0]) == 0) { rc = 9024; }
+    n = strcopy(&t[0], "Memory: ", 128);
+    n = n + u64_to_dec(&t[n], 128 - n, si.mem_total >> 20);
+    strcopy(&t[n], " MiB, ", 128 - n);
+    if (rc == 0 && st_has_prefix(&st_clip[0], &t[0]) == 0) { rc = 9025; }
+    if (rc == 0 && st_has_prefix(&st_clip[0], &st_lic.part[0].name[0]) == 1) { rc = 9026; }   // the page's
     wx_down();
     return rc;
 }
@@ -5348,10 +5548,12 @@ fn all() -> void {
     test_run("launcher: the commands an app is handed", ln_commands,                30000);
     test_run("sha256: FIPS 180-4, and around each padding", kt_sha,                  30000);
     test_run("signers: a vault, read as the kernel does", kt_vault,                  30000);
+    test_run("licences: the index, read as About reads it", lt_index,               30000);
     test_run("settings: Super+, asks for it",           ln_super_comma,             30000);
     test_run("launcher: Super, a search, Enter",        ln_window,                  300000);
     test_run("settings: Super+, the launcher, its index", st_window,                300000);
     test_run("settings: Security, the signers trusted", st_security,                 300000);
+    test_run("settings: About, the system and its licences", st_about,             300000);
     test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);
     test_run("taskbar: the window list and activation", tb_list,                    30000);
     test_run("always on top: the stack, the key, the pin", tb_pin,                  30000);

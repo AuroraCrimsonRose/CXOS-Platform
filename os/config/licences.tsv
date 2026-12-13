@@ -1,0 +1,26 @@
+# The licences of the parts of CXOS written by others, as the image carries
+# them: one row per THIRD-PARTY-NOTICES.md inventory path that ships, staged
+# to /System/Licenses/index.tsv beside the texts (roadmap 2.8c5a2b).
+#
+# Columns, a tab between each:
+#   name      the part, as Settings' About page names it
+#   licence   its SPDX identifier, as the notice gives it
+#   file      the text's name in /System/Licenses (16 bytes at most: XSTG's
+#             32 for a staged name, path included)
+#   where     the notice's path it covers (its "Where" cell)
+#   text      the text in the tree: the licence file the part came with,
+#             unmodified, with its copyright lines; where a part came with
+#             none (the photographs), a notice of ours saying where it came
+#             from and under what terms
+#
+# tools/cmake stages every row's text from here, and LicenceIndexTests holds
+# the rows to the notice: every shipped path covered, each licence the
+# notice's, every text there. A row is added with its notice, never alone.
+Terminus Font 4.49.1	OFL-1.1	Terminus.txt	vendor/terminus/	vendor/terminus/OFL.txt
+IBM Plex Sans 1.3.6	OFL-1.1	PlexSans.txt	vendor/plex/sans/	vendor/plex/sans/LICENSE.txt
+IBM Plex Mono 2.5.0	OFL-1.1	PlexMono.txt	vendor/plex/mono/	vendor/plex/mono/LICENSE.txt
+Carbon icons 11.93.0	Apache-2.0	Apache-2.0.txt	vendor/carbon/	vendor/carbon/LICENSE
+QR Code generator library	MIT	qrcodegen.txt	vendor/qrcodegen/	vendor/qrcodegen/Readme.markdown
+Unicode Character Database 18.0.0	Unicode-3.0	Unicode.txt	vendor/unicode/	vendor/unicode/license.txt
+Unicode CLDR 49	Unicode-3.0	CLDR.txt	vendor/cldr/	vendor/cldr/LICENSE
+Five photographs from free-images.com	CC0-1.0	Backgrounds.txt	assets/image/background/	os/config/licences/backgrounds.txt

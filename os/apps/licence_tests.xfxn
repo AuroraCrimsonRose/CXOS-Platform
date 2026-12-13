@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/licence_tests.xfxn - the licences' index as a program reads it
+// (std/licences.xfxn; roadmap 2.8c5a2b), with no window: run by xtest.
+// Settings' About page is xtest's st_about.
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+
+import "licences.xfxn";
+import "fmt.xfxn";
+
+global lt_l: lc_list;
+global lt_buf: [8300]u8;
+
+fn lt_put(text: *u8) -> i32 {
+    return file_dump("/Temp/lct/index.tsv", text, strlen(text));
+}
+
+// 9030: the index read as Settings reads it: comments, blank lines and a
+// CR before the LF passed over; the build's two more columns left alone;
+// a row short of three fields, or with one empty, refused whole; past
+// LC_MAX counted; a name too long for its field cut, not overrun; an
+// index too large refused.
+fn lt_index(arg: u64) -> i32 {
+    memset((&lt_l) as *u8, 0xFF, sizeof lt_l);
+    if (lc_load("/Temp/lct-none/index.tsv", &lt_l) >= 0 || lt_l.n != 0 || lt_l.more != 0) { return 9030; }
+    mkdir("/Temp/lct");
+    let rc: i32 = 0;
+    if (lt_put("# a comment\n\nOne\tMIT\tOne.txt\tvendor/one/\tvendor/one/LICENSE\n# another\nTwo part\tApache-2.0\tTwo.txt\r\nThree\tOFL-1.1\tThree.txt\tx\ty\n") < 0) { rc = 9031; }
+    if (rc == 0 && (lc_load("/Temp/lct/index.tsv", &lt_l) != 0 || lt_l.n != 3 || lt_l.more != 0)) { rc = 9031; }
+    if (rc == 0 && (streq(&lt_l.part[0].name[0], "One") != 1 || streq(&lt_l.part[0].licence[0], "MIT") != 1
+                    || streq(&lt_l.part[0].file[0], "One.txt") != 1
+                    || streq(&lt_l.part[1].name[0], "Two part") != 1 || streq(&lt_l.part[1].file[0], "Two.txt") != 1
+                    || streq(&lt_l.part[2].licence[0], "OFL-1.1") != 1 || streq(&lt_l.part[2].file[0], "Three.txt") != 1)) { rc = 9032; }
+    // short rows, and an empty field
+    if (rc == 0 && (lt_put("One\tMIT\tOne.txt\nTwo\tMIT\n") < 0 || lc_load("/Temp/lct/index.tsv", &lt_l) != E_INVALID_ARGS)) { rc = 9033; }
+    if (rc == 0 && (lt_put("One\t\tOne.txt\n") < 0 || lc_load("/Temp/lct/index.tsv", &lt_l) != E_INVALID_ARGS)) { rc = 9034; }
+    // eighteen rows: sixteen listed, two counted
+    if (rc == 0) {
+        let n: u32 = 0;
+        let k: u32 = 0;
+        while (k < 18) {
+            n = n + strcopy(&lt_buf[n], "P", 8300 - n);
+            n = n + u32_to_dec(&lt_buf[n], 8300 - n, k);
+            n = n + strcopy(&lt_buf[n], "\tMIT\tp.txt\n", 8300 - n);
+            k = k + 1;
+        }
+        if (file_dump("/Temp/lct/index.tsv", &lt_buf[0], n) < 0 || lc_load("/Temp/lct/index.tsv", &lt_l) != 0
+            || lt_l.n != LC_MAX || lt_l.more != 2 || streq(&lt_l.part[15].name[0], "P15") != 1) { rc = 9035; }
+    }
+    // a name longer than its field: cut, and the fields after it still read
+    if (rc == 0) {
+        let n: u32 = 0;
+        while (n < 100) { lt_buf[n] = 65; n = n + 1; }     // 'A'
+        n = n + strcopy(&lt_buf[n], "\tMIT\tlong.txt\n", 8300 - n);
+        if (file_dump("/Temp/lct/index.tsv", &lt_buf[0], n) < 0 || lc_load("/Temp/lct/index.tsv", &lt_l) != 0
+            || lt_l.n != 1 || strlen(&lt_l.part[0].name[0]) != 63 || streq(&lt_l.part[0].file[0], "long.txt") != 1) { rc = 9036; }
+    }
+    // larger than LC_INDEX_MAX: refused, not read in part
+    if (rc == 0) {
+        memset(&lt_buf[0], 35, LC_INDEX_MAX + 1);     // '#': all comment
+        lt_buf[LC_INDEX_MAX] = 10;
+        if (file_dump("/Temp/lct/index.tsv", &lt_buf[0], LC_INDEX_MAX) < 0 || lc_load("/Temp/lct/index.tsv", &lt_l) != 0
+            || lt_l.n != 0) { rc = 9037; }
+        else if (file_dump("/Temp/lct/index.tsv", &lt_buf[0], LC_INDEX_MAX + 1) < 0
+                 || lc_load("/Temp/lct/index.tsv", &lt_l) != E_NO_RESOURCES) { rc = 9037; }
+    }
+    if (rc == 0) {
+        let p: [64]u8;
+        strcopy(&lt_l.part[0].file[0], "x.txt", 20);
+        if (lc_path(&lt_l, 0, &p[0], 64) != 22 || streq(&p[0], "/System/Licenses/x.txt") != 1) { rc = 9038; }
+    }
+    unlink("/Temp/lct/index.tsv");
+    unlink("/Temp/lct");
+    return rc;
+}

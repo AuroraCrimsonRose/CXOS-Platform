@@ -124,6 +124,18 @@ if(EXISTS ${SRC_DIR}/versions.json)
         message(FATAL_ERROR "versions.json: could not read components.cxk-kernel.version: ${CXK_JSON_ERR}")
     endif()
 endif()
+# The platform release and its name, for SYS_SYSTEM_QUERY (2.8c5a2b): read
+# the same way, with no fallback of their own: a bare host-compile has no
+# versions.json and the kernel then says "0.0.0-nocmake" (cpu/usermode.c).
+set(CXOS_VERSION "0.0.0-nocmake")
+set(CXOS_RELEASE_NAME "")
+if(EXISTS ${SRC_DIR}/versions.json)
+    string(JSON CXOS_VERSION ERROR_VARIABLE CXK_JSON_ERR GET "${CXK_VERSIONS_JSON}" components cxos version)
+    string(JSON CXOS_RELEASE_NAME ERROR_VARIABLE CXK_JSON_ERR2 GET "${CXK_VERSIONS_JSON}" components cxos release_name)
+    if(CXK_JSON_ERR OR CXK_JSON_ERR2 OR NOT CXOS_VERSION)
+        message(FATAL_ERROR "versions.json: could not read components.cxos version and release_name")
+    endif()
+endif()
 message(STATUS "CXK kernel version: ${CXK_KERNEL_VERSION}")
 # A generated HEADER, not -DCXK_VERSION_STR=\"...\": the quotes a C string needs
 # do not survive the trip into a custom-command argument list, so the define
@@ -133,6 +145,8 @@ file(WRITE ${BUILD_DIR}/cxk_version.h
      "/* GENERATED from versions.json by tools/cmake/CMakeLists.txt - DO NOT EDIT */\n"
      "#ifndef CXK_VERSION_H\n#define CXK_VERSION_H\n"
      "#define CXK_VERSION_STR \"${CXK_KERNEL_VERSION}\"\n"
+     "#define CXOS_VERSION_STR \"${CXOS_VERSION}\"\n"
+     "#define CXOS_RELEASE_NAME \"${CXOS_RELEASE_NAME}\"\n"
      "#endif\n")
 
 # freestanding kernel C flags
@@ -636,8 +650,30 @@ add_custom_command(
     COMMENT "ICONS icons.tsv + Carbon -> cxicons.xfnt"
 )
 set(ICONS_STAGE
-    --stage System/Fonts/cxicons.xfnt=${ICONS_XFNT}
-    --stage System/Licenses/Apache-2.0.txt=${SRC_DIR}/vendor/carbon/LICENSE)
+    --stage System/Fonts/cxicons.xfnt=${ICONS_XFNT})
+
+# ---- the licences: os/config/licences.tsv -> /System/Licenses (2.8c5a2b) ----
+#
+# Every part written by others travels with its licence's text, from the one
+# index Settings' About page reads (staged beside them as index.tsv), so a
+# text cannot ship unlisted nor a listed one be left out.
+# LicenceIndexTests holds the index to THIRD-PARTY-NOTICES.md.
+set(LICENCE_INDEX ${SRC_DIR}/os/config/licences.tsv)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${LICENCE_INDEX})
+file(STRINGS ${LICENCE_INDEX} LICENCE_ROWS REGEX "^[^#]")
+set(LICENCE_STAGE --stage System/Licenses/index.tsv=${LICENCE_INDEX})
+set(LICENCE_TEXTS ${LICENCE_INDEX})
+foreach(row ${LICENCE_ROWS})
+    string(REPLACE "\t" ";" cols "${row}")
+    list(LENGTH cols ncols)
+    if(NOT ncols EQUAL 5)
+        message(FATAL_ERROR "licences.tsv: a row needs five columns, a tab between each: ${row}")
+    endif()
+    list(GET cols 2 lic_file)
+    list(GET cols 4 lic_text)
+    list(APPEND LICENCE_STAGE --stage System/Licenses/${lic_file}=${SRC_DIR}/${lic_text})
+    list(APPEND LICENCE_TEXTS ${SRC_DIR}/${lic_text})
+endforeach()
 
 # ---- string tables: Fluent sources -> .xstr, staged to /System/Locale (2.8a4) ----
 #
@@ -891,6 +927,7 @@ set(CXK_STAGED_SHARED
     --stage System/Fonts/console_16.xfnt=${CONSOLE16_XFNT}
     ${OUTLINE_STAGE}
     ${ICONS_STAGE}
+    ${LICENCE_STAGE}
     --stage System/Locale/gallery-en.xstr=${GALLERY_EN}
     --stage System/Locale/gallery-qps.xstr=${GALLERY_QPS}
     --stage System/Locale/plurals.xplt=${PLURALS_XPLT}
@@ -938,7 +975,7 @@ add_custom_command(
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
             ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${LAUNCHER_XSEX} ${TASKBAR_XSEX} ${SETTINGS_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
-            ${SERVICE_XOSV} ${KERNEL_XKCO} ${APP_XOMF} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
+            ${SERVICE_XOSV} ${KERNEL_XKCO} ${APP_XOMF} ${APP_XOIN} ${LICENCE_TEXTS} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )
 add_custom_target(cxk_disk ALL DEPENDS ${CXK_DISK})

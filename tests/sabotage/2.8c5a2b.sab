@@ -1,0 +1,215 @@
+# 2.8c5a2b: Settings' About page. SYS_SYSTEM_QUERY, what the system is
+# with no grant (kernel/cpu/usermode.c, arch_cpu_identity in
+# kernel/arch/x86/cpureport.c); the licences' index as a program reads it
+# (std/licences.xfxn); the page, its Copy and Copy system info
+# (apps/settings_app.xfxn); the texts staged from os/config/licences.tsv
+# (tools/cmake/CMakeLists.txt).
+# Tests: ktest.c's "system: what it is, to anyone"; licence_tests.xfxn's
+# lt_index; xtest.xfxn's st_about. The index held to THIRD-PARTY-NOTICES.md
+# is LicenceIndexTests (dotnet test), sabotaged by hand: see the commit.
+# Removing the call's own user_ptr_writable check stays green: user_copy_out
+# checks the whole range before it writes, so a bad address still writes
+# nothing (step 6). Not an entry: nothing can see that check go.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[query-needs-grant]
+# the call refused without GRANT_INSPECT, as SYS_PROCESS_QUERY is
+expect = system: what it is, to anyone @ step 1
+narrow = yes
+edit = kernel/cpu/usermode.c
+<<<
+    if (!user_ptr_writable(usi, sizeof(struct system_info))) return E_BAD_ADDRESS;
+===
+    if (!(thread_current_caps() & GRANT_INSPECT)) return E_ACCESS_DENIED;
+    if (!user_ptr_writable(usi, sizeof(struct system_info))) return E_BAD_ADDRESS;
+>>>
+
+[query-no-release-name]
+# the release's name left out
+expect = system: what it is, to anyone @ step 2
+narrow = yes
+edit = kernel/cpu/usermode.c
+<<<
+    sysinfo_text(si->os_name, sizeof si->os_name, CXOS_RELEASE_NAME);
+===
+    sysinfo_text(si->os_name, sizeof si->os_name, "");
+>>>
+
+[query-no-vendor]
+# the processor's vendor left out
+expect = system: what it is, to anyone @ step 3
+narrow = yes
+edit = kernel/cpu/usermode.c
+<<<
+    sysinfo_text(si->cpu_vendor, sizeof si->cpu_vendor, id.vendor);
+===
+    sysinfo_text(si->cpu_vendor, sizeof si->cpu_vendor, "");
+>>>
+
+[query-free-as-used]
+# the pages in use given as the free ones
+expect = system: what it is, to anyone @ step 5
+narrow = yes
+edit = kernel/cpu/usermode.c
+<<<
+    si->mem_free = (uint64_t)pmm_free_count() * PAGE_SIZE;
+===
+    si->mem_free = (uint64_t)pmm_used_pages() * PAGE_SIZE;
+>>>
+
+[query-old-abi]
+# the kernel claims a contract it does not keep
+expect = system: what it is, to anyone @ step 2
+narrow = yes
+edit = kernel/cpu/usermode.c
+<<<
+    si->abi_version = CXK_ABI_VERSION;
+===
+    si->abi_version = CXK_ABI_VERSION - 1;
+>>>
+
+[index-comment-as-row]
+# a comment read as a row
+expect = x: licences: the index, read as About reads it @ step 9031
+narrow = yes
+edit = os/std/licences.xfxn
+<<<
+        if (len > 0 && lc_bytes[at] != 35) {       // '#': a comment
+===
+        if (len > 0) {
+>>>
+
+[index-cr-kept]
+# a CR before the LF kept in the last field
+expect = x: licences: the index, read as About reads it @ step 9032
+narrow = yes
+edit = os/std/licences.xfxn
+<<<
+        if (len > 0 && lc_bytes[e - 1] == 13) { len = len - 1; }
+===
+>>>
+
+[index-empty-field]
+# a row with an empty field taken
+expect = x: licences: the index, read as About reads it @ step 9034
+narrow = yes
+edit = os/std/licences.xfxn
+<<<
+                if (p.name[0] == 0 || p.licence[0] == 0 || p.file[0] == 0) { return E_INVALID_ARGS; }
+===
+>>>
+
+[index-more-uncounted]
+# the parts past LC_MAX dropped, not counted
+expect = x: licences: the index, read as About reads it @ step 9035
+narrow = yes
+edit = os/std/licences.xfxn
+<<<
+            if (l.n == LC_MAX) { l.more = l.more + 1; }
+===
+            if (l.n == LC_MAX) { }
+>>>
+
+[index-field-overrun]
+# a field filled to its last byte, the NUL past it
+expect = x: licences: the index, read as About reads it @ step 9036
+narrow = yes
+edit = os/std/licences.xfxn
+<<<
+    while (at + m < e && m + 1 < cap) {
+===
+    while (at + m < e && m < cap) {
+>>>
+
+[index-too-large-read]
+# an index past LC_INDEX_MAX read in part
+expect = x: licences: the index, read as About reads it @ step 9037
+narrow = yes
+edit = os/std/licences.xfxn
+<<<
+    if (n > LC_INDEX_MAX) { return E_NO_RESOURCES; }
+===
+    if (n > LC_INDEX_MAX) { n = LC_INDEX_MAX; }
+>>>
+
+[about-no-release-name]
+# the page leaves out the release's name
+expect = x: settings: About, the system and its licences @ step 9013
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        n = n + strcopy(&t[n], " ", 64 - n);
+        n = n + sg_field(&t[n], &sg_si.os_name[0], 64 - n);
+===
+>>>
+
+[about-memory-in-kib]
+# the memory in KiB, called MiB
+expect = x: settings: About, the system and its licences @ step 9017
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (sg_counted(page, "settings-about-memory", "mib", sg_si.mem_total >> 20) == 0) { return 1; }
+===
+        if (sg_counted(page, "settings-about-memory", "mib", sg_si.mem_total >> 10) == 0) { return 1; }
+>>>
+
+[about-licence-skipped]
+# the first part's licence not listed
+expect = x: settings: About, the system and its licences @ step 9020
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    let k: u32 = 0;
+    while (k < sg_lic.n) {
+        let n: u32 = strcopy(&t[0], &sg_lic.part[k].name[0], 96);
+===
+    let k: u32 = 1;
+    while (k < sg_lic.n) {
+        let n: u32 = strcopy(&t[0], &sg_lic.part[k].name[0], 96);
+>>>
+
+[about-info-is-page]
+# Copy system info copies the page
+expect = x: settings: About, the system and its licences @ step 9024
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    let n: u32 = sg_info_text();
+    tk_win_copy_text(&sg_win, &sg_info[0], n);
+===
+    let n: u32 = sg_page_text();
+    tk_win_copy_text(&sg_win, &sg_text[0], n);
+>>>
+
+[about-info-no-count]
+# Copy system info leaves out how many processors run
+expect = x: settings: About, the system and its licences @ step 9024
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    n = n + u32_to_dec(&sg_info[n], 512 - n, sg_si.cpus);
+===
+>>>
+
+[texts-not-staged]
+# the index staged without the texts it names
+expect = x: settings: About, the system and its licences @ step 9021
+narrow = yes
+edit = tools/cmake/CMakeLists.txt
+<<<
+    list(APPEND LICENCE_STAGE --stage System/Licenses/${lic_file}=${SRC_DIR}/${lic_text})
+===
+>>>
+
+[text-unlisted]
+# a text in /System/Licenses the index does not name
+expect = x: settings: About, the system and its licences @ step 9022
+narrow = yes
+edit = tools/cmake/CMakeLists.txt
+<<<
+set(LICENCE_STAGE --stage System/Licenses/index.tsv=${LICENCE_INDEX})
+===
+set(LICENCE_STAGE --stage System/Licenses/index.tsv=${LICENCE_INDEX}
+    --stage System/Licenses/stray.txt=${LICENCE_INDEX})
+>>>

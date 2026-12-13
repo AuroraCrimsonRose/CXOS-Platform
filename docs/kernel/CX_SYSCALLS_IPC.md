@@ -917,6 +917,19 @@ operations leave it.
   `GetCurrentProcess()` is a pseudo-handle with every right. A call that
   mints a narrow one avoids both a slot every process pays for and a
   value every handle-taking call must special-case.
+- **What the system is** (`CXK_ABI_VERSION` 43, step 2.8c5a2b):
+  `SYS_SYSTEM_QUERY` (0x98) fills a `system_info`: the platform release and
+  its name and the kernel's version (from `versions.json`, through the
+  generated `cxk_version.h`), the ABI the kernel keeps, how many CPUs run,
+  the processor's vendor, brand string, family, model and stepping (through
+  `arch_cpu_identity`, so generic code reads no CPUID), and the bytes of RAM
+  the kernel manages and how many are free. Settings' About page shows it
+  and "Copy system info" copies it. No grant: none of it is anyone's, as
+  Haiku's `get_system_info()` asks none; XNU's `host_info()` needs only the
+  host port every task holds. Built whole in kernel memory and copied out
+  once, so a bad address writes nothing. Its number sits in the power
+  group (now "power and the system", 0x90-0x9F); the power calls keep
+  `GRANT_POWER`.
 - **The Phase 2 review's two mediums** (`CXK_ABI_VERSION` 40, review
   2026-11-11): no layout changes, two meanings. `SYS_INPUT_OPEN` needs
   `GRANT_FRAMEBUFFER` beside `GRANT_INPUT`. Every foreground `run` program

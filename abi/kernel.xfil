@@ -40,7 +40,7 @@ domain kernel
 /// mismatch. Declared in versions.json as `cxex-abi` and checked against this
 /// line; bump both, and the DevKit's stamp, in the one commit that changes the
 /// contract.
-const CXK_ABI_VERSION: u32 = 42
+const CXK_ABI_VERSION: u32 = 43
 
 /// ---- syscall numbers ----
 /// lifecycle 0x00-0x0F (no capability required)
@@ -492,11 +492,18 @@ syscall SYS_MEM_LEND = 0x85 fn mem_lend(h: i32) -> i32
 /// object, E_INVALID_ARGS if on another; E_WRONG_TYPE if either is not one.
 syscall SYS_MEM_LEASE_CHECK = 0x86 fn mem_lease_check(lease: i32, mem: i32) -> i32
 
-/// power 0x90-0x9F (privileged: GRANT_POWER). Each returns only if refused.
+/// power and the system 0x90-0x9F. The power calls are privileged
+/// (GRANT_POWER) and each returns only if refused.
 syscall SYS_POWER_REBOOT = 0x90 fn reboot() -> i32
 syscall SYS_POWER_SHUTDOWN = 0x91 fn shutdown() -> i32          /// ACPI S5 soft-off
 /// ebx = ms: idle the CPU (C1) that long, or until a key; 0 = until a key -> 0
 syscall SYS_POWER_SLEEP = 0x92 fn sleep(ms: u32) -> i32
+/// ebx = *system_info -> 0, filled in: what this computer and its system
+/// are (Settings' About, 2.8c5a2b; Haiku's get_system_info). Unprivileged:
+/// the versions, the processor and how much memory there is, nothing of
+/// anyone's. One moment's answer: mem_free moves. E_BAD_ADDRESS: not
+/// writable memory of the caller's, and nothing written.
+syscall SYS_SYSTEM_QUERY = 0x98 fn system_query(si: *system_info) -> i32
 /// files 0xA0-0xBF (privileged: GRANT_DISK). 32 numbers: the 18 calls did not
 /// fit 0x60-0x6F, now the queues'. Paths, offsets and handles: see "files" below.
 /// flags = FOPEN_*, one of FOPEN_READ / FOPEN_WRITE required -> a handle
@@ -1009,6 +1016,26 @@ struct job_info {
     killed: u32         /// 1 once SYS_JOB_KILL has reached it
     priority_limit: u32 /// its own job_limits.priority
     reserved: u32       /// 0
+}
+
+/// ---- what the system is (SYS_SYSTEM_QUERY; unprivileged) ----
+/// Text is NUL-terminated, and empty when not known.
+const SYSINFO_TEXT: u32 = 16
+const SYSINFO_CPU_NAME: u32 = 48
+struct system_info {
+    mem_total: u64      /// bytes of RAM the kernel manages, its own included
+    mem_free: u64       /// of those, free at the moment asked
+    abi_version: u32    /// CXK_ABI_VERSION: the contract the kernel keeps
+    cpus: u32           /// processors running, each logical one counted
+    cpu_family: u32     /// as the processor reports itself, extended parts added
+    cpu_model: u32
+    cpu_stepping: u32
+    reserved: u32       /// 0
+    os_version: char[SYSINFO_TEXT]      /// the platform release (versions.json cxos)
+    os_name: char[SYSINFO_TEXT]         /// its release name
+    kernel_version: char[SYSINFO_TEXT]  /// CXK's (versions.json cxk-kernel)
+    cpu_vendor: char[SYSINFO_TEXT]      /// "AuthenticAMD", "GenuineIntel", ...
+    cpu_name: char[SYSINFO_CPU_NAME]    /// its brand string, leading spaces dropped
 }
 
 /// ---- the processes there are (SYS_PROCESS_QUERY; GRANT_INSPECT) ----

@@ -30,6 +30,8 @@
 
 import "toolkit_window.xfxn";
 import "keyvault.xfxn";
+import "licences.xfxn";
+import "fmt.xfxn";
 
 const SG_PAGES: u32 = 2;
 
@@ -87,6 +89,7 @@ fn sg_run(name: *u8) -> u32 {
         if (streq(name, sg_page_cmd(k)) == 1) { sg_show(k); return 1; }
         k = k + 1;
     }
+    if (streq(name, "about.copy-info") == 1) { sg_copy_info(); return 1; }
     return 0;
 }
 
@@ -116,6 +119,7 @@ fn sg_build() -> u32 {
         let line: u32 = tk_add_key(&sg_ui, sg_page[k], TK_LABEL, sg_page_line(k));
         if (line == 0) { return 1; }
         tk_set_flags(&sg_ui, line, TK_F_MUTED, 0);
+        if (k == 0 && sg_about(sg_page[k]) != 0) { return 1; }
         if (k == 1 && sg_security(sg_page[k]) != 0) { return 1; }
         let copy: u32 = tk_add_key(&sg_ui, sg_page[k], TK_BUTTON, "settings-copy");
         if (copy == 0 || tk_set_command(&sg_ui, copy, TK_CMD_COPY) != 0) { return 1; }
@@ -124,6 +128,160 @@ fn sg_build() -> u32 {
     tk_focus(&sg_ui, sg_side);
     sg_show(0);
     return 0;
+}
+
+// ---- About (c5a2b): this computer, its system, and the licences ----
+//
+// What the system is comes from the kernel (SYS_SYSTEM_QUERY): the
+// versions it was built as, the processor, the memory it manages. The
+// licences are /System/Licenses/index.tsv's (std/licences.xfxn), the parts
+// written by others and the licence each comes under; their texts are in
+// the same directory.
+
+global sg_si: system_info;
+global sg_si_ok: u32;           // 1 once the kernel has answered
+global sg_info_btn: u32;        // "Copy system info"
+global sg_lic: lc_list;
+
+// A NUL-terminated field of the kernel's, cut at cap bytes.
+fn sg_field(dst: *u8, src: *u8, cap: u32) -> u32 {
+    let n: u32 = 0;
+    while (n + 1 < cap && src[n] != 0) {
+        dst[n] = src[n];
+        n = n + 1;
+    }
+    dst[n] = 0;
+    return n;
+}
+
+// "CXOS 1.0.1 Hekate", into t (64 bytes).
+fn sg_os_line(t: *u8) -> u32 {
+    let n: u32 = strcopy(t, "CXOS ", 64);
+    n = n + sg_field(&t[n], &sg_si.os_version[0], 64 - n);
+    if (sg_si.os_name[0] != 0) {
+        n = n + strcopy(&t[n], " ", 64 - n);
+        n = n + sg_field(&t[n], &sg_si.os_name[0], 64 - n);
+    }
+    return n;
+}
+
+// "CXK 1.0.1, ABI 43", into t (64 bytes).
+fn sg_kernel_line(t: *u8) -> u32 {
+    let n: u32 = strcopy(t, "CXK ", 64);
+    n = n + sg_field(&t[n], &sg_si.kernel_version[0], 64 - n);
+    n = n + strcopy(&t[n], ", ABI ", 64 - n);
+    return n + u32_to_dec(&t[n], 64 - n, sg_si.abi_version);
+}
+
+// The processor as it names itself, or its vendor when it gives no name,
+// into t (64 bytes).
+fn sg_cpu_line(t: *u8) -> u32 {
+    if (sg_si.cpu_name[0] != 0) { return sg_field(t, &sg_si.cpu_name[0], 64); }
+    return sg_field(t, &sg_si.cpu_vendor[0], 64);
+}
+
+// A keyed line with one number.
+fn sg_counted(page: u32, key: *u8, arg: *u8, v: u64) -> u32 {
+    let id: u32 = tk_add_key(&sg_ui, page, TK_LABEL, key);
+    if (id == 0) { return 0; }
+    let w: u64 = v;
+    if (w > 0x7FFFFFFF) { w = 0x7FFFFFFF; }
+    if (tk_set_arg(&sg_ui, id, arg, w as i32) != 0) { return 0; }
+    return id;
+}
+
+fn sg_about(page: u32) -> u32 {
+    let t: [96]u8;
+    memzero((&sg_si) as *u8, sizeof sg_si);
+    sg_si_ok = 0;
+    if (system_query(&sg_si) == 0) { sg_si_ok = 1; }
+    if (sg_si_ok == 1) {
+        sg_os_line(&t[0]);
+        if (sg_data(page, &t[0]) == 0) { return 1; }
+        sg_kernel_line(&t[0]);
+        if (sg_data(page, &t[0]) == 0) { return 1; }
+        if (sg_cpu_line(&t[0]) > 0 && sg_data(page, &t[0]) == 0) { return 1; }
+        if (sg_counted(page, "settings-about-cpus", "n", sg_si.cpus as u64) == 0) { return 1; }
+        if (sg_counted(page, "settings-about-memory", "mib", sg_si.mem_total >> 20) == 0) { return 1; }
+        if (sg_counted(page, "settings-about-free", "mib", sg_si.mem_free >> 20) == 0) { return 1; }
+    } else if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-about-unknown") == 0) { return 1; }
+    sg_info_btn = tk_add_key(&sg_ui, page, TK_BUTTON, "settings-about-copy-info");
+    let cmd: i32 = tk_command(&sg_ui, "about.copy-info", 0, 0);
+    if (sg_info_btn == 0 || cmd <= 0 || tk_set_command(&sg_ui, sg_info_btn, cmd as u32) != 0) { return 1; }
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-about-licences") == 0) { return 1; }
+    // the list in a view of its own, so the page fits a small screen
+    let sc: u32 = tk_add(&sg_ui, page, TK_SCROLL, 0 as *u8);
+    if (sc == 0) { return 1; }
+    tk_set_min(&sg_ui, sc, 0, 120);
+    tk_set_flags(&sg_ui, sc, TK_F_FILL, 0);
+    let list: u32 = tk_add(&sg_ui, sc, TK_COLUMN, 0 as *u8);
+    if (list == 0) { return 1; }
+    tk_set_spacing(&sg_ui, list, 2, 0);
+    memzero((&sg_lic) as *u8, sizeof sg_lic);
+    let p: [64]u8;
+    let m: u32 = strcopy(&p[0], lc_dir(), 64);
+    strcopy(&p[m], "/index.tsv", 64 - m);
+    if (lc_load(&p[0], &sg_lic) != 0) {
+        sg_lic.n = 0;
+        if (tk_add_key(&sg_ui, list, TK_LABEL, "settings-about-no-licences") == 0) { return 1; }
+    }
+    let k: u32 = 0;
+    while (k < sg_lic.n) {
+        let n: u32 = strcopy(&t[0], &sg_lic.part[k].name[0], 96);
+        n = n + strcopy(&t[n], "  ", 96 - n);
+        strcopy(&t[n], &sg_lic.part[k].licence[0], 96 - n);
+        if (sg_data(list, &t[0]) == 0) { return 1; }
+        k = k + 1;
+    }
+    if (sg_lic.more > 0 && sg_counted(list, "settings-about-more", "n", sg_lic.more as u64) == 0) { return 1; }
+    return 0;
+}
+
+global sg_info: [512]u8;
+
+// "Copy system info": what a report about this computer needs, in one
+// form whatever the language, so it reads the same wherever it is pasted.
+fn sg_info_text() -> u32 {
+    let t: [64]u8;
+    let n: u32 = 0;
+    if (sg_si_ok == 0) { return strcopy(&sg_info[0], "CXOS: the system did not say what it is\n", 512); }
+    sg_os_line(&t[0]);
+    n = n + strcopy(&sg_info[n], &t[0], 512 - n);
+    n = n + strcopy(&sg_info[n], "\n", 512 - n);
+    sg_kernel_line(&t[0]);
+    n = n + strcopy(&sg_info[n], &t[0], 512 - n);
+    n = n + strcopy(&sg_info[n], "\nCPU: ", 512 - n);
+    sg_cpu_line(&t[0]);
+    n = n + strcopy(&sg_info[n], &t[0], 512 - n);
+    n = n + strcopy(&sg_info[n], " (", 512 - n);
+    n = n + sg_field(&sg_info[n], &sg_si.cpu_vendor[0], 512 - n);
+    n = n + strcopy(&sg_info[n], ", family ", 512 - n);
+    n = n + u32_to_dec(&sg_info[n], 512 - n, sg_si.cpu_family);
+    n = n + strcopy(&sg_info[n], ", model ", 512 - n);
+    n = n + u32_to_dec(&sg_info[n], 512 - n, sg_si.cpu_model);
+    n = n + strcopy(&sg_info[n], ", stepping ", 512 - n);
+    n = n + u32_to_dec(&sg_info[n], 512 - n, sg_si.cpu_stepping);
+    n = n + strcopy(&sg_info[n], "), ", 512 - n);
+    n = n + u32_to_dec(&sg_info[n], 512 - n, sg_si.cpus);
+    n = n + strcopy(&sg_info[n], " running\nMemory: ", 512 - n);
+    n = n + u64_to_dec(&sg_info[n], 512 - n, sg_si.mem_total >> 20);
+    n = n + strcopy(&sg_info[n], " MiB, ", 512 - n);
+    n = n + u64_to_dec(&sg_info[n], 512 - n, sg_si.mem_free >> 20);
+    n = n + strcopy(&sg_info[n], " MiB free\n", 512 - n);
+    return n;
+}
+
+// The system info copied, then About shown with its button focused: from
+// the button, or Enter on it once the launcher has opened it here (a copy
+// needs a press of this window's; the launcher's was its own). The copy
+// goes first: the press is good for WM_GESTURE_MS, and showing the page
+// asks the server to retitle the window, a round trip that can outlast it.
+fn sg_copy_info() -> void {
+    if (system_query(&sg_si) == 0) { sg_si_ok = 1; }     // memory free as it is now
+    let n: u32 = sg_info_text();
+    tk_win_copy_text(&sg_win, &sg_info[0], n);
+    sg_show(0);
+    tk_focus(&sg_ui, sg_info_btn);
 }
 
 // ---- Security (c5a2a): the trusted signers, read-only ----
@@ -195,18 +353,20 @@ fn sg_security(page: u32) -> u32 {
 
 global sg_text: [4096]u8;       // WM_CLIP_MAX
 
-// The shown page's text, a line for each label in order, into sg_text ->
-// its length. What Copy puts on the clipboard, and what xtest reads back.
+// The shown page's text, a line for each label in order, those in a
+// scroll view among them, into sg_text -> its length. What Copy puts on
+// the clipboard, and what xtest reads back.
 fn sg_page_text() -> u32 {
     let n: u32 = 0;
-    let i: u32 = sg_ui.node[tk_index(&sg_ui, sg_page[sg_cur])].first;
+    let top: u32 = tk_index(&sg_ui, sg_page[sg_cur]);
+    let i: u32 = tk_after_in(&sg_ui, top, top);
     while (i != TK_NONE) {
         let s: *u8 = tk_text_of(&sg_ui, i);
         if (sg_ui.node[i].kind == TK_LABEL && s != (0 as *u8) && s[0] != 0) {
             n = n + strcopy(&sg_text[n], s, 4096 - n);
             n = n + strcopy(&sg_text[n], "\n", 4096 - n);
         }
-        i = sg_ui.node[i].next;
+        i = tk_after_in(&sg_ui, i, top);
     }
     return n;
 }

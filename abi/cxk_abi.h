@@ -15,7 +15,7 @@
  * hash it was built against and the loader refuses one that differs, so a
  * program never runs against numbers or layouts it was not compiled for.
  */
-#define CXK_ABI_HASH { 0x8f, 0xe2, 0x44, 0x14, 0x71, 0x6a, 0x00, 0x34, 0x88, 0x64, 0x33, 0xbf, 0xbb, 0xb7, 0xfc, 0xeb, 0x10, 0x29, 0x77, 0x97, 0x20, 0xbc, 0xae, 0x32, 0x26, 0x81, 0xda, 0x98, 0x38, 0xc1, 0x01, 0xd4 }
+#define CXK_ABI_HASH { 0xb7, 0xf2, 0xc9, 0xec, 0x09, 0xca, 0x63, 0xec, 0x24, 0xb1, 0xd6, 0x03, 0x41, 0xb2, 0xb1, 0x19, 0x97, 0xed, 0x2b, 0xf1, 0xf9, 0xff, 0x3a, 0x80, 0x7e, 0x1a, 0xb6, 0x93, 0x29, 0x99, 0x2b, 0x03 }
 
 /*
  * CXK ABI v1 - the PUBLIC contract shared by the kernel, the .xoex executive,
@@ -44,7 +44,7 @@
  * line; bump both, and the DevKit's stamp, in the one commit that changes the
  * contract.
  */
-#define CXK_ABI_VERSION          42
+#define CXK_ABI_VERSION          43
 
 /*
  * ---- syscall numbers ----
@@ -713,12 +713,24 @@
  */
 #define SYS_MEM_LEASE_CHECK      0x86
 
-/* power 0x90-0x9F (privileged: GRANT_POWER). Each returns only if refused. */
+/*
+ * power and the system 0x90-0x9F. The power calls are privileged
+ * (GRANT_POWER) and each returns only if refused.
+ */
 #define SYS_POWER_REBOOT         0x90
 #define SYS_POWER_SHUTDOWN       0x91           /* ACPI S5 soft-off */
 
 /* ebx = ms: idle the CPU (C1) that long, or until a key; 0 = until a key -> 0 */
 #define SYS_POWER_SLEEP          0x92
+
+/*
+ * ebx = *system_info -> 0, filled in: what this computer and its system
+ * are (Settings' About, 2.8c5a2b; Haiku's get_system_info). Unprivileged:
+ * the versions, the processor and how much memory there is, nothing of
+ * anyone's. One moment's answer: mem_free moves. E_BAD_ADDRESS: not
+ * writable memory of the caller's, and nothing written.
+ */
+#define SYS_SYSTEM_QUERY         0x98
 
 /*
  * files 0xA0-0xBF (privileged: GRANT_DISK). 32 numbers: the 18 calls did not
@@ -1351,6 +1363,29 @@ struct job_info {
     uint32_t killed;                            /* 1 once SYS_JOB_KILL has reached it */
     uint32_t priority_limit;                    /* its own job_limits.priority */
     uint32_t reserved;                          /* 0 */
+};
+
+/*
+ * ---- what the system is (SYS_SYSTEM_QUERY; unprivileged) ----
+ * Text is NUL-terminated, and empty when not known.
+ */
+#define SYSINFO_TEXT             16
+#define SYSINFO_CPU_NAME         48
+
+struct system_info {
+    uint64_t mem_total;                         /* bytes of RAM the kernel manages, its own included */
+    uint64_t mem_free;                          /* of those, free at the moment asked */
+    uint32_t abi_version;                       /* CXK_ABI_VERSION: the contract the kernel keeps */
+    uint32_t cpus;                              /* processors running, each logical one counted */
+    uint32_t cpu_family;                        /* as the processor reports itself, extended parts added */
+    uint32_t cpu_model;
+    uint32_t cpu_stepping;
+    uint32_t reserved;                          /* 0 */
+    char os_version[SYSINFO_TEXT];              /* the platform release (versions.json cxos) */
+    char os_name[SYSINFO_TEXT];                 /* its release name */
+    char kernel_version[SYSINFO_TEXT];          /* CXK's (versions.json cxk-kernel) */
+    char cpu_vendor[SYSINFO_TEXT];              /* "AuthenticAMD", "GenuineIntel", ... */
+    char cpu_name[SYSINFO_CPU_NAME];            /* its brand string, leading spaces dropped */
 };
 
 /* ---- the processes there are (SYS_PROCESS_QUERY; GRANT_INSPECT) ---- */
@@ -2014,6 +2049,7 @@ CXK_ABI_STATIC_ASSERT(sizeof(struct thread_info) == 56, "ABI layout: thread_info
 CXK_ABI_STATIC_ASSERT(sizeof(struct device_desc) == 56, "ABI layout: device_desc");
 CXK_ABI_STATIC_ASSERT(sizeof(struct mem_info) == 24, "ABI layout: mem_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct job_info) == 48, "ABI layout: job_info");
+CXK_ABI_STATIC_ASSERT(sizeof(struct system_info) == 152, "ABI layout: system_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct process_stat) == 96, "ABI layout: process_stat");
 CXK_ABI_STATIC_ASSERT(sizeof(struct process_info) == 56, "ABI layout: process_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct object_info_args) == 24, "ABI layout: object_info_args");

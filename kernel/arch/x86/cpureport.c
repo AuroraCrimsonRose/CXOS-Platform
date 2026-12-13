@@ -10,6 +10,7 @@
      apic <io-apic-routing 0|1> <local-apic 0|1> <this-cpu's-id> */
 
 #include "arch/hwreport.h"
+#include "arch/cpu.h"        /* arch_cpu_identity */
 #include "arch/x86/apic.h"
 #include "arch/x86/cpufeat.h"
 
@@ -70,4 +71,23 @@ void arch_hw_report(struct hw_out *o) {
     hw_u(o, (uint64_t)lapic_active());
     hw_x(o, lapic_id(), 8);
     hw_done(o);
+}
+
+/* arch/cpu.h: the CPU's identity, as the hardware report's "cpu" line
+   gives it, for SYS_SYSTEM_QUERY. */
+void arch_cpu_identity(struct arch_cpu_id *out) {
+    const struct cpu_info *ci = cpu_info();
+    uint32_t brand[13] = { 0 };     /* 48 bytes and a NUL the CPU may leave out */
+    if (ci->max_ext >= 0x80000004u)
+        for (uint32_t i = 0; i < 3; i++) cpuid_read(0x80000002u + i, 0, brand + 4 * i);
+    const char *b = (const char *)brand;
+    while (*b == ' ') b++;
+    unsigned n = 0;
+    for (; b[n] && n < sizeof out->name - 1; n++) out->name[n] = b[n];
+    for (; n < sizeof out->name; n++) out->name[n] = 0;
+    for (n = 0; ci->vendor[n] && n < sizeof out->vendor - 1; n++) out->vendor[n] = ci->vendor[n];
+    for (; n < sizeof out->vendor; n++) out->vendor[n] = 0;
+    out->family = ci->family;
+    out->model = ci->model;
+    out->stepping = ci->stepping;
 }

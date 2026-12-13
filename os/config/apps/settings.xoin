@@ -6,5 +6,6 @@
 program  = "settings"
 commands = [
     { command = "page.about", name = "About", keywords = ["version", "system", "licences", "licenses", "credits"] },
+    { command = "about.copy-info", name = "Copy system info", keywords = ["about", "version", "processor", "cpu", "memory", "report"] },
     { command = "page.security", name = "Security", keywords = ["keys", "signers", "trust", "certificates"] },
 ]

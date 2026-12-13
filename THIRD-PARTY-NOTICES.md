@@ -17,6 +17,13 @@ Each component keeps its own.
 | Five photographs from free-images.com: `mountain_dawn.jpg`, `facets.jpg`, `paper_fan_dark.jpg`, `paper_fan.jpg`, `light_trails.jpg` | `assets/image/background/` | Public domain or `CC0-1.0`, as the site states for every image it offers ("Every image is Public Domain or CC0"). The page each one came from was not recorded. | Added 2026-11-18 as the desktop's backgrounds; `mountain_dawn` is background 1, the default. **Not under `vendor/` because they are modified:** renamed, and their metadata stripped (`cxk picture strip`: EXIF with a camera's GPS position, XMP, IPTC), image data byte-for-byte as downloaded. Neither licence forbids either. The build converts them to QOI (`cxk picture build`) for `/System/Backgrounds/1.qoi` to `5.qoi`. |
 | ZXing.Net 0.16.11 | NuGet package reference of `devkit/CXEX.Tests` only | `Apache-2.0` | Test only, never part of CXOS or the DevKit: `PanicScreenTests` reads the panic screen's QR code with it. |
 
+The image carries each shipped row's licence text, the file the part came
+with, in `/System/Licenses/`, listed in `index.tsv` there; Settings' About
+page lists them (roadmap 2.8c5a2b). Both are staged from
+`os/config/licences.tsv`, and `LicenceIndexTests` holds that file to this
+table: a row whose "Where" names a path in the tree ships, and needs a row
+there with the licence given here. A new row here needs its row there.
+
 Removed on the same day: `assets/fonts/cx_term/` (`term_8`, `term_16`), the
 console fonts drawn for CXOS. Not third-party; CXOS now uses published fonts
 instead of drawing its own.
