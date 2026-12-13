@@ -51,6 +51,13 @@ struct dsv {
     icons: of_face,     // the symbolic icons, cxicons (2.8a′5b; mem 0: none)
     ui_mem: i32,        // the page its clients read the scale from (window.xfxn WIN_UI_SLOT)
     scale: u32,         // quarters
+    // 2.8c5b1: the look (WIN_LOOK_*), how many times it has changed, the
+    // face's family as the settings name it, and the settings domain a
+    // change is saved in ("ui"; a virtual screen's: none until a test names one)
+    look: u32,
+    look_n: u32,
+    family: [16]u8,     // SETTINGS_UI_FACE
+    ui_name: [16]u8,
     // 2.8c2a: the launcher Super starts (its slot + 1, 0: none running), and
     // how many of the window manager's asks for it have been answered
     launcher: u32,
@@ -119,6 +126,7 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     wm_init(&s.w, &s.comp, &s.desktop, &s.cursor, f, &s.trusted, &s.mark, &s.busy, &s.sheet);
     // a virtual screen remembers nothing until a test names its own domain
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_top_load(s, "apps"); }
+    if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_ui_domain(s, "ui"); }
     return 0;
 }
 
@@ -178,16 +186,20 @@ fn dsv_on_top(s: *dsv, c: u32, req: *ds_req) -> i32 {
     return wm_pin(&s.w, req.win, req.flags);
 }
 
-// The user's interface (2.8a′4): the face and scale /Shared/Config/ui.xuco
-// names (settings_ui_read), else CX Sans at 100 %. A face that will not
-// load falls back to CX Sans; with neither, clients draw the bitmap font.
-// The scale goes in a page each client maps read-only (WIN_UI_SLOT).
-// The symbolic icons are cxicons (2.8a′5b), whatever the face.
+// The user's interface (2.8a′4): the face and look /Shared/Config/ui.xuco
+// names (settings_ui_read), else CX Sans at 100 %, light. A face that will
+// not load falls back to CX Sans; with neither, clients draw the bitmap
+// font. The scale and the look go in a page each client maps read-only
+// (WIN_UI_SLOT). The symbolic icons are cxicons (2.8a′5b), whatever the face.
 fn dsv_ui_load(s: *dsv) -> void {
+    let u: settings_ui;
+    settings_ui_default(&u);
+    settings_ui_read("ui", &u);
+    strcopy(&s.family[0], &u.face[0], SETTINGS_UI_FACE);
+    s.scale = u.scale;
+    s.look = u.look;
     let family: [16]u8;     // SETTINGS_UI_FACE
-    strcopy(&family[0], "cxsans", 16);
-    s.scale = 4;
-    settings_ui_read(&family[0], &s.scale);
+    strcopy(&family[0], &u.face[0], 16);
     if (of_open(&s.face[0], &family[0], 400, 0) != 0) {
         strcopy(&family[0], "cxsans", 16);
         of_open(&s.face[0], &family[0], 400, 0);
@@ -197,11 +209,74 @@ fn dsv_ui_load(s: *dsv) -> void {
     let addr: u64 = 0;
     let m: i32 = ds_mem(WIN_UI_BYTES as u64, &addr);
     if (m <= 0) { return; }
-    let p: *u32 = addr as *u32;
-    p[0] = WIN_UI_VERSION;
-    p[1] = s.scale;
     vm_unmap(addr, 0);
     s.ui_mem = m;
+    dsv_ui_page(s);
+}
+
+// The page the clients read (WIN_UI_SLOT) made to say s.scale and s.look:
+// 0 or an error. The server keeps no mapping of it.
+fn dsv_ui_page(s: *dsv) -> i32 {
+    if (s.ui_mem <= 0) { return E_INVALID_ARGS; }
+    let a: vm_map_args;
+    memzero((&a) as *u8, sizeof a);
+    a.object = s.ui_mem as u32;
+    a.length = WIN_UI_BYTES as u64;
+    a.prot = MPROT_READ | MPROT_WRITE;
+    let rc: i32 = vm_map(&a);
+    if (rc != E_OK) { return rc; }
+    let p: *u32 = a.addr as *u32;
+    p[0] = WIN_UI_VERSION;
+    p[1] = s.scale;
+    p[2] = s.look;
+    p[3] = s.look_n;
+    vm_unmap(a.addr, 0);
+    return 0;
+}
+
+// The settings domain the look is saved in from now on ("" none).
+fn dsv_ui_domain(s: *dsv, name: *u8) -> void { strcopy(&s.ui_name[0], name, 16); }
+
+// DS_OP_APPEARANCE from client c (2.8c5b1): the look every client is
+// drawn in, a platform-signed app's alone (Settings): 0, E_ACCESS_DENIED,
+// E_INVALID_ARGS (a scale outside 4-16, a look with other bits), or the
+// error saving it, which changes nothing: the look is durable when it is
+// said to be, as Settings' every change is. The page then says it, and
+// each client is told (WM_EV_LOOK; one waiting, however many changes come
+// before it reads it). The look it already has changes nothing.
+fn dsv_appearance(s: *dsv, c: u32, req: *ds_req) -> i32 {
+    if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+    if (req.w < 4 || req.w > 16) { return E_INVALID_ARGS; }    // TK_SCALE_MIN, TK_SCALE_MAX
+    if ((req.flags & (0 - 1 - WIN_LOOK_ALL)) != 0) { return E_INVALID_ARGS; }
+    if (req.w == s.scale && req.flags == s.look) { return 0; }
+    if (s.ui_name[0] != 0) {
+        let u: settings_ui;
+        settings_ui_default(&u);
+        if (s.family[0] != 0) { strcopy(&u.face[0], &s.family[0], SETTINGS_UI_FACE); }
+        u.scale = req.w;
+        u.look = req.flags;
+        let rc: i32 = settings_ui_save(&s.ui_name[0], &u);
+        if (rc != 0) { return rc; }
+    }
+    s.scale = req.w;
+    s.look = req.flags;
+    s.look_n = s.look_n + 1;
+    dsv_ui_page(s);
+    let d: u32 = 0;
+    while (d < WM_CLIENT_MAX) {
+        let cl: *wm_client = &s.w.client[d];
+        if (cl.used == 1) {
+            let told: u32 = 0;
+            let k: u32 = 0;
+            while (k < cl.n) {
+                if (cl.ring[(cl.head + k) % WM_RING].kind == WM_EV_LOOK) { told = 1; }
+                k = k + 1;
+            }
+            if (told == 0) { wm_push(&s.w, d, WM_EV_LOOK, WM_NONE, s.scale as i32, s.look as i32, 0); }
+        }
+        d = d + 1;
+    }
+    return 0;
 }
 
 
@@ -809,6 +884,7 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_WINDOW_LIST) { rep.status = dsv_window_list(s, c, count); }
         if (req.op == DS_OP_ACTIVATE && count == 0) { rep.status = dsv_activate(s, c, req); }
         if (req.op == DS_OP_ON_TOP && count == 0) { rep.status = dsv_on_top(s, c, req); }
+        if (req.op == DS_OP_APPEARANCE && count == 0) { rep.status = dsv_appearance(s, c, req); }
         if (req.op == DS_OP_TITLE && count == 0 && wm_owns(&s.w, c, req.win) == 1) {
             req.title[WM_TITLE_LEN - 1] = 0;
             rep.status = wm_title_set(&s.w, req.win, &req.title[0]);

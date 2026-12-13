@@ -1,0 +1,250 @@
+# 2.8c5b1: the look (scale, light and dark, high contrast), applied at once
+# in every client. The store (std/settings.xfxn settings_ui_*); the
+# server's DS_OP_APPEARANCE, its page and WM_EV_LOOK (std/dserver.xfxn
+# dsv_appearance, dsv_ui_page); the toolkit taking it (std/toolkit_window.xfxn
+# tk_win_page, tk_look_set, tk_win_relook, tk_win_open); Settings'
+# Appearance page (apps/settings_app.xfxn).
+# Tests: look_tests.xfxn's lk_server (in-process); xtest.xfxn's
+# st_appearance (Settings, a real program, the whole way). server-any-scale
+# and server-any-bits stayed green at first: with a domain named the store
+# refuses those values too, so lk_server now asks before it names one.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[store-dark-unsaved]
+# the theme always written light
+expect = x: look: the server's, saved and told @ step 9042
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if ((u.look & SETTINGS_LOOK_DARK) != 0) { n = settings_cat(&body[0], sizeof body, n, "dark"); }
+===
+    if ((u.look & SETTINGS_LOOK_DARK) != 0) { n = settings_cat(&body[0], sizeof body, n, "light"); }
+>>>
+
+[store-contrast-unread]
+# contrast never read back
+expect = x: look: the server's, saved and told @ step 9042
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+        if (streq(&v[0], "on") == 1) { u.look = u.look | SETTINGS_LOOK_CONTRAST; }
+===
+        if (streq(&v[0], "on") == 1) { u.look = u.look; }
+>>>
+
+[server-anyone]
+# any client may change the look
+expect = x: look: the server's, saved and told @ step 9047
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+    if (req.w < 4 || req.w > 16) { return E_INVALID_ARGS; }    // TK_SCALE_MIN, TK_SCALE_MAX
+===
+    if (req.w < 4 || req.w > 16) { return E_INVALID_ARGS; }    // TK_SCALE_MIN, TK_SCALE_MAX
+>>>
+
+[server-any-scale]
+# a scale outside 4-16 taken
+expect = x: look: the server's, saved and told @ step 9048
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (req.w < 4 || req.w > 16) { return E_INVALID_ARGS; }    // TK_SCALE_MIN, TK_SCALE_MAX
+===
+    if (req.w < 3 || req.w > 17) { return E_INVALID_ARGS; }    // TK_SCALE_MIN, TK_SCALE_MAX
+>>>
+
+[server-any-bits]
+# a look with other bits taken
+expect = x: look: the server's, saved and told @ step 9048
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if ((req.flags & (0 - 1 - WIN_LOOK_ALL)) != 0) { return E_INVALID_ARGS; }
+===
+    if ((req.flags & (0 - 1 - WIN_LOOK_ALL - 4)) != 0) { return E_INVALID_ARGS; }
+>>>
+
+[server-page-unwritten]
+# the page not made to say the change
+expect = x: look: the server's, saved and told @ step 9049
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    s.look_n = s.look_n + 1;
+    dsv_ui_page(s);
+===
+    s.look_n = s.look_n + 1;
+>>>
+
+[server-nobody-told]
+# no client told
+expect = x: look: the server's, saved and told @ step 9050
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+            if (told == 0) { wm_push(&s.w, d, WM_EV_LOOK, WM_NONE, s.scale as i32, s.look as i32, 0); }
+===
+            if (told == 2) { wm_push(&s.w, d, WM_EV_LOOK, WM_NONE, s.scale as i32, s.look as i32, 0); }
+>>>
+
+[server-told-twice]
+# a client told again before it read the first
+expect = x: look: the server's, saved and told @ step 9052
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+                if (cl.ring[(cl.head + k) % WM_RING].kind == WM_EV_LOOK) { told = 1; }
+===
+                if (cl.ring[(cl.head + k) % WM_RING].kind == WM_EV_LOOK) { told = 0; }
+>>>
+
+[server-same-is-change]
+# the look it has already taken as a change
+expect = x: look: the server's, saved and told @ step 9053
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (req.w == s.scale && req.flags == s.look) { return 0; }
+===
+    if (req.w == s.scale && req.flags == s.look && req.w == 0) { return 0; }
+>>>
+
+[server-unsaved-applied]
+# a change it could not save applied anyway
+expect = x: look: the server's, saved and told @ step 9054
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        let rc: i32 = settings_ui_save(&s.ui_name[0], &u);
+        if (rc != 0) { return rc; }
+===
+        let rc: i32 = settings_ui_save(&s.ui_name[0], &u);
+        if (rc != 0) { rc = 0; }
+>>>
+
+[toolkit-event-ignored]
+# WM_EV_LOOK passed on, the look not taken
+expect = x: settings: Appearance, the whole way @ step 9073
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+            rc = tk_win_relook(tw);
+===
+            rc = 0;
+>>>
+
+[toolkit-no-dark]
+# dark never taken from the page
+expect = x: settings: Appearance, the whole way @ step 9073
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+    if (ui.dark != dark) { tk_set_dark(ui, dark); }
+===
+    if (ui.dark != dark && dark == 0) { tk_set_dark(ui, dark); }
+>>>
+
+[toolkit-no-contrast]
+# high contrast never taken from the page
+expect = x: settings: Appearance, the whole way @ step 9075
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+    if (ui.contrast != hc) { tk_set_contrast(ui, hc); }
+===
+    if (ui.contrast != hc && hc == 0) { tk_set_contrast(ui, hc); }
+>>>
+
+[toolkit-no-resize]
+# a new scale drawn in the old window's pixels
+expect = x: settings: Appearance, the whole way @ step 9077
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+    return tk_win_resize(tw, w, h);
+}
+===
+    return tk_size(tw.ui, ow, oh);
+}
+>>>
+
+[toolkit-open-light]
+# a window opened in the light look, whatever the page says
+expect = x: settings: Appearance, the whole way @ step 9083
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+    if (tk_win_page(&q, &l) == 1) { tk_look_set(ui, l); }
+===
+    if (tk_win_page(&q, &l) == 2) { tk_look_set(ui, l); }
+>>>
+
+[settings-stale-look]
+# Settings not shown what the server says: its next option starts from
+# the look before
+expect = x: settings: Appearance, the whole way @ step 9075
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (ev.kind == TK_EV_LOOK) { sg_look_show(); }
+===
+        if (ev.kind == TK_EV_LOOK) { }
+>>>
+
+[settings-revert-defaults]
+# Revert goes to the defaults, not the look it found
+expect = x: settings: Appearance, the whole way @ step 9078
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    else if (streq(name, "appearance.revert") == 1) { q = sg_was_q; l = sg_was_look; }
+===
+    else if (streq(name, "appearance.revert") == 1) { q = 4; l = 0; }
+>>>
+
+[settings-radio-ignored]
+# the scale's radios ask nothing
+expect = x: settings: Appearance, the whole way @ step 9080
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (id == sg_scale_r[k] && v != 0) { sg_ask(4 + k, sg_look); return; }
+===
+        if (id == sg_scale_r[k] && v != 0) { return; }
+>>>
+
+[settings-switch-ignored]
+# the Dark switch asks nothing
+expect = x: settings: Appearance, the whole way @ step 9081
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (id == sg_dark) {
+===
+    if (id == sg_dark + 1000) {
+>>>
+
+[settings-pending-dropped]
+# an option that starts Settings is never applied
+expect = x: settings: Appearance, the whole way @ step 9085
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (sg_pending[0] != 0) { sg_option(&sg_pending[0]); sg_pending[0] = 0; }
+===
+    sg_pending[0] = 0;
+>>>
+
+[toolkit-fit-ratchets]
+# a window at its tree's size scaled as any other: back at the first
+# scale (the keyboard's 125 %) it is wider than it was
+expect = x: settings: Appearance, the whole way @ step 9080
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+    if (ow <= ofw) { w = fw; }
+===
+    if (ow <= ofw && ow == 0) { w = fw; }
+>>>

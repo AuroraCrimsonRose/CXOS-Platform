@@ -30,11 +30,16 @@ const WIN_LOCALE_BYTES: u32 = 32776;    // 8 + 2 x WIN_LOCALE_ONE
 // the user's interface (2.8a′4), from the server's /Shared/Config/ui.xuco:
 // its UI face, regular and bold, each an XFNT v2 file in a memory object to
 // map read-only and check (of_map); and a page, read-only too, of u32
-// WIN_UI_VERSION and u32 the scale in quarters (4-16)
+// WIN_UI_VERSION, u32 the scale in quarters (4-16), u32 the look
+// (WIN_LOOK_*) and u32 how many times the look has changed (2.8c5b1): the
+// server writes it before it tells each client WM_EV_LOOK
 const WIN_FACE_SLOT: u32 = 6;
 const WIN_FACE_BOLD_SLOT: u32 = 7;
 const WIN_UI_SLOT: u32 = 8;
-const WIN_UI_VERSION: u32 = 1;
+const WIN_UI_VERSION: u32 = 2;
+const WIN_LOOK_DARK: u32 = 1;       // the dark tokens
+const WIN_LOOK_CONTRAST: u32 = 2;   // the high-contrast tokens, whatever dark says
+const WIN_LOOK_ALL: u32 = 3;
 const WIN_UI_BYTES: u32 = 4096;
 // the symbolic icons (2.8a′5b): cxicons, an XFNT v2 face with names, in a
 // memory object to map read-only and check (of_map), as the faces are
@@ -59,6 +64,7 @@ const DS_OP_ACTIVATE: u32 = 16;    // win: one the list holds; the taskbar's alo
 const DS_OP_ON_TOP: u32 = 17;      // win: its own; flags: 1 on, 0 off; a platform-signed app's alone (2.8c3b) -> status: 0 or an error
 const DS_OP_TITLE: u32 = 18;       // win: its own; title: the new one (2.8c5a1) -> status: 0 or an error
 const DS_OP_OPENED: u32 = 19;      // after WM_EV_OPEN: the command asked of this running app (2.8c5a1) -> status: its length, 0 none; text: it
+const DS_OP_APPEARANCE: u32 = 20;  // w: the scale in quarters (4-16); flags: WIN_LOOK_*; a platform-signed app's alone (Settings, 2.8c5b1) -> status: 0 or an error
 
 // The window list the taskbar is shown (2.8c2b): the ordinary windows on
 // the screen's workspace, the launcher's left out, oldest first. A window
@@ -240,6 +246,21 @@ fn win_opened(w: *win, out: *u8) -> i32 {
     rep.text[WM_TITLE_LEN - 1] = 0;
     strcopy(out, &rep.text[0], WM_TITLE_LEN);
     return strlen(out) as i32;
+}
+
+// The look every client is drawn in (2.8c5b1): the scale in quarters
+// (4-16) and WIN_LOOK_* -> 0 or an error. Only a platform-signed app
+// (Settings) may: anyone else is refused E_ACCESS_DENIED. The server saves
+// it, puts it in the page each client reads (WIN_UI_SLOT) and tells every
+// client WM_EV_LOOK, this one too.
+fn win_appearance(w: *win, scale: u32, look: u32) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_APPEARANCE;
+    req.w = scale;
+    req.flags = look;
+    return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
 }
 
 // The window list (2.8c2b) into memory the caller made (at least sizeof

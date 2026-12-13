@@ -405,6 +405,34 @@ was its own, so opened from there it shows About with the button focused
 and copies once Enter is pressed. An option's command shows the page it
 is on (`about.x` on `page.about`), which the index's boot test holds.
 
+Appearance (2.8c5b1), Settings' first page, is the look every client is
+drawn in: the scale (100 to 200 %, a quarter a step; 400 % stays the
+shell's `ui`), dark, and high contrast (`CX_TOOLKIT.md` §8, §11). The look
+is the server's. Settings asks for a change (`DS_OP_APPEARANCE`,
+`win_appearance`: the scale in quarters and `WIN_LOOK_*`), which the
+server takes from a platform-signed app alone; it saves it first
+(`/Shared/Config/ui.xuco`, `theme` and `contrast` beside `face` and
+`scale`: a change it cannot save is refused and changes nothing), then
+writes it into the page every client maps read-only (`WIN_UI_SLOT`:
+version 2, the scale, the look, a count of changes) and tells every
+client `WM_EV_LOOK`, one waiting at most. The toolkit takes it in
+`tk_win_next` (`tk_win_relook`): dark and contrast at once, and a new
+scale with a resizable window kept its size in logical units (never less than
+its tree asks; a panel keeps its width; one not opened `WM_F_RESIZE`
+keeps its pixels, as the server holds it to; Settings opens resizable),
+then hands the app `TK_EV_LOOK`
+(the terminal counts its cells again). A window opens in the look the page
+says (`tk_win_open`; an app may force its own after, as the gallery's
+Ctrl+D does). Settings' controls show what the server says, never what was
+asked: a change refused (a build whose Settings is not the platform's)
+leaves them as they were. Its commands change the look as its controls do
+(`appearance.dark`, `.contrast`, `.larger`, `.smaller`), with Haiku's
+Revert (the look Settings found when it started) and Defaults (100 %,
+light, contrast off); one that starts Settings is applied once its window
+is open. Not yet: the accent (c5b2), the server's own frames and title
+bars in the look, and the face from Settings (the shell's `ui` alone, from
+the server's next start).
+
 ## 7. Input and trusted UI
 
 - Input goes only to the focused window. Global hotkeys need a capability.

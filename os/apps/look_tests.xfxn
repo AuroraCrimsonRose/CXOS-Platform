@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/look_tests.xfxn - the look every client is drawn in (roadmap 2.8c5b1),
+// imported by xtest. Aurora Tejeda / CATX Systems
+//
+// 9040: the server's half, in-process (taskbar_tests' tx): what the look is
+// saved as, who may change it, the page every client reads, and that each
+// client is told once. The whole way, with Settings a real program, is
+// xtest's st_appearance (9070).
+
+import "taskbar_tests.xfxn";      // tx, tx_up, tx_count: an in-process server
+
+// The page the server's clients read (WIN_UI_SLOT), word k.
+fn lk_page(k: u32) -> u32 {
+    let a: vm_map_args;
+    memzero((&a) as *u8, sizeof a);
+    a.object = tx.ui_mem as u32;
+    a.length = WIN_UI_BYTES as u64;
+    a.prot = MPROT_READ;
+    if (vm_map(&a) != E_OK) { return 0xFFFFFFFF; }
+    let v: u32 = (a.addr as *u32)[k];
+    vm_unmap(a.addr, 0);
+    return v;
+}
+
+// DS_OP_APPEARANCE from client c.
+fn lk_ask(c: u32, scale: u32, look: u32) -> i32 {
+    let req: ds_req;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_APPEARANCE;
+    req.w = scale;
+    req.flags = look;
+    return dsv_appearance(&tx, c, &req);
+}
+
+// The page says scale q, look l and n changes: 1 or 0.
+fn lk_says(q: u32, l: u32, n: u32) -> u32 {
+    if (lk_page(0) != WIN_UI_VERSION || lk_page(1) != q || lk_page(2) != l || lk_page(3) != n) { return 0; }
+    return 1;
+}
+
+// 9040: the look is saved as the settings say (scale, theme, contrast) and
+// read back; a scale or look out of range is not saved. The server takes
+// a change from a platform-signed client alone, and a scale outside 4-16
+// or a look with other bits from nobody; a change it takes is saved, in
+// the page with its count, and told to every client once, however many
+// come before it reads; the look it has already is no change; and one it
+// cannot save changes nothing and tells nobody.
+fn lk_server(arg: u64) -> i32 {
+    if (WIN_LOOK_DARK != SETTINGS_LOOK_DARK || WIN_LOOK_CONTRAST != SETTINGS_LOOK_CONTRAST) { return 9041; }
+    let u: settings_ui;
+    let r: settings_ui;
+    settings_ui_default(&u);
+    u.scale = 6;
+    u.look = SETTINGS_LOOK_DARK | SETTINGS_LOOK_CONTRAST;
+    settings_ui_default(&r);
+    if (settings_ui_save("uitest", &u) != 0) { return 9042; }
+    settings_ui_read("uitest", &r);
+    if (r.scale != 6 || r.look != 3 || streq(&r.face[0], "cxsans") == 0) { return 9042; }
+    u.look = 0;
+    if (settings_ui_save("uitest", &u) != 0) { return 9043; }
+    settings_ui_read("uitest", &r);
+    if (r.look != 0) { return 9043; }
+    u.scale = 17;
+    if (settings_ui_save("uitest", &u) != E_INVALID_ARGS) { return 9044; }
+    u.scale = 4;
+    u.look = 4;
+    if (settings_ui_save("uitest", &u) != E_INVALID_ARGS) { return 9044; }
+    settings_ui_read("uitest", &r);
+    if (r.scale != 6 || r.look != 0) { return 9044; }
+
+    if (tx_up() != 0) { return 9040; }
+    let rc: i32 = 0;
+    dsv_ui_load(&tx);
+    tx.scale = 4;
+    tx.look = 0;
+    if (tx.ui_mem <= 0 || dsv_ui_page(&tx) != 0) { rc = 9045; }
+    if (rc == 0 && lk_says(4, 0, 0) == 0) { rc = 9046; }
+    let w: *wm = &tx.w;
+    let plat: u32 = wm_client_new(w);
+    let other: u32 = wm_client_new(w);
+    w.client[plat].trust = PROC_TRUST_PLATFORM;
+    // anyone else: refused, nothing changed, nobody told
+    if (rc == 0 && lk_ask(other, 6, WIN_LOOK_DARK) != E_ACCESS_DENIED) { rc = 9047; }
+    if (rc == 0 && (lk_says(4, 0, 0) == 0 || tx_count(plat, WM_EV_LOOK) != 0 || tx_count(other, WM_EV_LOOK) != 0)) { rc = 9047; }
+    // out of range, from the platform: refused
+    if (rc == 0 && (lk_ask(plat, 3, 0) != E_INVALID_ARGS || lk_ask(plat, 17, 0) != E_INVALID_ARGS
+        || lk_ask(plat, 6, 4) != E_INVALID_ARGS)) { rc = 9048; }
+    if (rc == 0 && (lk_says(4, 0, 0) == 0 || tx_count(plat, WM_EV_LOOK) != 0)) { rc = 9048; }
+    // from here it saves: the refusals above are the server's own, not
+    // the store's (which refuses those scales and bits too)
+    dsv_ui_domain(&tx, "uitest");
+    // taken: in the page, saved, and each client told what it is
+    if (rc == 0 && lk_ask(plat, 6, WIN_LOOK_DARK) != 0) { rc = 9049; }
+    if (rc == 0 && lk_says(6, WIN_LOOK_DARK, 1) == 0) { rc = 9049; }
+    if (rc == 0 && (tx_count(plat, WM_EV_LOOK) != 1 || tx_count(other, WM_EV_LOOK) != 1)) { rc = 9050; }
+    if (rc == 0) {
+        let ev: wm_event;
+        if (wm_take(w, other, &ev) != 1 || ev.kind != WM_EV_LOOK || ev.a != 6 || ev.b != 1) { rc = 9050; }
+    }
+    settings_ui_default(&r);
+    settings_ui_read("uitest", &r);
+    if (rc == 0 && (r.scale != 6 || r.look != SETTINGS_LOOK_DARK)) { rc = 9051; }
+    // another before they read: told once more at most
+    if (rc == 0 && lk_ask(plat, 6, WIN_LOOK_DARK | WIN_LOOK_CONTRAST) != 0) { rc = 9052; }
+    if (rc == 0 && (lk_says(6, 3, 2) == 0 || tx_count(plat, WM_EV_LOOK) != 1 || tx_count(other, WM_EV_LOOK) != 1)) { rc = 9052; }
+    // the same again: no change, nobody told
+    if (rc == 0) {
+        tx_clear(plat);
+        tx_clear(other);
+        if (lk_ask(plat, 6, 3) != 0 || lk_says(6, 3, 2) == 0 || tx_count(plat, WM_EV_LOOK) != 0 || tx_count(other, WM_EV_LOOK) != 0) { rc = 9053; }
+    }
+    // a change it cannot save: refused, the page as it was, nobody told
+    if (rc == 0) {
+        dsv_ui_domain(&tx, "nodir/uitest");
+        if (lk_ask(plat, 4, 0) == 0 || lk_says(6, 3, 2) == 0 || tx_count(plat, WM_EV_LOOK) != 0 || tx_count(other, WM_EV_LOOK) != 0) { rc = 9054; }
+        else if (tx.scale != 6 || tx.look != 3) { rc = 9054; }
+    }
+    tx_down();
+    return rc;
+}

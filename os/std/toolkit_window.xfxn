@@ -19,6 +19,7 @@ struct tk_win {
     ui: *tk_ui,
     open: u32,
     in_flight: u32,
+    flags: u32,         // WM_F_*, as opened
     last: ds_damage,    // what the commit before this one drew
     font: ds_font,
     has_font: u32,
@@ -49,22 +50,95 @@ fn tk_win_font(tw: *tk_win) -> u32 {
     return 1;
 }
 
-// The scale the user chose (2.8a′4), from slot WIN_UI_SLOT (the server's,
-// window.xfxn): quarters, 4-16, or 4 (100 %) if none was given.
-fn tk_win_scale() -> u32 {
+// The page in slot WIN_UI_SLOT (the server's, window.xfxn): the scale the
+// user chose (2.8a′4; quarters, 4-16) into *scale and the look (2.8c5b1;
+// WIN_LOOK_*) into *look -> 1, or 0 if there is no page, or none this
+// reads, and both are left as they were.
+fn tk_win_page(scale: *u32, look: *u32) -> u32 {
     let h: i32 = args_handle(WIN_UI_SLOT);
-    if (h <= 0) { return 4; }
+    if (h <= 0) { return 0; }
     let a: vm_map_args;
     memzero((&a) as *u8, sizeof a);
     a.object = h as u32;
     a.length = WIN_UI_BYTES as u64;
     a.prot = MPROT_READ;
-    if (vm_map(&a) != E_OK) { return 4; }
+    if (vm_map(&a) != E_OK) { return 0; }
     let p: *u32 = a.addr as *u32;
-    let q: u32 = 4;
-    if (p[0] == WIN_UI_VERSION && p[1] >= TK_SCALE_MIN && p[1] <= TK_SCALE_MAX) { q = p[1]; }
+    let ok: u32 = 0;
+    // one copy of each: the server may write it again while this reads
+    let v: u32 = p[0];
+    let q: u32 = p[1];
+    let l: u32 = p[2];
     vm_unmap(a.addr, 0);
+    if (v == WIN_UI_VERSION && q >= TK_SCALE_MIN && q <= TK_SCALE_MAX && (l & (0 - 1 - WIN_LOOK_ALL)) == 0) {
+        *scale = q;
+        *look = l;
+        ok = 1;
+    }
+    return ok;
+}
+
+// The scale the user chose (2.8a′4), from slot WIN_UI_SLOT: quarters,
+// 4-16, or 4 (100 %) if none was given.
+fn tk_win_scale() -> u32 {
+    let q: u32 = 4;
+    let l: u32 = 0;
+    tk_win_page(&q, &l);
     return q;
+}
+
+// ui drawn in look (WIN_LOOK_*): dark, and high contrast, each changed only
+// if it differs (2.8c5b1).
+fn tk_look_set(ui: *tk_ui, look: u32) -> void {
+    let dark: u32 = 0;
+    let hc: u32 = 0;
+    if ((look & WIN_LOOK_DARK) != 0) { dark = 1; }
+    if ((look & WIN_LOOK_CONTRAST) != 0) { hc = 1; }
+    if (ui.dark != dark) { tk_set_dark(ui, dark); }
+    if (ui.contrast != hc) { tk_set_contrast(ui, hc); }
+}
+
+// The look the server says now (WM_EV_LOOK, 2.8c5b1) taken: dark and
+// contrast; and a new scale, a window opened WM_F_RESIZE kept its size in
+// logical units
+// (never less than its tree asks for, and a side that was what it asked
+// stays so; a panel keeps the width the server
+// gave it), so it looks as it did, only larger or smaller. 0, or the
+// error of a resize the server refused (the ui is then back at the old
+// size, at the new scale).
+fn tk_win_relook(tw: *tk_win) -> i32 {
+    let q: u32 = tw.ui.scale;
+    let l: u32 = 0;
+    if (tw.ui.dark != 0) { l = l | WIN_LOOK_DARK; }
+    if (tw.ui.contrast != 0) { l = l | WIN_LOOK_CONTRAST; }
+    if (tk_win_page(&q, &l) == 0) { return 0; }
+    tk_look_set(tw.ui, l);
+    if (q == tw.ui.scale) { return 0; }
+    let oq: u32 = tw.ui.scale;
+    let ow: u32 = tw.ui.canvas.width;
+    let oh: u32 = tw.ui.canvas.height;
+    // a side the window had at its tree's size stays at it: back and forth
+    // between two scales, it comes back to the size it had
+    let ofw: u32 = 0;
+    let ofh: u32 = 0;
+    tk_fit(tw.ui, &ofw, &ofh);
+    tk_set_scale(tw.ui, q);
+    let w: u32 = (ow * q + oq / 2) / oq;
+    let h: u32 = (oh * q + oq / 2) / oq;
+    let fw: u32 = 0;
+    let fh: u32 = 0;
+    tk_fit(tw.ui, &fw, &fh);
+    if (w < fw) { w = fw; }
+    if (h < fh) { h = fh; }
+    if (ow <= ofw) { w = fw; }
+    if (oh <= ofh) { h = fh; }
+    if ((tw.flags & WM_F_PANEL) != 0) { w = ow; }
+    if (w == 0) { w = 1; }
+    if (h == 0) { h = 1; }
+    // a window not opened resizable keeps its pixels (the server refuses
+    // any other size, 2.8b2b): laid out again in them, at the new scale
+    if (tw.open == 0 || (tw.flags & WM_F_RESIZE) == 0) { return tk_size(tw.ui, ow, oh); }
+    return tk_win_resize(tw, w, h);
 }
 
 // The server's UI face, from slots WIN_FACE_SLOT and WIN_FACE_BOLD_SLOT,
@@ -186,6 +260,11 @@ fn tk_win_open(tw: *tk_win, ui: *tk_ui, ep: i32, title: *u8, flags: u32) -> i32 
     tw.ui = ui;
     tw.open = 0;
     tw.in_flight = 0;
+    tw.flags = flags;
+    // drawn as the user chose (2.8c5b1): an app may force its own after
+    let q: u32 = ui.scale;
+    let l: u32 = 0;
+    if (tk_win_page(&q, &l) == 1) { tk_look_set(ui, l); }
     let w: u32 = 0;
     let h: u32 = 0;
     tk_fit(ui, &w, &h);
@@ -230,9 +309,15 @@ fn tk_win_close(tw: *tk_win) -> void {
 }
 
 // Open again at another size (after a change of scale): 0 or an error.
+// The ui keeps the look it had (an app's own, the gallery's Ctrl+D).
 fn tk_win_reopen(tw: *tk_win, ep: i32, title: *u8, flags: u32) -> i32 {
     if (tw.open == 1) { win_close(&tw.w); tw.open = 0; }
-    return tk_win_open(tw, tw.ui, ep, title, flags);
+    let look: u32 = 0;
+    if (tw.ui.dark != 0) { look = look | WIN_LOOK_DARK; }
+    if (tw.ui.contrast != 0) { look = look | WIN_LOOK_CONTRAST; }
+    let rc: i32 = tk_win_open(tw, tw.ui, ep, title, flags);
+    tk_look_set(tw.ui, look);
+    return rc;
 }
 
 // Do what the ui asked of the clipboard (a copy, or the read for a paste),
@@ -282,7 +367,8 @@ fn tk_win_copy_text(tw: *tk_win, s: *u8, n: u32) -> i32 {
 
 // The next thing for the app, blocking: widgets' events, keys nobody took,
 // TK_EV_CLOSE, TK_EV_WAKE (another thread's win_wake), TK_EV_WINDOWS (the
-// taskbar's: the window list changed), or TK_EV_GONE with
+// taskbar's: the window list changed), TK_EV_OPEN, TK_EV_LOOK (the look
+// changed, and is taken: tk_win_relook), or TK_EV_GONE with
 // the error in value. Drawing happens in
 // here, between events.
 fn tk_win_next(tw: *tk_win, ev: *tk_event) -> void {
@@ -305,6 +391,13 @@ fn tk_win_next(tw: *tk_win, ev: *tk_event) -> void {
         else if (we.kind == WM_EV_WAKE) { ev.kind = TK_EV_WAKE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
         else if (we.kind == WM_EV_WINDOWS) { ev.kind = TK_EV_WINDOWS; ev.id = 0; ev.value = we.a; ev.code = 0; return; }
         else if (we.kind == WM_EV_OPEN) { ev.kind = TK_EV_OPEN; ev.id = 0; ev.value = 0; ev.code = 0; return; }
+        else if (we.kind == WM_EV_LOOK) {
+            rc = tk_win_relook(tw);
+            if (rc != 0 && tw.ui.canvas.px == 0) {
+                ev.kind = TK_EV_GONE; ev.id = 0; ev.value = rc; ev.code = 0; return;
+            }
+            ev.kind = TK_EV_LOOK; ev.id = 0; ev.code = tw.ui.canvas.width; ev.value = tw.ui.canvas.height as i32; return;
+        }
         else if (we.kind == WM_EV_RESIZE) {
             // a refusal keeps the size it had; a ui left with no canvas is the end
             rc = tk_win_resize(tw, we.a as u32, we.b as u32);

@@ -190,6 +190,7 @@ const WM_EV_WAKE: u32 = 7;          // the client asked to be woken (DS_OP_WAKE,
 const WM_EV_RESIZE: u32 = 8;        // a, b: the content size the user asks for; answered with DS_OP_WINDOW_SIZE (2.8b2b)
 const WM_EV_WINDOWS: u32 = 9;       // the window list changed: ask for it (DS_OP_WINDOW_LIST; the taskbar's, 2.8c2b)
 const WM_EV_OPEN: u32 = 10;         // the server was asked to open one of this app's commands: ask which (DS_OP_OPENED; 2.8c5a1)
+const WM_EV_LOOK: u32 = 11;         // the look changed (DS_OP_APPEARANCE): read the page in WIN_UI_SLOT again (2.8c5b1)
 
 struct wm_event {
     kind: u32,

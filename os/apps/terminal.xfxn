@@ -269,6 +269,7 @@ fn _start() -> void {
         if (ev.kind == TK_EV_CLOSE) { te_end(fail); }
         if (ev.kind == TK_EV_GONE) { te_end(5); }
         if (ev.kind == TK_EV_RESIZE) { te_resize(ev.code, ev.value as u32); }
+        if (ev.kind == TK_EV_LOOK) { te_resize(ev.code, ev.value as u32); }     // its cells are another size (2.8c5b1)
         if (te_owed == 1) { te_tell_size(); }
         if (te_owed_int == 1) { te_interrupt(); }
         // the output ended: the shell, and all it left running, are gone

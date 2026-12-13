@@ -5,6 +5,13 @@
 // runs by the same name; xtest holds the two lists equal.
 program  = "settings"
 commands = [
+    { command = "page.appearance", name = "Appearance", keywords = ["display", "theme", "look", "scale", "size"] },
+    { command = "appearance.dark", name = "Dark mode", keywords = ["dark", "light", "theme", "night"] },
+    { command = "appearance.contrast", name = "High contrast", keywords = ["contrast", "accessibility", "vision", "theme"] },
+    { command = "appearance.larger", name = "Make everything larger", keywords = ["scale", "size", "zoom", "bigger", "text"] },
+    { command = "appearance.smaller", name = "Make everything smaller", keywords = ["scale", "size", "zoom", "text"] },
+    { command = "appearance.revert", name = "Revert appearance", keywords = ["undo", "look", "theme", "scale"] },
+    { command = "appearance.defaults", name = "Default appearance", keywords = ["reset", "look", "theme", "scale"] },
     { command = "page.about", name = "About", keywords = ["version", "system", "licences", "licenses", "credits"] },
     { command = "about.copy-info", name = "Copy system info", keywords = ["about", "version", "processor", "cpu", "memory", "report"] },
     { command = "page.security", name = "Security", keywords = ["keys", "signers", "trust", "certificates"] },

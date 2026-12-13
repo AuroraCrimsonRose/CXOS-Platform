@@ -4,6 +4,19 @@
 
 settings-name = Settings
 settings-pages = Pages
+settings-appearance = Appearance
+settings-appearance-line = How everything on the screen looks: its size, light or dark, and contrast.
+settings-appearance-scale = The size of text and everything else:
+settings-appearance-100 = 100 %
+settings-appearance-125 = 125 %
+settings-appearance-150 = 150 %
+settings-appearance-175 = 175 %
+settings-appearance-200 = 200 %
+settings-appearance-dark = Dark
+settings-appearance-contrast = High contrast
+settings-appearance-note = Every window changes at once, and the change is kept.
+settings-revert = Revert
+settings-defaults = Defaults
 settings-about = About
 settings-about-line = This computer, its system, and the licences of the parts it is made of.
 settings-security = Security

@@ -509,15 +509,14 @@ fn ui_word(s: *u8, w: *u8) -> u32 {
 }
 
 fn cmd_ui(arg: *u8) -> void {
-    let face: [16]u8;       // SETTINGS_UI_FACE
-    strcopy(&face[0], "cxsans", 16);
-    let scale: u32 = 4;
-    settings_ui_read(&face[0], &scale);
+    let u: settings_ui;
+    settings_ui_default(&u);
+    settings_ui_read("ui", &u);
     if (arg[0] == 0) {
         puts("ui: face ");
-        puts(&face[0]);
+        puts(&u.face[0]);
         puts(", scale ");
-        print_u32(scale * 25);
+        print_u32(u.scale * 25);
         puts("% - 'ui face <family>', 'ui scale <100-400>'; displayd uses them from its next start\n");
         return;
     }
@@ -525,7 +524,7 @@ fn cmd_ui(arg: *u8) -> void {
     if (at > 0) {
         let q: u32 = settings_ui_quarters(&arg[at]);
         if (q == 0) { puts("ui: a scale is 100 to 400, in steps of 25\n"); return; }
-        scale = q;
+        u.scale = q;
     } else {
         at = ui_word(arg, "face");
         if (at == 0) { puts("ui: 'ui', 'ui face <family>' or 'ui scale <percent>'\n"); return; }
@@ -546,13 +545,13 @@ fn cmd_ui(arg: *u8) -> void {
         k = k + strcopy(&path[k], name, 40 - k);
         strcopy(&path[k], ".xfnt", 40 - k);
         if (file_size(&path[0]) < 0) { puts("ui: no such face in /System/Fonts\n"); return; }
-        strcopy(&face[0], name, 16);
+        strcopy(&u.face[0], name, SETTINGS_UI_FACE);
     }
-    if (settings_ui_save(&face[0], scale) != 0) { puts("ui: could not be saved\n"); return; }
+    if (settings_ui_save("ui", &u) != 0) { puts("ui: could not be saved\n"); return; }
     puts("ui: face ");
-    puts(&face[0]);
+    puts(&u.face[0]);
     puts(", scale ");
-    print_u32(scale * 25);
+    print_u32(u.scale * 25);
     puts("% from displayd's next start\n");
 }
 

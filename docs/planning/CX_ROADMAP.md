@@ -1844,6 +1844,27 @@ language work in `language/CX_X_PLAN.md`.
      (neither the public domain nor CC0 asks one). Left: the texts are
      listed, not shown (no viewer yet); the page does not scroll, so a
      short window clips its foot.
+     **c5b goes in two** (2026-12-13): **c5b1** the scale, light and dark,
+     and contrast, the server's to keep and tell; **c5b2** the accent, a
+     set held to the contrast ratios light and dark hold now.
+     **c5b1 done** (2026-12-13): Appearance, Settings' first page: the
+     scale's radios (100 to 200 %), Dark and High contrast, Revert and
+     Defaults, and commands for each (`appearance.dark`, `.contrast`,
+     `.larger`, `.smaller`, `.revert`, `.defaults`) the launcher finds.
+     Settings asks the server (`DS_OP_APPEARANCE`, platform-signed apps
+     alone), which saves the look first (`ui.xuco` gains `theme` and
+     `contrast`; unsaved, nothing changes), writes it into the page every
+     client reads (`WIN_UI_SLOT`, version 2) and tells every client once
+     (`WM_EV_LOOK`); the toolkit takes it (`tk_win_relook`: a window keeps
+     its size in logical units) and opens new windows in it
+     (`system/CX_DISPLAY.md` §6). Left: the server's frames and title bars
+     keep their own colours and size; the face is still the shell's `ui`,
+     from the server's next start; a window not opened resizable keeps
+     its pixels at a new scale (the server refuses a client's own resize of
+     it, 2.8b2b: for Aurora to decide), so Settings opens resizable; a new
+     scale lays out and draws Settings again in 25 to 50 s guest under
+     -icount; the terminal's margins stay those of
+     the scale it started at.
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),
      after the toolkit, its first user. What 2.4-2.5 built, for anyone: windows,

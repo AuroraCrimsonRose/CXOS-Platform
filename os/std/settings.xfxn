@@ -212,15 +212,34 @@ fn settings_get_str(text: *u8, len: u32, key: *u8, out: *u8, cap: u32) -> i32 {
     return 1;
 }
 
-// ---- the user's interface (roadmap 2.8a′4) ----
+// ---- the user's interface (roadmap 2.8a′4, 2.8c5b1) ----
 //
-// /Shared/Config/ui.<slot>.xuco: `face`, the UI's font family (a name in
-// /System/Fonts: cxsans and its -b, -i, -bi), and `scale`, a percentage
-// of 100 to 400 in steps of 25 (CX_TOOLKIT.md §4's quarters). The display
-// server reads it when it starts and gives every client it starts the
-// face and the scale (std/dserver.xfxn); the shell's `ui` writes it.
+// /Shared/Config/<name>.<slot>.xuco, name "ui" (a test's own otherwise):
+// `face`, the UI's font family (a name in /System/Fonts: cxsans and its
+// -b, -i, -bi); `scale`, a percentage of 100 to 400 in steps of 25
+// (CX_TOOLKIT.md §4's quarters); `theme`, "light" or "dark"; `contrast`,
+// "off" or "on" (2.8c5b1). The display server reads it when it starts and
+// gives every client the face and the look (std/dserver.xfxn); Settings'
+// Appearance page changes the look through the server, which writes it;
+// the shell's `ui` writes the face and the scale for the server's next
+// start. Each writer keeps what it does not change.
 
 const SETTINGS_UI_FACE: u32 = 16;       // room for a family's name (OF_NAME_MAX 14 and a NUL)
+const SETTINGS_LOOK_DARK: u32 = 1;      // the same bits as window.xfxn's WIN_LOOK_ (an xtest holds them equal)
+const SETTINGS_LOOK_CONTRAST: u32 = 2;
+
+struct settings_ui {
+    face: [16]u8,       // SETTINGS_UI_FACE
+    scale: u32,         // quarters, 4-16
+    look: u32           // SETTINGS_LOOK_*
+}
+
+// The defaults: CX Sans at 100 %, light, contrast off.
+fn settings_ui_default(u: *settings_ui) -> void {
+    memzero(u as *u8, sizeof *u);
+    strcopy(&u.face[0], "cxsans", SETTINGS_UI_FACE);
+    u.scale = 4;
+}
 
 // A percentage as quarters: 4-16, or 0 if s is not one of 100, 125 ... 400.
 fn settings_ui_quarters(s: *u8) -> u32 {
@@ -237,42 +256,60 @@ fn settings_ui_quarters(s: *u8) -> u32 {
     return v / 25;
 }
 
-// The saved face (into face, SETTINGS_UI_FACE bytes) and scale (*scale,
-// quarters): each left as it was if not saved, or not one.
-fn settings_ui_read(face: *u8, scale: *u32) -> void {
+// What domain name saved into u: each field left as it was if not saved,
+// or not one.
+fn settings_ui_read(name: *u8, u: *settings_ui) -> void {
     let text: [512]u8;
     let seq: u32 = 0;
-    let n: i32 = settings_load("/Shared/Config", "ui", "xuco", &text[0], sizeof text, &seq);
+    let n: i32 = settings_load("/Shared/Config", name, "xuco", &text[0], sizeof text, &seq);
     if (n <= 0) { return; }
     let v: [16]u8;
     if (settings_get_str(&text[0], n as u32, "scale", &v[0], sizeof v) == 1) {
         let q: u32 = settings_ui_quarters(&v[0]);
-        if (q != 0) { *scale = q; }
+        if (q != 0) { u.scale = q; }
     }
     if (settings_get_str(&text[0], n as u32, "face", &v[0], sizeof v) == 1 && strlen(&v[0]) > 0) {
-        strcopy(face, &v[0], SETTINGS_UI_FACE);
+        strcopy(&u.face[0], &v[0], SETTINGS_UI_FACE);
+    }
+    if (settings_get_str(&text[0], n as u32, "theme", &v[0], sizeof v) == 1) {
+        if (streq(&v[0], "dark") == 1) { u.look = u.look | SETTINGS_LOOK_DARK; }
+        else if (streq(&v[0], "light") == 1) { u.look = u.look & (0 - 1 - SETTINGS_LOOK_DARK); }
+    }
+    if (settings_get_str(&text[0], n as u32, "contrast", &v[0], sizeof v) == 1) {
+        if (streq(&v[0], "on") == 1) { u.look = u.look | SETTINGS_LOOK_CONTRAST; }
+        else if (streq(&v[0], "off") == 1) { u.look = u.look & (0 - 1 - SETTINGS_LOOK_CONTRAST); }
     }
 }
 
-// Save both: 0 or an error (E_INVALID_ARGS for a scale outside 4-16).
-fn settings_ui_save(face: *u8, scale: u32) -> i32 {
-    if (scale < 4 || scale > 16) { return E_INVALID_ARGS; }
+// u saved as domain name: 0 or an error (E_INVALID_ARGS for a scale
+// outside 4-16, a look with other bits, or a face of none or too long).
+fn settings_ui_save(name: *u8, u: *settings_ui) -> i32 {
+    if (u.scale < 4 || u.scale > 16) { return E_INVALID_ARGS; }
+    if ((u.look & (0 - 1 - SETTINGS_LOOK_DARK - SETTINGS_LOOK_CONTRAST)) != 0) { return E_INVALID_ARGS; }
+    let nf: u32 = strlen(&u.face[0]);
+    if (nf == 0 || nf >= SETTINGS_UI_FACE) { return E_INVALID_ARGS; }
     let pct: [8]u8;
-    let p: u32 = scale * 25;
+    let p: u32 = u.scale * 25;
     let k: u32 = 0;
     if (p >= 100) { pct[k] = (48 + p / 100) as u8; k += 1; }
     pct[k] = (48 + (p / 10) % 10) as u8; k += 1;
     pct[k] = (48 + p % 10) as u8; k += 1;
     pct[k] = 0;
-    let body: [160]u8;
+    let body: [192]u8;
     let n: u32 = 0;
     body[0] = 0;
     n = settings_cat(&body[0], sizeof body, n, "face = \"");
-    n = settings_cat(&body[0], sizeof body, n, face);
+    n = settings_cat(&body[0], sizeof body, n, &u.face[0]);
     n = settings_cat(&body[0], sizeof body, n, "\"\nscale = \"");
     n = settings_cat(&body[0], sizeof body, n, &pct[0]);
+    n = settings_cat(&body[0], sizeof body, n, "\"\ntheme = \"");
+    if ((u.look & SETTINGS_LOOK_DARK) != 0) { n = settings_cat(&body[0], sizeof body, n, "dark"); }
+    else { n = settings_cat(&body[0], sizeof body, n, "light"); }
+    n = settings_cat(&body[0], sizeof body, n, "\"\ncontrast = \"");
+    if ((u.look & SETTINGS_LOOK_CONTRAST) != 0) { n = settings_cat(&body[0], sizeof body, n, "on"); }
+    else { n = settings_cat(&body[0], sizeof body, n, "off"); }
     n = settings_cat(&body[0], sizeof body, n, "\"");
-    return settings_store("/Shared/Config", "ui", "xuco", &body[0]);
+    return settings_store("/Shared/Config", name, "xuco", &body[0]);
 }
 
 // ---- the apps (roadmap 2.8c3b) ----

@@ -104,11 +104,16 @@ in the bitmap font (`TK_ST_CELL`). A ui with no outline fonts uses the
 bitmap font exactly as before, pixel for pixel. A window gets its fonts
 with `tk_win_fonts`, which maps the faces displayd puts in spawn slots 6
 and 7, and its scale with `tk_win_scale`, which reads slot 8
-(`WIN_UI_SLOT`). Slot 8 is a page of `u32` version and `u32` scale in
-quarters. displayd fills it from `/Shared/Config/ui.xuco`: `face` (a
-family in /System/Fonts) and `scale` (100–400 in steps of 25). The
-shell's `ui` command shows these settings and changes them. A change
-reaches the windows started after it.
+(`WIN_UI_SLOT`). Slot 8 is a page of `u32` version, `u32` scale in
+quarters, `u32` look (`WIN_LOOK_DARK`, `WIN_LOOK_CONTRAST`) and `u32` a
+count of its changes (2.8c5b1). displayd fills it from
+`/Shared/Config/ui.xuco`: `face` (a family in /System/Fonts), `scale`
+(100–400 in steps of 25), `theme` and `contrast`. The shell's `ui`
+command shows the face and scale and changes them for displayd's next
+start. Settings' Appearance page changes the scale and the look at once,
+in every window (2.8c5b1, `CX_DISPLAY.md` §6): the toolkit takes
+`WM_EV_LOOK` itself (`tk_win_relook`), keeping a resizable window's size in logical
+units, and a window opens in the look the page says.
 
 **2.8a′5b, as built (2026-12-09): icons.** A `TK_ICON` widget shows a
 symbolic icon (`CX_ICONS.md` §2) named with `tk_set_icon` (`document-save`,
@@ -664,8 +669,8 @@ Aurora, 2026-12-10: they had been 1.3 to 1.9:1). A track dark enough for a
 light surface leaves no blue of today's brightness 3:1 from it, so the
 accent moved: light 2F6FDB to navy 1C4181, dark 5B93F0 to pale C2D8FA;
 light's ring stays 2F6FDB. The
-setting is per ui until Settings has a page (2.8c); the theme follows it
-then.
+theme follows Settings' Appearance (2.8c5b1); an app may still force
+its own per ui, as the gallery does.
 
 **The witness** (`os/apps/ai_tests.xfxn`, in `xtest`): the API (7000:
 found, walked, states, a press by pointer, mirrored too and refused under a
