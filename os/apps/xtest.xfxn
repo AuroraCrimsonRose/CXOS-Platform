@@ -5145,8 +5145,11 @@ fn sa_win() -> u32 { return lw_titled("Appearance - Settings"); }
 // Turn the loop until the server's look is q and l, Settings' window is
 // drawn with surface colour px at its foot's corner and, if wide is not 0,
 // it is at least wide pixels wide (at most wide2): 1, or 0 after a long time:
-// four of the usual, for a new scale lays out and draws every page's text
-// again at a new size, which under -icount takes 25 to 50 s (seen at 175 %).
+// four of the usual, for a new scale takes 13 s guest at 150 % (measured
+// 2026-12-13; 25 to 50 s seen at 175 %): the server ~20 s of CPU (each
+// frame ~2.7 s to compose, Settings' window greyed as not answering while
+// it draws), Settings ~8 s (its glyphs rasterised again at the new size,
+// ~3.3 s, and its whole window painted, ~2.9 s).
 fn sa_until(q: u32, l: u32, px: u32, wide: u32, wide2: u32) -> u32 {
     let t0: u64 = time_now_ms();
     while (time_now_ms() - t0 < WX_WAIT_MS * 4) {

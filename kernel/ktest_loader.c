@@ -1730,9 +1730,10 @@ int (*report)(const char *, int), int *total) {
     out[1] = -1;                                       /* the runner's now */
 
     /* 2: its lines until every writer has gone, each result reported */
-    /* the whole run: 483 s of guest time at 2.8a'4b (1300 s at 2.8a'4, most
-       of it signed programs starting); about twice that */
-    uint64_t deadline = timer_now_ns() + 1000000 * TIMER_NS_PER_TICK;
+    /* the whole run: 956 s of guest time at 2.8c5b1 (483 s at 2.8a'4b,
+       1300 s at 2.8a'4, most of it signed programs starting); room for a
+       third more, raised from 1000 s when the margin was 44 s */
+    uint64_t deadline = timer_now_ns() + 1300000 * TIMER_NS_PER_TICK;
     step = 2;
     for (;;) {
         if (syscall_object_wait(out[0], SIGNAL_PIPE_READABLE | SIGNAL_PIPE_PEER_CLOSED, deadline, 0) != E_OK) goto done;

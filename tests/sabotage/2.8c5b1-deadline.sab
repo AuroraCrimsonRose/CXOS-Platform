@@ -1,0 +1,20 @@
+# 2.8c5b1-c: the x-test runner's deadline raised from 1000 s to 1300 s
+# guest (kernel/ktest_loader.c), the x tests at ~956 s since 2.8c5b1. The
+# sabotage sets it just under what the run takes, so the limit is seen to
+# bite near the real figure, not only far below it (2.8ap4b-deadlines.sab
+# keeps the 300 s one). Format: docs/devkit/CX_CXK_PLAN.md,
+# "cxk test sabotage".
+
+[runner-deadline-under-run]
+# 900 s for x tests that take ~956 s guest: the runner is cut off, the
+# tests it had not reached are reported not run, and the runner's own
+# test fails at step 2, its deadline
+expect = x: *
+expect = x tests: the runner ran cleanly @ step 2
+# not narrowed, as 2.8ap4b-deadlines.sab's runner-deadline-short
+edit = kernel/ktest_loader.c
+<<<
+    uint64_t deadline = timer_now_ns() + 1300000 * TIMER_NS_PER_TICK;
+===
+    uint64_t deadline = timer_now_ns() + 900000 * TIMER_NS_PER_TICK;
+>>>
