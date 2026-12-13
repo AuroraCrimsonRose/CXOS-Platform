@@ -1,0 +1,193 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/keyvault_tests.xfxn - SHA-256 and the trusted signers as a program
+// reads them (std/sha256.xfxn, std/keyvault.xfxn; roadmap 2.8c5a2a), with
+// no window: run by xtest. Settings' Security page is xtest's st_security.
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+
+import "keyvault.xfxn";
+
+global kt_buf: [1100]u8;
+global kt_ctx: sha256_ctx;
+global kt_l: kv_keys;
+
+// 1 when the 32 bytes at d are the 64 hex digits at hex.
+fn kt_is(d: *u8, hex: *u8) -> u32 {
+    let i: u32 = 0;
+    while (i < 64) {
+        let c: u32 = hex[i] as u32;
+        let v: u32 = c - 48;
+        if (c >= 97) { v = c - 87; }
+        let b: u32 = d[i / 2] as u32;
+        if ((i & 1) == 0) { b = b >> 4; }
+        if ((b & 0xF) != v) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// n bytes of the pattern the expected digests were made from:
+// byte i = (i * 31 + 7) & 0xFF.
+fn kt_pattern(n: u32) -> void {
+    let i: u32 = 0;
+    while (i < n) { kt_buf[i] = ((i * 31 + 7) & 0xFF) as u8; i = i + 1; }
+}
+
+// The pattern's digest at n bytes, whole and in pieces of `piece`: 1 when
+// both are hex.
+fn kt_both(n: u32, piece: u32, hex: *u8) -> u32 {
+    let d: [32]u8;
+    kt_pattern(n);
+    sha256(&kt_buf[0], n, &d[0]);
+    if (kt_is(&d[0], hex) == 0) { return 0; }
+    sha256_init(&kt_ctx);
+    let at: u32 = 0;
+    while (at < n) {
+        let m: u32 = piece;
+        if (n - at < m) { m = n - at; }
+        sha256_update(&kt_ctx, &kt_buf[at], m);
+        at = at + m;
+    }
+    sha256_final(&kt_ctx, &d[0]);
+    return kt_is(&d[0], hex);
+}
+
+// 8950: FIPS 180-4's examples (B.1, B.2; B.3's million a's takes longer than
+// a test may under -icount, so ten thousand, a thousand at a time), and lengths either side of where the padding takes a second
+// block (55, 56) and of a whole block (63, 64, 65), whole and in pieces
+// that do not line up with blocks.
+fn kt_sha(arg: u64) -> i32 {
+    let d: [32]u8;
+    sha256("abc", 3, &d[0]);
+    if (kt_is(&d[0], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0) { return 8950; }
+    sha256("", 0, &d[0]);
+    if (kt_is(&d[0], "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0) { return 8951; }
+    sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq", 56, &d[0]);
+    if (kt_is(&d[0], "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1") == 0) { return 8952; }
+    memset(&kt_buf[0], 97, 1000);
+    sha256_init(&kt_ctx);
+    let k: u32 = 0;
+    while (k < 10) { sha256_update(&kt_ctx, &kt_buf[0], 1000); k = k + 1; }
+    sha256_final(&kt_ctx, &d[0]);
+    if (kt_is(&d[0], "27dd1f61b867b6a0f6e9d8a41c43231de52107e53ae424de8f847b821db4b711") == 0) { return 8953; }
+    if (kt_both(55, 7, "8aa994584139d128848eeebc4e815639ba5ab6e6e39574195a63ac4f14f7c43b") == 0) { return 8954; }
+    if (kt_both(56, 1, "ad574708f75c044c9b85de64cb568ee7711ff4f36448c6242f053ba8f6cc2b63") == 0) { return 8955; }
+    if (kt_both(63, 13, "280ed3e8ff1df845b2e7dfe6ac6cee817bef20e783cc65abc41b818b4d2fe076") == 0) { return 8956; }
+    if (kt_both(64, 63, "c6ab9724ade5b6a7a1edfffb12f3aa9181351355af8fd08c919952ad211339dd") == 0) { return 8957; }
+    if (kt_both(65, 64, "788367c73c7ddf4c53f65e68cc0d943e6227ab55b0e78ba63ace822b1c6301c0") == 0) { return 8958; }
+    if (kt_both(200, 65, "44cae5223d431caed4a9e32271d6abf17c3f2f4abac45fcdb48a99fcc6072a09") == 0) { return 8959; }
+    return 0;
+}
+
+// /Temp/kvt/<name>, n bytes of `fill` -> 0 or an error.
+fn kt_file(name: *u8, fill: u8, n: u32) -> i32 {
+    let p: [64]u8;
+    let m: u32 = strcopy(&p[0], "/Temp/kvt/", 64);
+    strcopy(&p[m], name, 64 - m);
+    memset(&kt_buf[0], fill, n);
+    let rc: i32 = file_dump(&p[0], &kt_buf[0], n);
+    if (rc < 0) { return rc; }
+    return 0;
+}
+
+fn kt_gone(name: *u8) -> void {
+    let p: [64]u8;
+    let m: u32 = strcopy(&p[0], "/Temp/kvt/", 64);
+    strcopy(&p[m], name, 64 - m);
+    unlink(&p[0]);
+}
+
+// The key a signed image carries, hashed as the kernel names its signer
+// (kernel/lib/format/cxex.c cxex_get_sig): 1 and *id, or 0.
+fn kt_image_signer(path: *u8, id: *u64) -> u32 {
+    let h: i32 = file_open_read(path);
+    if (h < 0) { return 0; }
+    let ok: u32 = 0;
+    let hd: [64]u8;
+    if (file_read(h, &hd[0], 64) == 64) {
+        let so: u32 = (hd[40] as u32) | ((hd[41] as u32) << 8) | ((hd[42] as u32) << 16) | ((hd[43] as u32) << 24);
+        let sg: [44]u8;
+        if (so != 0 && file_seek(h, so as i64, FSEEK_SET, 0 as *u64) == 0 && file_read(h, &sg[0], 44) == 44
+            && sg[0] == 67 && sg[1] == 88 && sg[2] == 83 && sg[3] == 71) {
+            let kl: u32 = (sg[40] as u32) | ((sg[41] as u32) << 8);
+            if (kl > 0 && kl <= KV_MAX_KEY && file_read(h, &kt_buf[0], kl) == (kl as i32)) {
+                *id = kv_signer_of(&kt_buf[0], kl);
+                ok = 1;
+            }
+        }
+    }
+    file_close(h);
+    return ok;
+}
+
+// 8980: the signers as a program reads them. One printed as people read it;
+// a vault's files taken as the kernel takes them (a file of 1 to
+// KV_MAX_KEY bytes; nothing else), named by the SHA-256 of their bytes,
+// and past KV_MAX counted; no vault, none. And the kernel's word for who
+// signed this program is the hash of the key its image carries.
+fn kt_vault(arg: u64) -> i32 {
+    let t: [24]u8;
+    if (kv_signer_text(0xba7816bf8f01cfea, &t[0]) != 19 || streq(&t[0], "ba78 16bf 8f01 cfea") != 1) { return 8980; }
+    kv_signer_text(0x0f00000000000001, &t[0]);
+    if (streq(&t[0], "0f00 0000 0000 0001") != 1) { return 8981; }
+    if (kv_signer_of("abc", 3) != 0xba7816bf8f01cfea) { return 8982; }
+    memset((&kt_l) as *u8, 0xFF, sizeof kt_l);
+    if (kv_list("/Temp/kvt-none", &kt_l) != 0 || kt_l.n != 0 || kt_l.more != 0) { return 8983; }
+    // a key, and what the kernel never compares: empty, too long, a directory
+    mkdir("/Temp/kvt");
+    let rc: i32 = 0;
+    if (file_dump("/Temp/kvt/a.xupk", "abc", 3) < 0) { rc = 8984; }
+    else {
+        if (kt_file("empty", 1, 0) != 0 || kt_file("big", 2, KV_MAX_KEY + 1) != 0 || mkdir("/Temp/kvt/dir") != 0) { rc = 8984; }
+    }
+    if (rc == 0 && kt_file("max", 3, KV_MAX_KEY) != 0) { rc = 8984; }
+    if (rc == 0 && (kv_list("/Temp/kvt", &kt_l) != 0 || kt_l.n != 2 || kt_l.more != 0)) { rc = 8985; }
+    if (rc == 0) {
+        let seen: u32 = 0;
+        let k: u32 = 0;
+        while (k < kt_l.n) {
+            if (streq(&kt_l.key[k].name[0], "a.xupk") == 1 && kt_l.key[k].signer == 0xba7816bf8f01cfea) { seen = seen | 1; }
+            if (streq(&kt_l.key[k].name[0], "max") == 1) {
+                memset(&kt_buf[0], 3, KV_MAX_KEY);
+                if (kt_l.key[k].signer == kv_signer_of(&kt_buf[0], KV_MAX_KEY)) { seen = seen | 2; }
+            }
+            k = k + 1;
+        }
+        if (seen != 3) { rc = 8986; }
+    }
+    // past KV_MAX keys, the rest counted
+    let names: [8]u8;
+    let i: u32 = 0;
+    while (rc == 0 && i < KV_MAX) {
+        names[0] = 107; names[1] = (97 + i) as u8; names[2] = 0;
+        if (kt_file(&names[0], i as u8, 8) != 0) { rc = 8987; }
+        i = i + 1;
+    }
+    if (rc == 0 && (kv_list("/Temp/kvt", &kt_l) != 0 || kt_l.n != KV_MAX || kt_l.more != 2)) { rc = 8988; }
+    i = 0;
+    while (i < KV_MAX) {
+        names[0] = 107; names[1] = (97 + i) as u8; names[2] = 0;
+        kt_gone(&names[0]);
+        i = i + 1;
+    }
+    kt_gone("a.xupk"); kt_gone("empty"); kt_gone("big"); kt_gone("max"); kt_gone("dir");
+    unlink("/Temp/kvt");
+    if (rc != 0) { return rc; }
+    // the kernel's signer for this process, and a system program's key
+    let h: i32 = process_self();
+    if (h <= 0) { return 8989; }
+    let pi: process_info;
+    let oi: object_info_args;
+    memzero((&oi) as *u8, sizeof oi);
+    oi.handle = h; oi.topic = OBJINFO_PROCESS; oi.buf = (&pi) as u64; oi.cap = sizeof pi;
+    rc = object_info(&oi);
+    handle_close(h);
+    if (rc < 0) { return 8990; }
+    let id: u64 = 0;
+    let carried: u32 = kt_image_signer("/System/Programs/settings.xsex", &id);
+    if (pi.trust == PROC_TRUST_PLATFORM) {
+        if (carried == 0 || pi.signer == 0 || id != pi.signer) { return 8991; }
+    } else if (pi.trust != PROC_TRUST_UNSIGNED || pi.signer != 0 || carried != 0) { return 8992; }  // a --dev build
+    return 0;
+}

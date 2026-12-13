@@ -4192,6 +4192,7 @@ void ktest_run(void) {
     KT("device: its PCI configuration space, read only", usermode_device_config_test());
     KT("virtio-gpu: the program against the real device", ktest_virtgpu_program());
     KT("processes: listed for GRANT_INSPECT, and the device tree", usermode_process_query_test());
+    KT("processes: each its own, to read and nothing more", usermode_process_self_test());
     KT("procman: the program against the kernel's count", ktest_procman_program());
     KT("ipc: queued calls, reply tokens, badges", usermode_ipc_test());
     KT("ipc: handles in messages", usermode_ipc_handles_test());

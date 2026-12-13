@@ -350,6 +350,19 @@ int syscall_exec_path(uint64_t path, uint64_t a) {
     return sys_exec_path(path, a);
 }
 
+/* A handle on the caller's own process, to read its own process_info: no
+   grant, since it shows the process nothing about anyone else, and only
+   HRIGHT_INSPECT, so it cannot wait for itself, stop, end or pass on a
+   stronger handle. The table holds a reference on the process that holds
+   it; proc_thread_gone closes the table when the last thread goes, so
+   the loop never outlives the process. */
+int syscall_process_self(void) {
+    struct proc *p = thread_proc(thread_current_id());
+    if (!p) return E_BAD_HANDLE;
+    int32_t h = htab_install(thread_htab(thread_current_id()), &p->hdr, HRIGHT_INSPECT, 0);
+    return h;   /* HTAB_E_* are the E_* of the same names */
+}
+
 /* The gate is all the authority there is: the answer names no object, so
    nothing can be done with it but read it. */
 int syscall_process_query(uint32_t from, uint64_t ust) {
@@ -7731,6 +7744,70 @@ done:
         klog("KTEST", SEV_ERR, "process query test left a process or a reference behind");
         ok = 0;
     }
+    dh_end(&e);
+    return ok;
+}
+
+/* SYS_PROCESS_SELF (2.8c5a2a): a handle on the caller's own process, with
+   no grant at all, that reads its process_info and does nothing else; each
+   call a new one, and none left behind once closed. 1 = pass, 0 = fail. */
+int usermode_process_self_test(void) {
+    struct dh_env e;
+    if (!dh_begin(&e)) return 0;
+    const struct process_info *pi = (const struct process_info *)ktest_umem(PT_INFO);
+    struct proc *mine = thread_proc(e.me);
+    uint32_t refs0 = atomic_load(&mine->hdr.refs), n0 = htab_count(e.tab);
+    uint32_t trust0 = mine->trust;
+    uint64_t signer0 = mine->signer;
+    uint32_t ended0 = mine->ended;
+    int32_t h = -1, h2 = -1;
+    int step = 0, ok = 0;
+
+    /* 1: with no grant, a handle, and a new one each time */
+    thread_set_caps(e.me, 0);
+    h = syscall_dispatch(SYS_PROCESS_SELF, 0, 0, 0, 0, 0);
+    h2 = syscall_dispatch(SYS_PROCESS_SELF, 0, 0, 0, 0, 0);
+    step = 1; if (h <= 0 || h2 <= 0 || h == h2 || htab_count(e.tab) != n0 + 2) goto done;
+
+    /* 2: on this process, with HRIGHT_INSPECT and nothing more */
+    struct htab_info hi;
+    struct kobj *o = htab_ref(e.tab, h, KOBJ_NONE, 0, &hi);
+    step = 2; if (!o) goto done;
+    int same = o == &mine->hdr && hi.rights == HRIGHT_INSPECT;
+    kobj_unref(o);
+    if (!same) goto done;
+
+    /* 3: its own process_info: the kernel's word on who signed it, read
+       from the process (set here to values no boot gives it) */
+    mine->trust = PROC_TRUST_PUBLISHER;
+    mine->signer = 0x1122334455667788ull;
+    step = 3; if (pt_info(h) != (int)sizeof *pi || pi->trust != PROC_TRUST_PUBLISHER
+                  || pi->signer != 0x1122334455667788ull || pi->pid != (uint32_t)e.pid
+                  || pi->ended != PROC_RUNNING) goto done;
+    mine->trust = trust0;
+    mine->signer = signer0;
+    if (pt_info(h) != (int)sizeof *pi || pi->trust != trust0 || pi->signer != signer0) goto done;
+
+    /* 4: it cannot end, stop, wait for or pass on more of itself */
+    step = 4; if (syscall_dispatch(SYS_PROCESS_KILL, (uint32_t)h, 0, 0, 0, 0) != E_ACCESS_DENIED) goto done;
+    step = 5; if (syscall_dispatch(SYS_PROCESS_STOP, (uint32_t)h, 0, 0, 0, 0) != E_ACCESS_DENIED) goto done;
+    step = 6; if (pt_wait(h, SIGNAL_PROCESS_ENDED, 0, 0) != E_ACCESS_DENIED) goto done;
+    step = 7; if (syscall_dispatch(SYS_HANDLE_DUPLICATE, (uint32_t)h, HRIGHT_INSPECT, 0, 0, 0) != E_ACCESS_DENIED) goto done;
+    step = 8; if (mine->ended != ended0) goto done;
+
+    /* 9: closed, it leaves nothing: the table and the process as they were */
+    step = 9; if (syscall_dispatch(SYS_HANDLE_CLOSE, (uint32_t)h, 0, 0, 0, 0) != E_OK
+                  || syscall_dispatch(SYS_HANDLE_CLOSE, (uint32_t)h2, 0, 0, 0, 0) != E_OK) goto done;
+    h = h2 = -1;
+    if (htab_count(e.tab) != n0 || atomic_load(&mine->hdr.refs) != refs0) goto done;
+    ok = 1;
+
+done:
+    if (!ok) klog_u32("KTEST", SEV_ERR, "process self test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    mine->trust = trust0;
+    mine->signer = signer0;
+    dh_close(e.tab, &h);
+    dh_close(e.tab, &h2);
     dh_end(&e);
     return ok;
 }

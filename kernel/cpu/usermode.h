@@ -156,6 +156,7 @@ int  usermode_screen_test(void);       /* the screen as a memory object, one hol
 int  usermode_screen_mode_test(void);  /* the screen's mode, told by its driver (2.7a) */
 int  usermode_device_config_test(void);  /* a device's PCI config space (2.7b) */
 int  usermode_process_query_test(void);  /* the processes and the device tree, to read (2.7c) */
+int  usermode_process_self_test(void);   /* a process's own process_info, with no grant (2.8c5a2a) */
 int  usermode_ipc_test(void);       /* queued calls, reply tokens, badges */
 int  usermode_ipc_handles_test(void);   /* handles in messages: moved, copied, refused */
 int  usermode_prio_test(void);          /* priorities, and priority through calls */

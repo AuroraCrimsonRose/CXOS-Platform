@@ -83,6 +83,7 @@ int syscall_process_kill(int32_t h);            /* SYS_PROCESS_KILL */
 int syscall_process_stop(int32_t h, uint32_t deadline_ms); /* SYS_PROCESS_STOP */
 int syscall_process_stop_endpoint(int32_t h);   /* SYS_PROCESS_STOP_ENDPOINT */
 int syscall_process_query(uint32_t from, uint64_t st); /* SYS_PROCESS_QUERY */
+int syscall_process_self(void);                 /* SYS_PROCESS_SELF */
 int syscall_job_create(int32_t parent, uint64_t limits); /* SYS_JOB_CREATE */
 int syscall_job_set_limits(int32_t h, uint64_t limits); /* SYS_JOB_SET_LIMITS */
 int syscall_job_kill(int32_t h);                /* SYS_JOB_KILL */
@@ -132,7 +133,7 @@ int syscall_device_config(int32_t h, uint32_t offset, uint64_t buf, uint32_t len
  * before looking it up, and one that lands in a hole finds no decoder. */
 #define SYSCALL_ARGS            5
 #define SYSCALL_TABLE_SIZE      248
-#define SYSCALL_COUNT           111
+#define SYSCALL_COUNT           112
 
 /* An argument register is as wide as the machine's: 32 bits on x86-32, where a
  * u64 takes a register pair, and 64 on x86-64, where it takes one. */

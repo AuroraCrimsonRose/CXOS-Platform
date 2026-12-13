@@ -903,6 +903,20 @@ operations leave it.
   for `SYS_SPAWN`, which is given bytes). `device_desc` gains `driver`, the
   name of the kernel driver bound to the node. Each field is read at its own
   moment: the list is for a person, and nothing is held still for it.
+- **A process's own process_info** (`CXK_ABI_VERSION` 42, step 2.8c5a2a):
+  `SYS_PROCESS_SELF` (0x79) returns a handle on the caller's own process
+  with `HRIGHT_INSPECT` alone, a new one each call, so a program can read
+  `OBJINFO_PROCESS` about itself: chiefly its trust and signer, which until
+  now only its starter could see. Settings' Security page names the
+  platform's key by its own signer. No grant: it tells the process nothing
+  about anyone else. Without `HRIGHT_WAIT`, `HRIGHT_KILL`, `HRIGHT_STOP` or
+  `HRIGHT_DUPLICATE` it can neither wait for, end, stop nor hand on more of
+  itself. The handle holds a reference on the process whose table holds it;
+  the table is closed when the last thread goes, so the loop ends with it.
+  Zircon's `zx_process_self()` is a handle given at start; NT's
+  `GetCurrentProcess()` is a pseudo-handle with every right. A call that
+  mints a narrow one avoids both a slot every process pays for and a
+  value every handle-taking call must special-case.
 - **The Phase 2 review's two mediums** (`CXK_ABI_VERSION` 40, review
   2026-11-11): no layout changes, two meanings. `SYS_INPUT_OPEN` needs
   `GRANT_FRAMEBUFFER` beside `GRANT_INPUT`. Every foreground `run` program

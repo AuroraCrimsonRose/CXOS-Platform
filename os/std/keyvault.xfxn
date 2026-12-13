@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// std/keyvault.xfxn - the trusted signers, as a program can show them.
+// Aurora Tejeda / CATX Systems
+// Threads: one at a time (kv_key, sha256's one context).
+//
+//   import "keyvault.xfxn";
+//
+// The kernel decides trust (kernel/cpu/keyvault.c): a program signed by the
+// key built into it is the platform's; one signed by a key in
+// /System/KeyVault is a publisher's. This reads the same things to say so
+// (Settings' Security page, roadmap 2.8c5a2a); it decides nothing.
+//
+// A signer is named, as process_info.signer names it, by the first eight
+// bytes of the SHA-256 of its key, big-endian: kv_signer_of. kv_list
+// takes a vault's files as the kernel does (a file, 1 to KV_MAX_KEY bytes;
+// anything else it never compares, so it is not listed). GRANT_DISK.
+
+import "file.xfxn";
+import "sha256.xfxn";
+import "string.xfxn";
+
+const KV_MAX_KEY: u32 = 1024;   // KEYVAULT_MAX_KEY, kernel/cpu/keyvault.h
+const KV_MAX: u32 = 16;         // keys listed; past that, counted in `more`
+
+struct kv_key {
+    name: [64]u8,   // FILE_NAME_MAX
+    signer: u64
+}
+
+struct kv_keys {
+    key: [16]kv_key,    // KV_MAX
+    n: u32,
+    more: u32
+}
+
+global kv_bytes: [1024]u8;      // KV_MAX_KEY
+global kv_path: [192]u8;
+
+fn kv_dir() -> *u8 { return "/System/KeyVault"; }
+
+// The signer n bytes of key at p are named by.
+fn kv_signer_of(p: *u8, n: u32) -> u64 {
+    let d: [32]u8;
+    sha256(p, n, &d[0]);
+    let id: u64 = 0;
+    let i: u32 = 0;
+    while (i < 8) {
+        id = (id << 8) | (d[i] as u64);
+        i = i + 1;
+    }
+    return id;
+}
+
+// A signer as people read it: four groups of four hex digits, the first
+// two the eight the title bar shows ("a1b2 c3d4 e5f6 0718"). 20 bytes at
+// out, the NUL among them -> 19.
+fn kv_signer_text(id: u64, out: *u8) -> u32 {
+    let k: u32 = 0;
+    let i: u32 = 0;
+    while (i < 16) {
+        if (i > 0 && (i & 3) == 0) { out[k] = 32; k = k + 1; }
+        let v: u32 = ((id >> ((15 - i) * 4)) & 0xF) as u32;
+        if (v < 10) { out[k] = (48 + v) as u8; }
+        else { out[k] = (87 + v) as u8; }
+        k = k + 1;
+        i = i + 1;
+    }
+    out[k] = 0;
+    return k;
+}
+
+// The keys in the vault at dir, in its order, into l -> 0, or E_* when
+// the directory cannot be read (none at all is 0 and an empty list: no
+// vault is no publishers, as the kernel takes it).
+fn kv_list(dir: *u8, l: *kv_keys) -> i32 {
+    l.n = 0;
+    l.more = 0;
+    let st: file_stat;
+    let i: u32 = 0;
+    while (1 == 1) {
+        let r: i32 = dir_entry(dir, i, &st);
+        if (r == E_NOT_FOUND && i == 0) { return 0; }
+        if (r < 0) { return r; }
+        if (r == 0) { return 0; }
+        i = i + 1;
+        if (st.kind != FTYPE_FILE || st.size == 0 || st.size > (KV_MAX_KEY as u64)) { continue; }
+        if (l.n == KV_MAX) { l.more = l.more + 1; continue; }
+        let m: u32 = strcopy(&kv_path[0], dir, 192);
+        m = m + strcopy(&kv_path[m], "/", 192 - m);
+        strcopy(&kv_path[m], &st.name[0], 192 - m);
+        let n: i32 = file_slurp(&kv_path[0], &kv_bytes[0], KV_MAX_KEY);
+        if (n != (st.size as i32)) { continue; }     // the kernel skips one it cannot read whole
+        let k: *kv_key = &l.key[l.n];
+        strcopy(&k.name[0], &st.name[0], 64);
+        k.signer = kv_signer_of(&kv_bytes[0], n as u32);
+        l.n = l.n + 1;
+    }
+    return 0;
+}

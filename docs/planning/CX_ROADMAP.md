@@ -1820,6 +1820,19 @@ language work in `language/CX_X_PLAN.md`.
      the page; the app's commands and its index held to one list
      (`system/CX_DISPLAY.md` §6). Left: the index's names in the user's
      language; About and Security say only what they are for until c5a2.
+     **c5a2 goes in two** (2026-12-12): **c5a2a** Security, **c5a2b** About.
+     **c5a2a done** (2026-12-12): Security lists the platform's key, by
+     Settings' own signer (a new call, `SYS_PROCESS_SELF`: a handle on the
+     caller's own process with `HRIGHT_INSPECT` alone; ABI 42), and each key
+     in `/System/KeyVault` taken as the kernel takes it, named as
+     `process_info.signer` names a signer (SHA-256 in userland,
+     `std/sha256.xfxn`; `std/keyvault.xfxn`). Each page has Copy (its text
+     onto the clipboard), by which a boot test reads the page back, with a
+     fixture the test loader puts in the vault for the X tests' run
+     (`system/CX_DISPLAY.md` §6). Left for c5a2b: About's system details
+     (needs a call for the CPU, memory and versions; none exists), "copy
+     system info", and the licences under `/System/Licenses/` with an index
+     held to `THIRD-PARTY-NOTICES.md`.
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),
      after the toolkit, its first user. What 2.4-2.5 built, for anyone: windows,

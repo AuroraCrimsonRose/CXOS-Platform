@@ -1651,7 +1651,29 @@ done:
     return step == 0;
 }
 
-int ktest_xtests(int (*report)(const char *, int), int *total) {
+/* A file in /System/KeyVault for the X tests' run (2.8c5a2a), so Settings'
+ * Security page is seen to list a vault's keys, which an image never ships:
+ * xtest's st_security reads the page back and requires this one on it. Its
+ * bytes are no key at all, so no program's key can equal them
+ * (keyvault.c compares a signer's key byte for byte): while it is there,
+ * nothing is trusted that was not before. Gone again once the run ends. */
+#define XT_FIXTURE_NAME "xtest-fixture.xupk"
+static const char xt_fixture[] = "CXOS xtest fixture: not a key (2.8c5a2a)";
+static int xt_fixture_put(void) {
+    int dir = cxfs_resolve("/System/KeyVault", 0);
+    if (dir < 0) return -1;
+    int id = cxfs_resolve("/System/KeyVault/" XT_FIXTURE_NAME, 0);
+    if (id < 0) id = cxfs_create_entry((uint32_t)dir, XT_FIXTURE_NAME, CXFS_TYPE_FILE);
+    if (id < 0) return -1;
+    if (cxfs_write_file((uint32_t)id, (const uint8_t *)xt_fixture, sizeof xt_fixture - 1) != 0) {
+        cxfs_delete_entry((uint32_t)id);
+        return -1;
+    }
+    return id;
+}
+
+int ktest_xtests(
+int (*report)(const char *, int), int *total) {
     *total = 0;
     if (!cxfs_is_mounted()) return 0;                                 /* nothing mounted - skip */
     if (cxfs_resolve("/Shared/Programs/xtest.xuex", 0) < 0) return 0;  /* nothing staged - skip */
@@ -1683,6 +1705,8 @@ int ktest_xtests(int (*report)(const char *, int), int *total) {
     struct htab *tab = thread_htab(thread_current_id());
     uint32_t caps = thread_current_caps();
     thread_set_caps(thread_current_id(), GRANT_SPAWN | GRANT_ENDPOINT | GRANT_DISK);
+    int fixture = xt_fixture_put();
+    if (fixture < 0) klog("KTEST", SEV_ERR, "x tests: could not put the key vault's fixture");
     for (uint32_t i = 0; i < sizeof prog; i++) path[i] = prog[i];
     out[0] = out[1] = -1;
     int32_t ph = -1;
@@ -1737,6 +1761,12 @@ done:
     }
     for (int i = 0; i < 2; i++)
         if (out[i] > 0) htab_close(tab, out[i]);
+    /* 6: the fixture gone again: a vault left with it is a vault changed */
+    if (fixture >= 0) cxfs_delete_entry((uint32_t)fixture);
+    if (cxfs_resolve("/System/KeyVault/" XT_FIXTURE_NAME, 0) >= 0) {
+        klog("KTEST", SEV_ERR, "x tests: the key vault's fixture was left behind");
+        step = 6;
+    }
     thread_set_caps(thread_current_id(), caps);
     paging_unmap(SHP_VA);
     pmm_free(frame);

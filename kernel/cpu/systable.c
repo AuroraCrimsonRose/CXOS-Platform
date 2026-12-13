@@ -165,6 +165,7 @@ static int decode_process_kill(const uintptr_t *a) { return syscall_process_kill
 static int decode_process_stop(const uintptr_t *a) { return syscall_process_stop((int32_t)a[0], (uint32_t)a[1]); }
 static int decode_process_stop_endpoint(const uintptr_t *a) { return syscall_process_stop_endpoint((int32_t)a[0]); }
 static int decode_process_query(const uintptr_t *a) { return syscall_process_query((uint32_t)a[0], (uint64_t)a[1]); }
+static int decode_process_self(const uintptr_t *a) { (void)a; return syscall_process_self(); }
 static int decode_job_create(const uintptr_t *a) { return syscall_job_create((int32_t)a[0], (uint64_t)a[1]); }
 static int decode_job_set_limits(const uintptr_t *a) { return syscall_job_set_limits((int32_t)a[0], (uint64_t)a[1]); }
 static int decode_job_kill(const uintptr_t *a) { return syscall_job_kill((int32_t)a[0]); }
@@ -347,6 +348,7 @@ const syscall_decoder syscall_table[SYSCALL_TABLE_SIZE] = {
     [SYS_JOB_SET_LIMITS] = decode_job_set_limits,
     [SYS_JOB_KILL] = decode_job_kill,
     [SYS_PROCESS_QUERY] = decode_process_query,
+    [SYS_PROCESS_SELF] = decode_process_self,
     [SYS_VM_MAP] = decode_vm_map,
     [SYS_VM_UNMAP] = decode_vm_unmap,
     [SYS_VM_INFO] = decode_vm_info,

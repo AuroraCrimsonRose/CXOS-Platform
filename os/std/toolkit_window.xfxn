@@ -241,6 +241,7 @@ fn tk_win_reopen(tw: *tk_win, ep: i32, title: *u8, flags: u32) -> i32 {
 fn tk_win_clip(tw: *tk_win) -> void {
     let want: u32 = tk_clip_take(tw.ui);
     if (want == TK_CLIP_NONE) { return; }
+    if (want == TK_CLIP_SET) { tk_win_copy_text(tw, &tw.ui.clip[0], tw.ui.clip_n); return; }
     let mem: i32 = mem_create(WM_CLIP_MAX as u64, 0);
     if (mem <= 0) { return; }
     let a: vm_map_args;
@@ -250,15 +251,33 @@ fn tk_win_clip(tw: *tk_win) -> void {
     a.prot = MPROT_READ | MPROT_WRITE;
     if (vm_map(&a) != E_OK) { handle_close(mem); return; }
     let p: *u8 = a.addr as *u8;
-    if (want == TK_CLIP_SET) {
-        memcpy(p, &tw.ui.clip[0], tw.ui.clip_n);
-        win_clip(&tw.w, DS_OP_CLIP_SET, mem, tw.ui.clip_n);
-    } else {
-        let n: i32 = win_clip(&tw.w, DS_OP_CLIP_GET, mem, 0);
-        if (n > 0) { tk_paste_text(tw.ui, p, n as u32); }
-    }
+    let n: i32 = win_clip(&tw.w, DS_OP_CLIP_GET, mem, 0);
+    if (n > 0) { tk_paste_text(tw.ui, p, n as u32); }
     vm_unmap(a.addr, 0);
     handle_close(mem);
+}
+
+// n bytes of text at s onto the clipboard, more than a field holds (a
+// page's text: Settings' Copy, 2.8c5a2a): 0, or an error; past
+// WM_CLIP_MAX it is cut there. As tk_win_clip: only in the second after a
+// key or button this window was given.
+fn tk_win_copy_text(tw: *tk_win, s: *u8, n: u32) -> i32 {
+    if (n > WM_CLIP_MAX) { n = WM_CLIP_MAX; }
+    let mem: i32 = mem_create(WM_CLIP_MAX as u64, 0);
+    if (mem <= 0) { return mem; }
+    let a: vm_map_args;
+    memzero((&a) as *u8, sizeof a);
+    a.object = mem as u32;
+    a.length = WM_CLIP_MAX as u64;
+    a.prot = MPROT_READ | MPROT_WRITE;
+    let rc: i32 = vm_map(&a);
+    if (rc != E_OK) { handle_close(mem); return rc; }
+    memcpy(a.addr as *u8, s, n);
+    rc = win_clip(&tw.w, DS_OP_CLIP_SET, mem, n);
+    vm_unmap(a.addr, 0);
+    handle_close(mem);
+    if (rc > 0) { rc = 0; }
+    return rc;
 }
 
 // The next thing for the app, blocking: widgets' events, keys nobody took,

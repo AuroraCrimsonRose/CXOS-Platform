@@ -40,7 +40,7 @@ domain kernel
 /// mismatch. Declared in versions.json as `cxex-abi` and checked against this
 /// line; bump both, and the DevKit's stamp, in the one commit that changes the
 /// contract.
-const CXK_ABI_VERSION: u32 = 41
+const CXK_ABI_VERSION: u32 = 42
 
 /// ---- syscall numbers ----
 /// lifecycle 0x00-0x0F (no capability required)
@@ -431,6 +431,14 @@ syscall SYS_PROCESS_STOP_ENDPOINT = 0x74 fn process_stop_endpoint(h: i32) -> i32
 /// moment's; a process seen may be gone by the next call, and its pid another's.
 /// E_BAD_ADDRESS: not writable memory of the caller's.
 syscall SYS_PROCESS_QUERY = 0x78 fn process_query(from: u32, st: *process_stat) -> i32
+/// -> a handle on the caller's own process with HRIGHT_INSPECT alone, so a
+/// program can read its own process_info (OBJINFO_PROCESS): who signed it
+/// and how far the kernel trusts that (Settings' Security page names the
+/// platform's key by it, 2.8c5a2a). Unprivileged: it says nothing the
+/// process could not be told, and the handle can neither wait for, stop,
+/// end nor be duplicated. Each call is a new handle; E_NO_RESOURCES when
+/// the table is full.
+syscall SYS_PROCESS_SELF = 0x79 fn process_self() -> i32
 /// Jobs: a group of processes under one memory and thread budget, ended
 /// together. Every process is in one, for life: the job its spawn named
 /// (spawn_args.job), or its spawner's. A charge is made to the job and every

@@ -375,6 +375,20 @@ index are held to one list by a boot test (`st_window`). Not yet: the
 commands' names in the user's language (an index is English, as a
 manifest is), and other apps' indexes.
 
+Security (2.8c5a2a) is read-only: the platform's key, named by Settings'
+own signer (`SYS_PROCESS_SELF`, then `OBJINFO_PROCESS`: one of the system's
+programs runs only as the platform's), and each key in `/System/KeyVault`
+taken as the kernel takes it (a file of 1 to `KEYVAULT_MAX_KEY` bytes),
+each named as `process_info.signer` names a signer: the first eight bytes of
+the SHA-256 of the key, printed in four groups of four hex digits whose
+first two are the title bar's (`std/keyvault.xfxn`, `std/sha256.xfxn`).
+Each page has Copy, the toolkit's copy (Ctrl+C anywhere but a field): the
+page's text, a line a label, onto the clipboard (`tk_win_copy_text`, a page
+of text rather than a field's 256 bytes). A boot test reads the page back
+that way, with a file the kernel's test loader puts in the vault for the X
+tests' run and takes out after (`st_security`; an image ships an empty
+vault).
+
 ## 7. Input and trusted UI
 
 - Input goes only to the focused window. Global hotkeys need a capability.

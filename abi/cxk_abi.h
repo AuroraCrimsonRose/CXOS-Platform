@@ -15,7 +15,7 @@
  * hash it was built against and the loader refuses one that differs, so a
  * program never runs against numbers or layouts it was not compiled for.
  */
-#define CXK_ABI_HASH { 0x12, 0x81, 0x40, 0x6e, 0x9c, 0x07, 0x7b, 0x09, 0x58, 0xcd, 0xca, 0x43, 0x5b, 0x3d, 0x0c, 0x17, 0xbf, 0x52, 0x2a, 0xd3, 0x23, 0x49, 0xe1, 0x3a, 0x4c, 0x9e, 0xfc, 0x32, 0xef, 0x77, 0xd9, 0xd8 }
+#define CXK_ABI_HASH { 0x8f, 0xe2, 0x44, 0x14, 0x71, 0x6a, 0x00, 0x34, 0x88, 0x64, 0x33, 0xbf, 0xbb, 0xb7, 0xfc, 0xeb, 0x10, 0x29, 0x77, 0x97, 0x20, 0xbc, 0xae, 0x32, 0x26, 0x81, 0xda, 0x98, 0x38, 0xc1, 0x01, 0xd4 }
 
 /*
  * CXK ABI v1 - the PUBLIC contract shared by the kernel, the .xoex executive,
@@ -44,7 +44,7 @@
  * line; bump both, and the DevKit's stamp, in the one commit that changes the
  * contract.
  */
-#define CXK_ABI_VERSION          41
+#define CXK_ABI_VERSION          42
 
 /*
  * ---- syscall numbers ----
@@ -627,6 +627,17 @@
  * E_BAD_ADDRESS: not writable memory of the caller's.
  */
 #define SYS_PROCESS_QUERY        0x78
+
+/*
+ * -> a handle on the caller's own process with HRIGHT_INSPECT alone, so a
+ * program can read its own process_info (OBJINFO_PROCESS): who signed it
+ * and how far the kernel trusts that (Settings' Security page names the
+ * platform's key by it, 2.8c5a2a). Unprivileged: it says nothing the
+ * process could not be told, and the handle can neither wait for, stop,
+ * end nor be duplicated. Each call is a new handle; E_NO_RESOURCES when
+ * the table is full.
+ */
+#define SYS_PROCESS_SELF         0x79
 
 /*
  * Jobs: a group of processes under one memory and thread budget, ended
