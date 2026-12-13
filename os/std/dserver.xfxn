@@ -239,7 +239,8 @@ fn dsv_ui_domain(s: *dsv, name: *u8) -> void { strcopy(&s.ui_name[0], name, 16);
 
 // DS_OP_APPEARANCE from client c (2.8c5b1): the look every client is
 // drawn in, a platform-signed app's alone (Settings): 0, E_ACCESS_DENIED,
-// E_INVALID_ARGS (a scale outside 4-16, a look with other bits), or the
+// E_INVALID_ARGS (a scale outside 4-16, a look with other bits or an
+// accent there is none of: win_look_ok), or the
 // error saving it, which changes nothing: the look is durable when it is
 // said to be, as Settings' every change is. The page then says it, and
 // each client is told (WM_EV_LOOK; one waiting, however many changes come
@@ -247,7 +248,7 @@ fn dsv_ui_domain(s: *dsv, name: *u8) -> void { strcopy(&s.ui_name[0], name, 16);
 fn dsv_appearance(s: *dsv, c: u32, req: *ds_req) -> i32 {
     if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
     if (req.w < 4 || req.w > 16) { return E_INVALID_ARGS; }    // TK_SCALE_MIN, TK_SCALE_MAX
-    if ((req.flags & (0 - 1 - WIN_LOOK_ALL)) != 0) { return E_INVALID_ARGS; }
+    if (win_look_ok(req.flags) == 0) { return E_INVALID_ARGS; }
     if (req.w == s.scale && req.flags == s.look) { return 0; }
     if (s.ui_name[0] != 0) {
         let u: settings_ui;

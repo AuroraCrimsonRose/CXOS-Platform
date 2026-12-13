@@ -1,0 +1,198 @@
+# 2.8c5b2: the accent, one of six, each light and dark held to the ratios
+# light and dark hold; carried in the look (bits 4-7), saved by name.
+# The tokens (std/toolkit.xfxn tk_accent_of, tk_theme_set, tk_set_accent);
+# the look's bits (std/window.xfxn win_look_ok); the store
+# (std/settings.xfxn settings_ui_*); the server and its page
+# (std/dserver.xfxn); the toolkit taking it (std/toolkit_window.xfxn
+# tk_look_set); Settings' radios and commands (apps/settings_app.xfxn) and
+# its index (config/apps/settings.xoin).
+# Tests: ai_tests.xfxn's ai_contrast (7303-7335); look_tests.xfxn's
+# lk_server (9041, 9048, 9055-9058); xtest.xfxn's st_appearance (9090-9094)
+# and the index held to Settings' commands (8976).
+# Not covered: tk_look_of (the look a window keeps when there is no page,
+# and what tk_win_reopen puts back), which the x runner never reaches
+# without a page.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[light-accent-dim]
+# light teal's accent 2:1 from the track, its text still 6:1 on it
+expect = x: toolkit: contrast and its tokens @ step 7326
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        if (accent == 1) { t.accent = 0xFF074B45; t.ring = 0xFF1A8A80; }
+===
+        if (accent == 1) { t.accent = 0xFF0E6A62; t.ring = 0xFF1A8A80; }
+>>>
+
+[dark-accent-dim]
+# dark orange's accent 1.4:1 from the track
+expect = x: toolkit: contrast and its tokens @ step 7330
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        else if (accent == 5) { t.accent = 0xFFF8D3B2; t.ring = 0xFFF0A060; }
+===
+        else if (accent == 5) { t.accent = 0xFFC08050; t.ring = 0xFFF0A060; }
+>>>
+
+[accents-alike]
+# light pink is light purple
+expect = x: toolkit: contrast and its tokens @ step 7331
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+        else if (accent == 4) { t.accent = 0xFF791A4E; t.ring = 0xFFC03A86; }
+===
+        else if (accent == 4) { t.accent = 0xFF522A86; t.ring = 0xFF7E4FCF; }
+>>>
+
+[contrast-takes-accent]
+# high contrast takes the accent too
+expect = x: toolkit: contrast and its tokens @ step 7332
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (contrast == 0) { tk_accent_of(t, dark, accent); }
+===
+    tk_accent_of(t, dark, accent);
+>>>
+
+[contrast-forgets-accent]
+# contrast on and off again: the accent lost
+expect = x: toolkit: contrast and its tokens @ step 7334
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    ui.contrast = on & 1;
+    tk_theme_set(&ui.theme, ui.dark, ui.contrast, ui.accent);
+===
+    ui.contrast = on & 1;
+    tk_theme_set(&ui.theme, ui.dark, ui.contrast, 0);
+>>>
+
+[accent-unbounded]
+# an accent past the last kept as asked
+expect = x: toolkit: contrast and its tokens @ step 7335
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (accent >= TK_ACCENTS) { accent = 0; }
+    ui.accent = accent;
+===
+    ui.accent = accent;
+>>>
+
+[store-accent-blue]
+# every accent saved as blue
+expect = x: look: the server's, saved and told @ step 9055
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    n = settings_cat(&body[0], sizeof body, n, settings_accent_name(acc));
+===
+    n = settings_cat(&body[0], sizeof body, n, settings_accent_name(0));
+>>>
+
+[store-accent-clamped]
+# an accent there is none of saved as blue, not refused
+expect = x: look: the server's, saved and told @ step 9056
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if (acc >= SETTINGS_ACCENTS) { return E_INVALID_ARGS; }
+===
+    if (acc >= SETTINGS_ACCENTS) { acc = 0; u.look = u.look & 3; }
+>>>
+
+[store-unknown-blue]
+# a name there is none of read as blue
+expect = x: look: the server's, saved and told @ step 9057
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+        let k: u32 = 0;
+        while (k < SETTINGS_ACCENTS) {
+            if (streq(&v[0], settings_accent_name(k)) == 1) {
+===
+        let k: u32 = 0;
+        u.look = u.look & (SETTINGS_LOOK_DARK | SETTINGS_LOOK_CONTRAST);
+        while (k < SETTINGS_ACCENTS) {
+            if (streq(&v[0], settings_accent_name(k)) == 1) {
+>>>
+
+[look-any-accent]
+# a look naming an accent there is none of taken
+expect = x: look: the server's, saved and told @ step 9048
+narrow = yes
+edit = os/std/window.xfxn
+<<<
+    if (((look & WIN_LOOK_ACCENT) >> WIN_LOOK_ACCENT_SHIFT) >= WIN_ACCENTS) { return 0; }
+===
+    if (((look & WIN_LOOK_ACCENT) >> WIN_LOOK_ACCENT_SHIFT) >= WIN_ACCENTS + 4) { return 0; }
+>>>
+
+[page-drops-accent]
+# the page says the look without its accent
+expect = x: look: the server's, saved and told @ step 9058
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    p[2] = s.look;
+===
+    p[2] = s.look & WIN_LOOK_CONTRAST + WIN_LOOK_DARK;
+>>>
+
+[client-ignores-accent]
+# a client takes dark and contrast from the page, not the accent
+expect = x: settings: Appearance, the whole way @ step 9091
+narrow = yes
+edit = os/std/toolkit_window.xfxn
+<<<
+    if (ui.accent != win_look_accent(look)) { tk_set_accent(ui, win_look_accent(look)); }
+===
+    if (ui.accent != win_look_accent(look) + 100) { tk_set_accent(ui, ui.accent); }
+>>>
+
+[command-wrong-accent]
+# an accent's command asks for the next one
+expect = x: settings: Appearance, the whole way @ step 9090
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        l = sg_with_accent(l, a);
+===
+        l = sg_with_accent(l, (a + 1) % WIN_ACCENTS);
+>>>
+
+[radio-dead]
+# an accent's radio asks nothing
+expect = x: settings: Appearance, the whole way @ step 9093
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (id == sg_accent_r[k] && v != 0) { sg_ask(sg_q, sg_with_accent(sg_look, k)); return; }
+===
+        if (id == sg_accent_r[k] + 100 && v != 0) { sg_ask(sg_q, sg_with_accent(sg_look, k)); return; }
+>>>
+
+[index-short]
+# the index lacks the orange accent: Settings has a command the launcher cannot find
+expect = x: settings: Super+, the launcher, its index @ step 8976
+narrow = yes
+edit = os/config/apps/settings.xoin
+<<<
+    { command = "appearance.accent.orange", name = "Orange accent", keywords = ["accent", "colour", "color", "highlight", "theme"] },
+===
+>>>
+
+[switch-stays-blue]
+# a switch that is on keeps dark's blue whatever the accent
+expect = x: settings: Appearance, the whole way @ step 9094
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (tk_on(n, TK_F_CHECKED) == 1) { track = ui.theme.accent; }
+===
+    if (tk_on(n, TK_F_CHECKED) == 1) { track = ui.theme.accent; if (ui.dark == 1 && ui.contrast == 0) { track = 0xFFC2D8FA; } }
+>>>

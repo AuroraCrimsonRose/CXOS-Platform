@@ -105,10 +105,10 @@ bitmap font exactly as before, pixel for pixel. A window gets its fonts
 with `tk_win_fonts`, which maps the faces displayd puts in spawn slots 6
 and 7, and its scale with `tk_win_scale`, which reads slot 8
 (`WIN_UI_SLOT`). Slot 8 is a page of `u32` version, `u32` scale in
-quarters, `u32` look (`WIN_LOOK_DARK`, `WIN_LOOK_CONTRAST`) and `u32` a
+quarters, `u32` look (`WIN_LOOK_DARK`, `WIN_LOOK_CONTRAST`, the accent in `WIN_LOOK_ACCENT`) and `u32` a
 count of its changes (2.8c5b1). displayd fills it from
 `/Shared/Config/ui.xuco`: `face` (a family in /System/Fonts), `scale`
-(100–400 in steps of 25), `theme` and `contrast`. The shell's `ui`
+(100–400 in steps of 25), `theme`, `contrast` and `accent`. The shell's `ui`
 command shows the face and scale and changes them for displayd's next
 start. Settings' Appearance page changes the scale and the look at once,
 in every window (2.8c5b1, `CX_DISPLAY.md` §6): the toolkit takes
@@ -668,7 +668,12 @@ raised, and the accent to 3:1 against both and against the track (7323-7330;
 Aurora, 2026-12-10: they had been 1.3 to 1.9:1). A track dark enough for a
 light surface leaves no blue of today's brightness 3:1 from it, so the
 accent moved: light 2F6FDB to navy 1C4181, dark 5B93F0 to pale C2D8FA;
-light's ring stays 2F6FDB. The
+light's ring stays 2F6FDB. **The accent** (2.8c5b2) is one of
+`TK_ACCENTS` (six: blue, teal, green, purple, pink, orange), each light and
+dark, changing the accent and the ring alone (`tk_accent_of`,
+`tk_set_accent`); every one is held to the bounds light and dark hold
+(7303-7310, 7323-7330, over every accent) and no two alike (7331). High
+contrast keeps its yellow and cyan whatever the accent (7332). The
 theme follows Settings' Appearance (2.8c5b1); an app may still force
 its own per ui, as the gallery does.
 

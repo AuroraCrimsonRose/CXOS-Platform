@@ -218,7 +218,8 @@ fn settings_get_str(text: *u8, len: u32, key: *u8, out: *u8, cap: u32) -> i32 {
 // `face`, the UI's font family (a name in /System/Fonts: cxsans and its
 // -b, -i, -bi); `scale`, a percentage of 100 to 400 in steps of 25
 // (CX_TOOLKIT.md §4's quarters); `theme`, "light" or "dark"; `contrast`,
-// "off" or "on" (2.8c5b1). The display server reads it when it starts and
+// "off" or "on" (2.8c5b1); `accent`, one of blue, teal, green, purple,
+// pink, orange (2.8c5b2; settings_accent_name). The display server reads it when it starts and
 // gives every client the face and the look (std/dserver.xfxn); Settings'
 // Appearance page changes the look through the server, which writes it;
 // the shell's `ui` writes the face and the scale for the server's next
@@ -227,6 +228,19 @@ fn settings_get_str(text: *u8, len: u32, key: *u8, out: *u8, cap: u32) -> i32 {
 const SETTINGS_UI_FACE: u32 = 16;       // room for a family's name (OF_NAME_MAX 14 and a NUL)
 const SETTINGS_LOOK_DARK: u32 = 1;      // the same bits as window.xfxn's WIN_LOOK_ (an xtest holds them equal)
 const SETTINGS_LOOK_CONTRAST: u32 = 2;
+const SETTINGS_LOOK_ACCENT_SHIFT: u32 = 4;  // bits 4-7: the accent, 0 to SETTINGS_ACCENTS - 1
+const SETTINGS_ACCENTS: u32 = 6;
+
+// The accent k's name as ui.xuco says it, or 0 past the last.
+fn settings_accent_name(k: u32) -> *u8 {
+    if (k == 0) { return "blue"; }
+    if (k == 1) { return "teal"; }
+    if (k == 2) { return "green"; }
+    if (k == 3) { return "purple"; }
+    if (k == 4) { return "pink"; }
+    if (k == 5) { return "orange"; }
+    return 0 as *u8;
+}
 
 struct settings_ui {
     face: [16]u8,       // SETTINGS_UI_FACE
@@ -279,13 +293,25 @@ fn settings_ui_read(name: *u8, u: *settings_ui) -> void {
         if (streq(&v[0], "on") == 1) { u.look = u.look | SETTINGS_LOOK_CONTRAST; }
         else if (streq(&v[0], "off") == 1) { u.look = u.look & (0 - 1 - SETTINGS_LOOK_CONTRAST); }
     }
+    if (settings_get_str(&text[0], n as u32, "accent", &v[0], sizeof v) == 1) {
+        let k: u32 = 0;
+        while (k < SETTINGS_ACCENTS) {
+            if (streq(&v[0], settings_accent_name(k)) == 1) {
+                u.look = (u.look & (SETTINGS_LOOK_DARK | SETTINGS_LOOK_CONTRAST)) | (k << SETTINGS_LOOK_ACCENT_SHIFT);
+            }
+            k = k + 1;
+        }
+    }
 }
 
 // u saved as domain name: 0 or an error (E_INVALID_ARGS for a scale
-// outside 4-16, a look with other bits, or a face of none or too long).
+// outside 4-16, a look with other bits or an accent there is none of, or
+// a face of none or too long).
 fn settings_ui_save(name: *u8, u: *settings_ui) -> i32 {
     if (u.scale < 4 || u.scale > 16) { return E_INVALID_ARGS; }
-    if ((u.look & (0 - 1 - SETTINGS_LOOK_DARK - SETTINGS_LOOK_CONTRAST)) != 0) { return E_INVALID_ARGS; }
+    let acc: u32 = u.look >> SETTINGS_LOOK_ACCENT_SHIFT;
+    if ((u.look & (0 - 1 - SETTINGS_LOOK_DARK - SETTINGS_LOOK_CONTRAST)) != (acc << SETTINGS_LOOK_ACCENT_SHIFT)) { return E_INVALID_ARGS; }
+    if (acc >= SETTINGS_ACCENTS) { return E_INVALID_ARGS; }
     let nf: u32 = strlen(&u.face[0]);
     if (nf == 0 || nf >= SETTINGS_UI_FACE) { return E_INVALID_ARGS; }
     let pct: [8]u8;
@@ -308,6 +334,8 @@ fn settings_ui_save(name: *u8, u: *settings_ui) -> i32 {
     n = settings_cat(&body[0], sizeof body, n, "\"\ncontrast = \"");
     if ((u.look & SETTINGS_LOOK_CONTRAST) != 0) { n = settings_cat(&body[0], sizeof body, n, "on"); }
     else { n = settings_cat(&body[0], sizeof body, n, "off"); }
+    n = settings_cat(&body[0], sizeof body, n, "\"\naccent = \"");
+    n = settings_cat(&body[0], sizeof body, n, settings_accent_name(acc));
     n = settings_cat(&body[0], sizeof body, n, "\"");
     return settings_store("/Shared/Config", name, "xuco", &body[0]);
 }

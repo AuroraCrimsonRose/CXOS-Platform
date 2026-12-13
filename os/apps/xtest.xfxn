@@ -5164,6 +5164,41 @@ fn sa_until(q: u32, l: u32, px: u32, wide: u32, wide2: u32) -> u32 {
     return 0;
 }
 
+// How many pixels of Settings' window, as last drawn, are px.
+fn sa_count(px: u32) -> u32 {
+    let i: u32 = sa_win();
+    if (i == WM_NONE) { return 0; }
+    let win: *wm_win = &wx.w.win[i];
+    if (win.cur == WM_NONE) { return 0; }
+    let n: u32 = 0;
+    let y: u32 = 0;
+    while (y < win.h) {
+        let x: u32 = 0;
+        while (x < win.w) {
+            if (ds_pixel(&win.buf[win.cur], x, y) == px) { n = n + 1; }
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+    return n;
+}
+
+// Turn the loop until Settings' window shows px somewhere and old
+// nowhere: 0, or 1 if px never showed, 2 if old stayed. The server's
+// look changes before the window is drawn again, so its pixels are what
+// is waited on.
+fn sa_drawn(px: u32, old: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    let why: u32 = 1;
+    while (time_now_ms() - t0 < WX_WAIT_MS * 2) {
+        dsv_step(&wx);
+        if (sa_count(px) == 0) { why = 1; }
+        else if (sa_count(old) != 0) { why = 2; }
+        else { return 0; }
+    }
+    return why;
+}
+
 // 9070: Settings' Appearance, the whole way, from 125 %: its options, run
 // as the launcher runs them, change the server's look, saved; Settings is
 // told as every client is, and draws itself dark, then in high contrast;
@@ -5171,10 +5206,13 @@ fn sa_until(q: u32, l: u32, px: u32, wide: u32, wide2: u32) -> u32 {
 // at 125 % (an arrow on the scale's radios) it is the size it was. Revert,
 // a button only (its old command does nothing), goes back to the look it
 // found, not the defaults; Space on Dark turns
-// it dark. A window opened later opens in the look; and an option that
+// it dark. An accent (2.8c5b2), as the launcher runs it, is saved and
+// drawn, the old one gone from the window; Space on the first accent's
+// radio is blue again. A window opened later opens in the look; and an option that
 // starts Settings is applied once its window is open. A new scale costs
 // 25 to 50 s guest here: this test makes two.
 fn st_appearance(arg: u64) -> i32 {
+    if (WIN_ACCENTS != TK_ACCENTS) { return 9095; }     // the toolkit's sets and the look's (look_tests holds the store's)
     if (st_up() != 0) { return 9070; }
     dsv_ui_load(&wx);
     dsv_ui_domain(&wx, "uitest");
@@ -5216,25 +5254,51 @@ fn st_appearance(arg: u64) -> i32 {
     if (rc == 0) { st_settle(); }
     if (rc == 0 && dsv_open(&wx, "settings", dsv_settings(), "appearance.revert") != 0) { rc = 9086; }
     if (rc == 0 && (tw_idle(wx.settings - 1) == 0 || wx.scale != 5 || wx.look != 3)) { rc = 9086; }
-    // Revert, pressed (past 150 %, 175 %, 200 %, Dark and High contrast):
-    // the look it found, not the defaults
+    // Revert, pressed (past 150 %, 175 %, 200 %, Dark, High contrast and
+    // the six accents): the look it found, not the defaults
     if (rc == 0) {
-        sa_key(KC_TAB, 9);
-        sa_key(KC_TAB, 9);
-        sa_key(KC_TAB, 9);
-        sa_key(KC_TAB, 9);
-        sa_key(KC_TAB, 9);
-        sa_key(KC_TAB, 9);
+        let t: u32 = 0;
+        while (t < 6 + WIN_ACCENTS) {
+            sa_key(KC_TAB, 9);
+            t = t + 1;
+        }
         sa_key(KC_SPACE, 32);
         if (sa_until(5, 0, 0xFFF5F6F8, 0, 0) == 0) { rc = 9078; }
     }
-    // back past High contrast to Dark, Space
+    // back past the accents and High contrast to Dark, Space
     if (rc == 0) {
         st_settle();
-        sa_key_mods(KC_TAB, 0, KEYMOD_SHIFT);
-        sa_key_mods(KC_TAB, 0, KEYMOD_SHIFT);
+        let t: u32 = 0;
+        while (t < 2 + WIN_ACCENTS) {
+            sa_key_mods(KC_TAB, 0, KEYMOD_SHIFT);
+            t = t + 1;
+        }
         sa_key(KC_SPACE, 32);
         if (sa_until(5, WIN_LOOK_DARK, 0xFF1E2126, 0, 0) == 0) { rc = 9081; }
+    }
+    // purple, as the launcher runs it: saved, and drawn in it, blue gone
+    let purple: u32 = WIN_LOOK_DARK | (3 << WIN_LOOK_ACCENT_SHIFT);
+    let pt: tk_theme;
+    let bt: tk_theme;
+    tk_theme_set(&pt, 1, 0, 3);
+    tk_theme_set(&bt, 1, 0, 0);
+    if (rc == 0) { st_settle(); }
+    if (rc == 0 && dsv_open(&wx, "settings", dsv_settings(), "appearance.accent.purple") != 0) { rc = 9090; }
+    if (rc == 0 && sa_until(5, purple, 0xFF1E2126, 0, 0) == 0) { rc = 9090; }
+    if (rc == 0) {
+        let why: u32 = sa_drawn(pt.accent, bt.accent);
+        if (why == 1) { rc = 9091; }
+        if (why == 2) { rc = 9094; }
+    }
+    settings_ui_default(&u);
+    settings_ui_read("uitest", &u);
+    if (rc == 0 && u.look != purple) { rc = 9092; }
+    // from Dark past High contrast to the first accent's radio, Space: blue
+    if (rc == 0) {
+        sa_key(KC_TAB, 9);
+        sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        if (sa_until(5, WIN_LOOK_DARK, 0xFF1E2126, 0, 0) == 0) { rc = 9093; }
     }
     // closed and opened again: dark from its first frame, nobody told
     let n: u32 = dsv_clients(&wx);

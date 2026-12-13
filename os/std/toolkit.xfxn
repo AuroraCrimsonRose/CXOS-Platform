@@ -251,7 +251,34 @@ struct tk_theme {
 // text to 4.5:1 and every boundary to 3:1 too: border and track against
 // surface and raised, the accent against the track (Aurora, 2026-12-10).
 // ai_contrast holds all three sets to their bounds.
-fn tk_theme_set(t: *tk_theme, dark: u32, contrast: u32) -> void {
+//
+// The accent (2.8c5b2): one of TK_ACCENTS hues, each light and dark,
+// changing the accent and the ring alone, each held to the bounds above
+// (the accent 3:1 against surface, raised and the track, its text 4.5:1 on
+// it, the ring 3:1 against surface). High contrast keeps its yellow and
+// its cyan ring whatever the accent: the set is held to AAA as one.
+// 0 is blue, the accent before there was a choice.
+const TK_ACCENTS: u32 = 6;          // blue, teal, green, purple, pink, orange
+
+fn tk_accent_of(t: *tk_theme, dark: u32, accent: u32) -> void {
+    if (dark == 0) {
+        if (accent == 1) { t.accent = 0xFF074B45; t.ring = 0xFF1A8A80; }
+        else if (accent == 2) { t.accent = 0xFF184B22; t.ring = 0xFF2E8A45; }
+        else if (accent == 3) { t.accent = 0xFF522A86; t.ring = 0xFF7E4FCF; }
+        else if (accent == 4) { t.accent = 0xFF791A4E; t.ring = 0xFFC03A86; }
+        else if (accent == 5) { t.accent = 0xFF6F2E00; t.ring = 0xFFC2570F; }
+        else { t.accent = 0xFF1C4181; t.ring = 0xFF2F6FDB; }
+    } else {
+        if (accent == 1) { t.accent = 0xFFA6E6DE; t.ring = 0xFF4FC4B8; }
+        else if (accent == 2) { t.accent = 0xFFB8E6C0; t.ring = 0xFF6CC77F; }
+        else if (accent == 3) { t.accent = 0xFFDECEF6; t.ring = 0xFFB08CEB; }
+        else if (accent == 4) { t.accent = 0xFFF6C8DF; t.ring = 0xFFE47BB0; }
+        else if (accent == 5) { t.accent = 0xFFF8D3B2; t.ring = 0xFFF0A060; }
+        else { t.accent = 0xFFC2D8FA; t.ring = 0xFF7FAAF5; }
+    }
+}
+
+fn tk_theme_set(t: *tk_theme, dark: u32, contrast: u32, accent: u32) -> void {
     if (contrast != 0) {
         t.surface = 0xFF000000; t.raised = 0xFF000000; t.text = 0xFFFFFFFF;
         t.muted = 0xFFD0D0D0; t.accent = 0xFFFFD60A; t.on_accent = 0xFF000000;
@@ -271,6 +298,7 @@ fn tk_theme_set(t: *tk_theme, dark: u32, contrast: u32) -> void {
         t.pressed = 0xFF3D434D; t.off_bg = 0xFF2A2D32; t.off_text = 0xFF686F79;
         t.track = 0xFF6F7784;
     }
+    if (contrast == 0) { tk_accent_of(t, dark, accent); }
 }
 
 struct tk_node {
@@ -422,7 +450,8 @@ struct tk_ui {
     ft_text: *tk_font,      // body text
     ft_strong: *tk_font,    // a table's heads (0: ft_text)
     ft_head: *tk_font,      // headings (0: ft_strong)
-    icons: *tk_icons        // 2.8a′5b: the symbolic icons, or 0 (none drawn)
+    icons: *tk_icons,       // 2.8a′5b: the symbolic icons, or 0 (none drawn)
+    accent: u32             // 2.8c5b2: the accent, 0 to TK_ACCENTS - 1
 }
 
 // ---- units ----
@@ -544,7 +573,7 @@ fn tk_init(ui: *tk_ui, scale: u32, font: *ds_font) -> void {
     ui.font = font;
     ui.canvas.px = 0;
     ui.canvas.mem = 0 - 1;
-    tk_theme_set(&ui.theme, 0, 0);
+    tk_theme_set(&ui.theme, 0, 0, 0);
     tk_reset(ui);
 }
 
@@ -1109,14 +1138,23 @@ fn tk_set_fonts(ui: *tk_ui, text: *tk_font, strong: *tk_font, head: *tk_font) ->
 
 fn tk_set_dark(ui: *tk_ui, dark: u32) -> void {
     ui.dark = dark;
-    tk_theme_set(&ui.theme, dark, ui.contrast);
+    tk_theme_set(&ui.theme, dark, ui.contrast, ui.accent);
     tk_damage_all(ui);
 }
 
 // High contrast on (1) or off (0); while on it wins over dark (2.8a5).
 fn tk_set_contrast(ui: *tk_ui, on: u32) -> void {
     ui.contrast = on & 1;
-    tk_theme_set(&ui.theme, ui.dark, ui.contrast);
+    tk_theme_set(&ui.theme, ui.dark, ui.contrast, ui.accent);
+    tk_damage_all(ui);
+}
+
+// The accent (2.8c5b2), 0 to TK_ACCENTS - 1; any other is blue (0). High
+// contrast shows its own until it is off.
+fn tk_set_accent(ui: *tk_ui, accent: u32) -> void {
+    if (accent >= TK_ACCENTS) { accent = 0; }
+    ui.accent = accent;
+    tk_theme_set(&ui.theme, ui.dark, ui.contrast, ui.accent);
     tk_damage_all(ui);
 }
 

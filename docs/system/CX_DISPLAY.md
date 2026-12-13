@@ -407,11 +407,11 @@ is on (`about.x` on `page.about`), which the index's boot test holds.
 
 Appearance (2.8c5b1), Settings' first page, is the look every client is
 drawn in: the scale (100 to 200 %, a quarter a step; 400 % stays the
-shell's `ui`), dark, and high contrast (`CX_TOOLKIT.md` §8, §11). The look
+shell's `ui`), dark, high contrast, and the accent (2.8c5b2) (`CX_TOOLKIT.md` §8, §11). The look
 is the server's. Settings asks for a change (`DS_OP_APPEARANCE`,
 `win_appearance`: the scale in quarters and `WIN_LOOK_*`), which the
 server takes from a platform-signed app alone; it saves it first
-(`/Shared/Config/ui.xuco`, `theme` and `contrast` beside `face` and
+(`/Shared/Config/ui.xuco`, `theme`, `contrast` and `accent` beside `face` and
 `scale`: a change it cannot save is refused and changes nothing), then
 writes it into the page every client maps read-only (`WIN_UI_SLOT`:
 version 2, the scale, the look, a count of changes) and tells every
@@ -425,10 +425,14 @@ says (`tk_win_open`; an app may force its own after, as the gallery's
 Ctrl+D does). Settings' controls show what the server says, never what was
 asked: a change refused (a build whose Settings is not the platform's)
 leaves them as they were. Its commands change the look as its controls do
-(`appearance.dark`, `.contrast`, `.larger`, `.smaller`), with Haiku's
+(`appearance.dark`, `.contrast`, `.larger`, `.smaller`, and
+`appearance.accent.<name>` for each accent), with Haiku's
 Revert (the look Settings found when it started) and Defaults (100 %,
-light, contrast off); one that starts Settings is applied once its window
-is open. Not yet: the accent (c5b2), the server's own frames and title
+light, contrast off, blue); one that starts Settings is applied once its window
+is open. The accent (2.8c5b2) is one of six, blue, teal, green, purple,
+pink and orange, carried in the look's bits 4-7 (`WIN_LOOK_ACCENT`; one
+there is none of is refused, `win_look_ok`) and saved by its name; high
+contrast keeps its own yellow whatever the accent. Not yet: the server's own frames and title
 bars in the look, and the face from Settings (the shell's `ui` alone, from
 the server's next start).
 

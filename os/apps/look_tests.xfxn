@@ -45,9 +45,13 @@ fn lk_says(q: u32, l: u32, n: u32) -> u32 {
 // or a look with other bits from nobody; a change it takes is saved, in
 // the page with its count, and told to every client once, however many
 // come before it reads; the look it has already is no change; and one it
-// cannot save changes nothing and tells nobody.
+// cannot save changes nothing and tells nobody. The accent (2.8c5b2):
+// each saved by its name and read back, one there is none of neither
+// saved nor read, nor taken by the server, which takes one there is.
 fn lk_server(arg: u64) -> i32 {
     if (WIN_LOOK_DARK != SETTINGS_LOOK_DARK || WIN_LOOK_CONTRAST != SETTINGS_LOOK_CONTRAST) { return 9041; }
+    if (WIN_LOOK_ACCENT_SHIFT != SETTINGS_LOOK_ACCENT_SHIFT || WIN_ACCENTS != SETTINGS_ACCENTS) { return 9041; }
+    if (WIN_LOOK_ACCENT != (15 << WIN_LOOK_ACCENT_SHIFT) || WIN_ACCENTS > 16) { return 9041; }
     let u: settings_ui;
     let r: settings_ui;
     settings_ui_default(&u);
@@ -68,6 +72,31 @@ fn lk_server(arg: u64) -> i32 {
     if (settings_ui_save("uitest", &u) != E_INVALID_ARGS) { return 9044; }
     settings_ui_read("uitest", &r);
     if (r.scale != 6 || r.look != 0) { return 9044; }
+    // every accent by its name, with dark kept beside it
+    let k: u32 = 0;
+    while (k < SETTINGS_ACCENTS) {
+        u.scale = 6;
+        u.look = SETTINGS_LOOK_DARK | (k << SETTINGS_LOOK_ACCENT_SHIFT);
+        if (settings_ui_save("uitest", &u) != 0) { return 9055; }
+        settings_ui_default(&r);
+        settings_ui_read("uitest", &r);
+        if (r.look != u.look) { return 9055; }
+        k = k + 1;
+    }
+    // one there is none of: not saved, the last kept
+    let last: u32 = u.look;
+    u.look = SETTINGS_ACCENTS << SETTINGS_LOOK_ACCENT_SHIFT;
+    if (settings_ui_save("uitest", &u) != E_INVALID_ARGS) { return 9056; }
+    settings_ui_read("uitest", &r);
+    if (r.look != last) { return 9056; }
+    // a name there is none of, read: the accent as it was
+    if (settings_store("/Shared/Config", "uitest", "xuco", "scale = \"150\"\naccent = \"mauve\"") != 0) { return 9057; }
+    settings_ui_default(&r);
+    r.look = 3 << SETTINGS_LOOK_ACCENT_SHIFT;
+    settings_ui_read("uitest", &r);
+    if (r.scale != 6 || r.look != (3 << SETTINGS_LOOK_ACCENT_SHIFT)) { return 9057; }
+    u.look = 0;
+    if (settings_ui_save("uitest", &u) != 0) { return 9057; }
 
     if (tx_up() != 0) { return 9040; }
     let rc: i32 = 0;
@@ -85,7 +114,8 @@ fn lk_server(arg: u64) -> i32 {
     if (rc == 0 && (lk_says(4, 0, 0) == 0 || tx_count(plat, WM_EV_LOOK) != 0 || tx_count(other, WM_EV_LOOK) != 0)) { rc = 9047; }
     // out of range, from the platform: refused
     if (rc == 0 && (lk_ask(plat, 3, 0) != E_INVALID_ARGS || lk_ask(plat, 17, 0) != E_INVALID_ARGS
-        || lk_ask(plat, 6, 4) != E_INVALID_ARGS)) { rc = 9048; }
+        || lk_ask(plat, 6, 4) != E_INVALID_ARGS || lk_ask(plat, 6, 256) != E_INVALID_ARGS
+        || lk_ask(plat, 6, WIN_ACCENTS << WIN_LOOK_ACCENT_SHIFT) != E_INVALID_ARGS)) { rc = 9048; }
     if (rc == 0 && (lk_says(4, 0, 0) == 0 || tx_count(plat, WM_EV_LOOK) != 0)) { rc = 9048; }
     // from here it saves: the refusals above are the server's own, not
     // the store's (which refuses those scales and bits too)
@@ -110,11 +140,19 @@ fn lk_server(arg: u64) -> i32 {
         tx_clear(other);
         if (lk_ask(plat, 6, 3) != 0 || lk_says(6, 3, 2) == 0 || tx_count(plat, WM_EV_LOOK) != 0 || tx_count(other, WM_EV_LOOK) != 0) { rc = 9053; }
     }
+    // an accent: in the page, saved by its name, told
+    let green: u32 = 3 | (2 << WIN_LOOK_ACCENT_SHIFT);
+    if (rc == 0 && (lk_ask(plat, 6, green) != 0 || lk_says(6, green, 3) == 0 || tx_count(other, WM_EV_LOOK) != 1)) { rc = 9058; }
+    settings_ui_default(&r);
+    settings_ui_read("uitest", &r);
+    if (rc == 0 && r.look != green) { rc = 9058; }
     // a change it cannot save: refused, the page as it was, nobody told
     if (rc == 0) {
+        tx_clear(plat);
+        tx_clear(other);
         dsv_ui_domain(&tx, "nodir/uitest");
-        if (lk_ask(plat, 4, 0) == 0 || lk_says(6, 3, 2) == 0 || tx_count(plat, WM_EV_LOOK) != 0 || tx_count(other, WM_EV_LOOK) != 0) { rc = 9054; }
-        else if (tx.scale != 6 || tx.look != 3) { rc = 9054; }
+        if (lk_ask(plat, 4, 0) == 0 || lk_says(6, green, 3) == 0 || tx_count(plat, WM_EV_LOOK) != 0 || tx_count(other, WM_EV_LOOK) != 0) { rc = 9054; }
+        else if (tx.scale != 6 || tx.look != green) { rc = 9054; }
     }
     tx_down();
     return rc;

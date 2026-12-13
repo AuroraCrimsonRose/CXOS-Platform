@@ -70,7 +70,7 @@ fn tk_win_page(scale: *u32, look: *u32) -> u32 {
     let q: u32 = p[1];
     let l: u32 = p[2];
     vm_unmap(a.addr, 0);
-    if (v == WIN_UI_VERSION && q >= TK_SCALE_MIN && q <= TK_SCALE_MAX && (l & (0 - 1 - WIN_LOOK_ALL)) == 0) {
+    if (v == WIN_UI_VERSION && q >= TK_SCALE_MIN && q <= TK_SCALE_MAX && win_look_ok(l) == 1) {
         *scale = q;
         *look = l;
         ok = 1;
@@ -87,8 +87,8 @@ fn tk_win_scale() -> u32 {
     return q;
 }
 
-// ui drawn in look (WIN_LOOK_*): dark, and high contrast, each changed only
-// if it differs (2.8c5b1).
+// ui drawn in look (WIN_LOOK_*): dark, high contrast (2.8c5b1) and the
+// accent (2.8c5b2), each changed only if it differs.
 fn tk_look_set(ui: *tk_ui, look: u32) -> void {
     let dark: u32 = 0;
     let hc: u32 = 0;
@@ -96,6 +96,15 @@ fn tk_look_set(ui: *tk_ui, look: u32) -> void {
     if ((look & WIN_LOOK_CONTRAST) != 0) { hc = 1; }
     if (ui.dark != dark) { tk_set_dark(ui, dark); }
     if (ui.contrast != hc) { tk_set_contrast(ui, hc); }
+    if (ui.accent != win_look_accent(look)) { tk_set_accent(ui, win_look_accent(look)); }
+}
+
+// The look ui is drawn in now (WIN_LOOK_*).
+fn tk_look_of(ui: *tk_ui) -> u32 {
+    let l: u32 = ui.accent << WIN_LOOK_ACCENT_SHIFT;
+    if (ui.dark != 0) { l = l | WIN_LOOK_DARK; }
+    if (ui.contrast != 0) { l = l | WIN_LOOK_CONTRAST; }
+    return l;
 }
 
 // The look the server says now (WM_EV_LOOK, 2.8c5b1) taken: dark and
@@ -108,9 +117,7 @@ fn tk_look_set(ui: *tk_ui, look: u32) -> void {
 // size, at the new scale).
 fn tk_win_relook(tw: *tk_win) -> i32 {
     let q: u32 = tw.ui.scale;
-    let l: u32 = 0;
-    if (tw.ui.dark != 0) { l = l | WIN_LOOK_DARK; }
-    if (tw.ui.contrast != 0) { l = l | WIN_LOOK_CONTRAST; }
+    let l: u32 = tk_look_of(tw.ui);
     if (tk_win_page(&q, &l) == 0) { return 0; }
     tk_look_set(tw.ui, l);
     if (q == tw.ui.scale) { return 0; }
@@ -312,9 +319,7 @@ fn tk_win_close(tw: *tk_win) -> void {
 // The ui keeps the look it had (an app's own, the gallery's Ctrl+D).
 fn tk_win_reopen(tw: *tk_win, ep: i32, title: *u8, flags: u32) -> i32 {
     if (tw.open == 1) { win_close(&tw.w); tw.open = 0; }
-    let look: u32 = 0;
-    if (tw.ui.dark != 0) { look = look | WIN_LOOK_DARK; }
-    if (tw.ui.contrast != 0) { look = look | WIN_LOOK_CONTRAST; }
+    let look: u32 = tk_look_of(tw.ui);
     let rc: i32 = tk_win_open(tw, tw.ui, ep, title, flags);
     tk_look_set(tw.ui, look);
     return rc;

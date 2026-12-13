@@ -143,7 +143,8 @@ fn sg_build() -> u32 {
 // client reads and tells them all (WM_EV_LOOK), Settings too, whose
 // controls then show what the server says, never what was asked. A change
 // is applied at once and kept; Revert goes back to the look Settings found
-// when it started, Defaults to 100 %, light, contrast off (Haiku's two).
+// when it started, Defaults to 100 %, light, contrast off, blue (Haiku's
+// two).
 // Those two are buttons only, not commands: they undo what was done on
 // this page, which means nothing from the launcher (Aurora, 2026-12-13).
 
@@ -151,6 +152,7 @@ const SG_SCALES: u32 = 5;       // 100 % to 200 %, a quarter a step
 global sg_scale_r: [5]u32;      // SG_SCALES: the scale's radios
 global sg_dark: u32;            // the switches
 global sg_hc: u32;
+global sg_accent_r: [6]u32;     // WIN_ACCENTS: the accent's radios (2.8c5b2)
 global sg_q: u32;               // the look as the server last said it
 global sg_look: u32;
 global sg_was_q: u32;           // as Settings found it, for Revert
@@ -165,6 +167,25 @@ fn sg_scale_key(k: u32) -> *u8 {
     if (k == 2) { return "settings-appearance-150"; }
     if (k == 3) { return "settings-appearance-175"; }
     return "settings-appearance-200";
+}
+
+// The accent k's radio label, and its command.
+fn sg_accent_key(k: u32) -> *u8 {
+    if (k == 1) { return "settings-accent-teal"; }
+    if (k == 2) { return "settings-accent-green"; }
+    if (k == 3) { return "settings-accent-purple"; }
+    if (k == 4) { return "settings-accent-pink"; }
+    if (k == 5) { return "settings-accent-orange"; }
+    return "settings-accent-blue";
+}
+
+fn sg_accent_cmd(k: u32) -> *u8 {
+    if (k == 1) { return "appearance.accent.teal"; }
+    if (k == 2) { return "appearance.accent.green"; }
+    if (k == 3) { return "appearance.accent.purple"; }
+    if (k == 4) { return "appearance.accent.pink"; }
+    if (k == 5) { return "appearance.accent.orange"; }
+    return "appearance.accent.blue";
 }
 
 fn sg_appearance(page: u32) -> u32 {
@@ -182,6 +203,17 @@ fn sg_appearance(page: u32) -> u32 {
     sg_dark = tk_add_key(&sg_ui, page, TK_SWITCH, "settings-appearance-dark");
     sg_hc = tk_add_key(&sg_ui, page, TK_SWITCH, "settings-appearance-contrast");
     if (sg_dark == 0 || sg_hc == 0) { return 1; }
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-appearance-accent") == 0) { return 1; }
+    let arow: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (arow == 0) { return 1; }
+    tk_set_spacing(&sg_ui, arow, 4, 0);
+    let a: u32 = 0;
+    while (a < WIN_ACCENTS) {
+        sg_accent_r[a] = tk_add_key(&sg_ui, arow, TK_RADIO, sg_accent_key(a));
+        if (sg_accent_r[a] == 0) { return 1; }
+        tk_set_group(&sg_ui, sg_accent_r[a], 2);
+        a = a + 1;
+    }
     let note: u32 = tk_add_key(&sg_ui, page, TK_LABEL, "settings-appearance-note");
     if (note == 0) { return 1; }
     tk_set_flags(&sg_ui, note, TK_F_MUTED, 0);
@@ -196,6 +228,11 @@ fn sg_appearance(page: u32) -> u32 {
     if (tk_command(&sg_ui, "appearance.contrast", 0, 0) <= 0) { return 1; }
     if (tk_command(&sg_ui, "appearance.larger", 0, 0) <= 0) { return 1; }
     if (tk_command(&sg_ui, "appearance.smaller", 0, 0) <= 0) { return 1; }
+    a = 0;
+    while (a < WIN_ACCENTS) {
+        if (tk_command(&sg_ui, sg_accent_cmd(a), 0, 0) <= 0) { return 1; }
+        a = a + 1;
+    }
     sg_q = 4;
     sg_look = 0;
     tk_win_page(&sg_q, &sg_look);
@@ -218,6 +255,17 @@ fn sg_look_show() -> void {
     else { tk_set_flags(&sg_ui, sg_dark, 0, TK_F_CHECKED); }
     if ((sg_look & WIN_LOOK_CONTRAST) != 0) { tk_set_flags(&sg_ui, sg_hc, TK_F_CHECKED, 0); }
     else { tk_set_flags(&sg_ui, sg_hc, 0, TK_F_CHECKED); }
+    let a: u32 = 0;
+    while (a < WIN_ACCENTS) {
+        if (win_look_accent(sg_look) == a) { tk_set_flags(&sg_ui, sg_accent_r[a], TK_F_CHECKED, 0); }
+        else { tk_set_flags(&sg_ui, sg_accent_r[a], 0, TK_F_CHECKED); }
+        a = a + 1;
+    }
+}
+
+// The look l with the accent a.
+fn sg_with_accent(l: u32, a: u32) -> u32 {
+    return (l & (0 - 1 - WIN_LOOK_ACCENT)) | (a << WIN_LOOK_ACCENT_SHIFT);
 }
 
 // The look asked of the server: shown once it says so (TK_EV_LOOK); a
@@ -236,7 +284,12 @@ fn sg_option(name: *u8) -> u32 {
     else if (streq(name, "appearance.contrast") == 1) { l = l ^ WIN_LOOK_CONTRAST; }
     else if (streq(name, "appearance.larger") == 1) { q = q + 1; }
     else if (streq(name, "appearance.smaller") == 1) { q = q - 1; }
-    else { return 0; }
+    else {
+        let a: u32 = 0;
+        while (a < WIN_ACCENTS && streq(name, sg_accent_cmd(a)) == 0) { a = a + 1; }
+        if (a == WIN_ACCENTS) { return 0; }
+        l = sg_with_accent(l, a);
+    }
     sg_show(0);
     if (sg_win.open == 0) { strcopy(&sg_pending[0], name, 32); return 1; }
     sg_ask(q, l);
@@ -254,6 +307,11 @@ fn sg_look_change(id: u32, v: i32) -> void {
     let k: u32 = 0;
     while (k < SG_SCALES) {
         if (id == sg_scale_r[k] && v != 0) { sg_ask(4 + k, sg_look); return; }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < WIN_ACCENTS) {
+        if (id == sg_accent_r[k] && v != 0) { sg_ask(sg_q, sg_with_accent(sg_look, k)); return; }
         k = k + 1;
     }
     if (id == sg_dark) {
