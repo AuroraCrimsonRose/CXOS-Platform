@@ -1,0 +1,55 @@
+# After 2.8c5b1 (Aurora, 2026-12-13): Settings' Revert and Defaults are
+# buttons only, not commands the launcher finds (os/config/apps/settings.xoin
+# no longer lists them; Dark, High contrast, Larger and Smaller still are).
+# Replaces 2.8c5b1.sab's settings-revert-defaults, whose line is gone.
+# Tests: xtest.xfxn's st_appearance (9078, 9086); the index and the
+# commands Settings makes are held equal (8976).
+# Not covered: Defaults (a new scale costs 25-50 s guest and the x runner
+# is at ~956 s of its 1000 s deadline).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[revert-command]
+# the old command back: its name, run as the launcher ran it, reverts
+expect = x: settings: Appearance, the whole way @ step 9086
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    else if (streq(name, "appearance.smaller") == 1) { q = q - 1; }
+===
+    else if (streq(name, "appearance.smaller") == 1) { q = q - 1; }
+    else if (streq(name, "appearance.revert") == 1) { q = sg_was_q; l = sg_was_look; }
+>>>
+
+[revert-dead]
+# the button pressed asks nothing
+expect = x: settings: Appearance, the whole way @ step 9078
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (id == sg_revert) { sg_ask(sg_was_q, sg_was_look); }
+===
+    if (id == sg_revert + 100) { sg_ask(sg_was_q, sg_was_look); }
+>>>
+
+[revert-defaults]
+# Revert goes to the defaults, not the look it found
+expect = x: settings: Appearance, the whole way @ step 9078
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (id == sg_revert) { sg_ask(sg_was_q, sg_was_look); }
+===
+    if (id == sg_revert) { sg_ask(4, 0); }
+>>>
+
+[index-stale]
+# the index still names Revert: the launcher offers a command Settings has not
+expect = x: settings: Super+, the launcher, its index @ step 8976
+narrow = yes
+edit = os/config/apps/settings.xoin
+<<<
+    { command = "page.about",
+===
+    { command = "appearance.revert", name = "Revert appearance", keywords = ["undo"] },
+    { command = "page.about",
+>>>

@@ -193,16 +193,8 @@ edit = os/apps/settings_app.xfxn
         if (ev.kind == TK_EV_LOOK) { }
 >>>
 
-[settings-revert-defaults]
-# Revert goes to the defaults, not the look it found
-expect = x: settings: Appearance, the whole way @ step 9078
-narrow = yes
-edit = os/apps/settings_app.xfxn
-<<<
-    else if (streq(name, "appearance.revert") == 1) { q = sg_was_q; l = sg_was_look; }
-===
-    else if (streq(name, "appearance.revert") == 1) { q = 4; l = 0; }
->>>
+# settings-revert-defaults went after 2.8c5b1: Revert is a button, not a
+# command; 2.8c5b1-buttons.sab's revert-defaults replaces it.
 
 [settings-radio-ignored]
 # the scale's radios ask nothing

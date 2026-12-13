@@ -1849,8 +1849,8 @@ language work in `language/CX_X_PLAN.md`.
      set held to the contrast ratios light and dark hold now.
      **c5b1 done** (2026-12-13): Appearance, Settings' first page: the
      scale's radios (100 to 200 %), Dark and High contrast, Revert and
-     Defaults, and commands for each (`appearance.dark`, `.contrast`,
-     `.larger`, `.smaller`, `.revert`, `.defaults`) the launcher finds.
+     Defaults, and commands (`appearance.dark`, `.contrast`,
+     `.larger`, `.smaller`; at first `.revert` and `.defaults` too) the launcher finds.
      Settings asks the server (`DS_OP_APPEARANCE`, platform-signed apps
      alone), which saves the look first (`ui.xuco` gains `theme` and
      `contrast`; unsaved, nothing changes), writes it into the page every
@@ -1865,7 +1865,7 @@ language work in `language/CX_X_PLAN.md`.
      scale lays out and draws Settings again in 25 to 50 s guest under
      -icount; the terminal's margins stay those of
      the scale it started at.
-**Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands; the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite.
+**Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands (**done**: `2.8c5b1-buttons.sab`); the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite.
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),
      after the toolkit, its first user. What 2.4-2.5 built, for anyone: windows,

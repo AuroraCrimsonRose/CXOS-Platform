@@ -5133,6 +5133,12 @@ fn sa_key(code: u32, ch: u32) -> void {
     wm_key(&wx.w, code, ch, KEYEV_RELEASE);
 }
 
+// The same with modifiers held.
+fn sa_key_mods(code: u32, ch: u32, mods: u32) -> void {
+    wm_key(&wx.w, code, ch, mods);
+    wm_key(&wx.w, code, ch, mods | KEYEV_RELEASE);
+}
+
 // Settings' window: its slot, or WM_NONE.
 fn sa_win() -> u32 { return lw_titled("Appearance - Settings"); }
 
@@ -5159,8 +5165,9 @@ fn sa_until(q: u32, l: u32, px: u32, wide: u32, wide2: u32) -> u32 {
 // as the launcher runs them, change the server's look, saved; Settings is
 // told as every client is, and draws itself dark, then in high contrast;
 // larger, its window keeps at least its size in logical units, and back
-// at 125 % (an arrow on the scale's radios) it is the size it was. Revert
-// goes back to the look it found, not the defaults; Space on Dark turns
+// at 125 % (an arrow on the scale's radios) it is the size it was. Revert,
+// a button only (its old command does nothing), goes back to the look it
+// found, not the defaults; Space on Dark turns
 // it dark. A window opened later opens in the look; and an option that
 // starts Settings is applied once its window is open. A new scale costs
 // 25 to 50 s guest here: this test makes two.
@@ -5201,17 +5208,28 @@ fn st_appearance(arg: u64) -> i32 {
         sa_key(KC_RIGHT, 0);
         if (sa_until(5, 3, 0xFF000000, w0 - 2, w0 + 2) == 0) { rc = 9080; }
     }
-    // Revert: the look it found, not the defaults
+    // Revert is a button, not a command: its old name, run as the launcher
+    // ran it, does nothing once Settings has read it
     if (rc == 0) { st_settle(); }
-    if (rc == 0 && dsv_open(&wx, "settings", dsv_settings(), "appearance.revert") != 0) { rc = 9078; }
-    if (rc == 0 && sa_until(5, 0, 0xFFF5F6F8, 0, 0) == 0) { rc = 9078; }
-    // past 150 %, 175 % and 200 % to Dark, Space
+    if (rc == 0 && dsv_open(&wx, "settings", dsv_settings(), "appearance.revert") != 0) { rc = 9086; }
+    if (rc == 0 && (tw_idle(wx.settings - 1) == 0 || wx.scale != 5 || wx.look != 3)) { rc = 9086; }
+    // Revert, pressed (past 150 %, 175 %, 200 %, Dark and High contrast):
+    // the look it found, not the defaults
+    if (rc == 0) {
+        sa_key(KC_TAB, 9);
+        sa_key(KC_TAB, 9);
+        sa_key(KC_TAB, 9);
+        sa_key(KC_TAB, 9);
+        sa_key(KC_TAB, 9);
+        sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        if (sa_until(5, 0, 0xFFF5F6F8, 0, 0) == 0) { rc = 9078; }
+    }
+    // back past High contrast to Dark, Space
     if (rc == 0) {
         st_settle();
-        sa_key(KC_TAB, 9);
-        sa_key(KC_TAB, 9);
-        sa_key(KC_TAB, 9);
-        sa_key(KC_TAB, 9);
+        sa_key_mods(KC_TAB, 0, KEYMOD_SHIFT);
+        sa_key_mods(KC_TAB, 0, KEYMOD_SHIFT);
         sa_key(KC_SPACE, 32);
         if (sa_until(5, WIN_LOOK_DARK, 0xFF1E2126, 0, 0) == 0) { rc = 9081; }
     }
