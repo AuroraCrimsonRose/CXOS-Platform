@@ -1865,6 +1865,7 @@ language work in `language/CX_X_PLAN.md`.
      scale lays out and draws Settings again in 25 to 50 s guest under
      -icount; the terminal's margins stay those of
      the scale it started at.
+**Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip); Revert and Defaults are buttons, not commands; the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite.
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),
      after the toolkit, its first user. What 2.4-2.5 built, for anyone: windows,
