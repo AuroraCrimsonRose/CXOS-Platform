@@ -15,7 +15,7 @@
  * hash it was built against and the loader refuses one that differs, so a
  * program never runs against numbers or layouts it was not compiled for.
  */
-#define CXK_ABI_HASH { 0xb7, 0xf2, 0xc9, 0xec, 0x09, 0xca, 0x63, 0xec, 0x24, 0xb1, 0xd6, 0x03, 0x41, 0xb2, 0xb1, 0x19, 0x97, 0xed, 0x2b, 0xf1, 0xf9, 0xff, 0x3a, 0x80, 0x7e, 0x1a, 0xb6, 0x93, 0x29, 0x99, 0x2b, 0x03 }
+#define CXK_ABI_HASH { 0x1b, 0x2e, 0xc2, 0x01, 0x9c, 0x00, 0x11, 0xbe, 0x09, 0xbc, 0x8e, 0xe8, 0xdb, 0x42, 0xdf, 0x60, 0xed, 0x3e, 0x3c, 0x70, 0x39, 0x7a, 0xb7, 0x8d, 0xcf, 0x3d, 0xd0, 0xc5, 0x1c, 0x7e, 0x27, 0xf7 }
 
 /*
  * CXK ABI v1 - the PUBLIC contract shared by the kernel, the .xoex executive,
@@ -44,7 +44,7 @@
  * line; bump both, and the DevKit's stamp, in the one commit that changes the
  * contract.
  */
-#define CXK_ABI_VERSION          43
+#define CXK_ABI_VERSION          44
 
 /*
  * ---- syscall numbers ----
@@ -733,6 +733,21 @@
 #define SYS_SYSTEM_QUERY         0x98
 
 /*
+ * ebx = op (BOOTMODE_*), ecx x edx = a mode, esi = *boot_mode_info -> 0.
+ * The display mode the loader sets at the next boot (2.8c5c1; the BIOS
+ * path: the loader asks the firmware, so nothing changes until then).
+ * BOOTMODE_QUERY fills info, for anyone. BOOTMODE_STORE stores width x
+ * height, one the firmware offers (E_INVALID_ARGS otherwise), or 0 x 0 for
+ * the loader's own choice: the mode now is kept at once, any other is on
+ * trial for one boot and goes back unless BOOTMODE_KEEP is called during
+ * it (E_INVALID_ARGS with nothing on trial). STORE and KEEP are for
+ * platform-signed programs (E_ACCESS_DENIED) and write the record before
+ * they return (E_IO); E_NOT_FOUND: this boot has no record to write (no
+ * BOOTCFG area on the boot disk, or a build that writes no disk).
+ */
+#define SYS_BOOT_MODE            0x99
+
+/*
  * files 0xA0-0xBF (privileged: GRANT_DISK). 32 numbers: the 18 calls did not
  * fit 0x60-0x6F, now the queues'. Paths, offsets and handles: see "files" below.
  * flags = FOPEN_*, one of FOPEN_READ / FOPEN_WRITE required -> a handle
@@ -1386,6 +1401,43 @@ struct system_info {
     char kernel_version[SYSINFO_TEXT];          /* CXK's (versions.json cxk-kernel) */
     char cpu_vendor[SYSINFO_TEXT];              /* "AuthenticAMD", "GenuineIntel", ... */
     char cpu_name[SYSINFO_CPU_NAME];            /* its brand string, leading spaces dropped */
+};
+
+/* ---- the display mode at the next boot (SYS_BOOT_MODE) ---- */
+#define BOOTMODE_QUERY           0
+#define BOOTMODE_STORE           1
+#define BOOTMODE_KEEP            2
+
+/* the record's state (abi/cxk_boot.h CXBM_*) */
+#define BOOTMODE_NONE            0              /* the loader's own choice */
+#define BOOTMODE_KEPT            1              /* stored and kept */
+#define BOOTMODE_TRIAL           2              /* stored, for the next boot to try */
+#define BOOTMODE_TRYING          3              /* this boot is the trial: keep it, or the next goes back */
+
+/* what this boot found */
+#define BOOTMODE_BOOT_SAME       0              /* nothing was on trial */
+#define BOOTMODE_BOOT_TRYING     1              /* this boot is a trial */
+#define BOOTMODE_BOOT_NOT_KEPT   2              /* the last boot's trial was not kept: back */
+#define BOOTMODE_BOOT_NOT_SET    3              /* the loader could not set the mode stored: back */
+#define BOOTMODE_F_RECORD        0x1u           /* there is a record to store in */
+#define BOOTMODE_F_STORED        0x2u           /* this boot's mode is the stored one */
+#define BOOT_MODES_MAX           64
+
+struct boot_mode_info {
+    uint32_t width;                             /* this boot's mode; 0 x 0: no framebuffer */
+    uint32_t height;
+    uint32_t state;                             /* BOOTMODE_NONE .. BOOTMODE_TRYING, as stored now */
+    uint32_t stored_width;                      /* the mode stored (0 x 0 with BOOTMODE_NONE) */
+    uint32_t stored_height;
+    uint32_t kept_width;                        /* what a trial goes back to; 0 x 0: the loader's choice */
+    uint32_t kept_height;
+    uint32_t boot;                              /* BOOTMODE_BOOT_* */
+    uint32_t boot_width;                        /* the mode that was tried, for NOT_KEPT and NOT_SET */
+    uint32_t boot_height;
+    uint32_t flags;                             /* BOOTMODE_F_* */
+    uint32_t count;                             /* modes the firmware offers, at most BOOT_MODES_MAX */
+    uint16_t mode_width[BOOT_MODES_MAX];        /* in the firmware's order */
+    uint16_t mode_height[BOOT_MODES_MAX];
 };
 
 /* ---- the processes there are (SYS_PROCESS_QUERY; GRANT_INSPECT) ---- */
@@ -2050,6 +2102,7 @@ CXK_ABI_STATIC_ASSERT(sizeof(struct device_desc) == 56, "ABI layout: device_desc
 CXK_ABI_STATIC_ASSERT(sizeof(struct mem_info) == 24, "ABI layout: mem_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct job_info) == 48, "ABI layout: job_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct system_info) == 152, "ABI layout: system_info");
+CXK_ABI_STATIC_ASSERT(sizeof(struct boot_mode_info) == 304, "ABI layout: boot_mode_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct process_stat) == 96, "ABI layout: process_stat");
 CXK_ABI_STATIC_ASSERT(sizeof(struct process_info) == 56, "ABI layout: process_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct object_info_args) == 24, "ABI layout: object_info_args");

@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// bootmode.xfxn - the display mode at the next boot (2.8c5c1).
+// Aurora Tejeda / CATX Systems
+//
+// SYS_BOOT_MODE's answer read, and a mode written as "<width>x<height>". The
+// loader sets the mode (the BIOS path), so a mode stored here shows from the
+// next boot, which is its trial: unless kept during it (BOOTMODE_KEEP), the
+// boot after it goes back (docs/system/CX_DISPLAY.md section 8).
+
+// "<width>x<height>" at s, whole: the mode into w and h -> 1, else 0.
+fn bmode_parse(s: *u8, w: *u32, h: *u32) -> u32 {
+    let i: u32 = 0;
+    let a: u32 = 0;
+    let b: u32 = 0;
+    let digits: u32 = 0;
+    while (s[i] >= '0' && s[i] <= '9' && digits < 5) {
+        a = a * 10 + ((s[i] - '0') as u32);
+        i = i + 1;
+        digits = digits + 1;
+    }
+    if (digits == 0 || s[i] != 'x') { return 0; }
+    i = i + 1;
+    digits = 0;
+    while (s[i] >= '0' && s[i] <= '9' && digits < 5) {
+        b = b * 10 + ((s[i] - '0') as u32);
+        i = i + 1;
+        digits = digits + 1;
+    }
+    if (digits == 0 || s[i] != 0 || a == 0 || b == 0) { return 0; }
+    *w = a;
+    *h = b;
+    return 1;
+}
+
+// 1 if the firmware offers w x h (bi from BOOTMODE_QUERY).
+fn bmode_offered(bi: *boot_mode_info, w: u32, h: u32) -> u32 {
+    let i: u32 = 0;
+    while (i < bi.count && i < BOOT_MODES_MAX) {
+        if ((bi.mode_width[i] as u32) == w && (bi.mode_height[i] as u32) == h) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}

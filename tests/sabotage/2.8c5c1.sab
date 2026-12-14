@@ -1,0 +1,102 @@
+# 2.8c5c1: the display mode at the next boot. The loader's mode list and
+# the record it reads (boot/vbe.asm, boot/stage2.asm); the kernel's copy of
+# the list (kernel/boot/cxbi.c); SYS_BOOT_MODE and the record on disk
+# (kernel/drivers/video/bootmode.c, bootmoderec.c).
+# Tests: ktest.c's "display: the mode at the next boot, stored and kept" and
+# "the boot handover came through CXBI". How the record moves at boot is the
+# host tests' (test_bootmode.c) and cxk verify-bootmode's, both sabotaged by
+# hand: see the commit.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[store-unsigned]
+# anyone may store a mode
+expect = display: the mode at the next boot, stored and kept @ step 4
+narrow = yes
+edit = kernel/drivers/video/bootmode.c
+<<<
+    return p && p->trust == PROC_TRUST_PLATFORM;
+===
+    return p != 0;
+>>>
+
+[store-not-offered]
+# a mode the firmware does not offer is stored
+expect = display: the mode at the next boot, stored and kept @ step 6
+narrow = yes
+edit = kernel/drivers/video/bootmode.c
+<<<
+    if (op == BOOTMODE_STORE && (width || height) && !offered(width, height)) return E_INVALID_ARGS;
+===
+    if (op == BOOTMODE_STORE && (width || height) && !offered(width, height) && width == 0xFFFF) return E_INVALID_ARGS;
+>>>
+
+[store-not-written]
+# the record changes in memory and never reaches the disk
+expect = display: the mode at the next boot, stored and kept @ step 7
+narrow = yes
+edit = kernel/drivers/video/bootmode.c
+<<<
+    bm_seal(sector, &rec);
+    int r = disk_write(area_disk, area_lba, 1, sector);
+===
+    bm_seal(sector, &rec);
+    int r = DISK_OK;
+    if (rec.state == 0xFFFF) r = disk_write(area_disk, area_lba, 1, sector);
+>>>
+
+[keep-not-on-trial]
+# a mode is kept that this boot is not the trial of
+expect = display: the mode at the next boot, stored and kept @ step 9
+narrow = yes
+edit = kernel/drivers/video/bootmoderec.c
+<<<
+    if (r->state != CXBM_TRYING) return -1;
+===
+    if (r->state != CXBM_TRYING && r->state != CXBM_TRIAL) return -1;
+>>>
+
+[store-own-mode-on-trial]
+# the mode the boot is in is put on trial, not kept
+expect = display: the mode at the next boot, stored and kept @ step 11
+narrow = yes
+edit = kernel/drivers/video/bootmoderec.c
+<<<
+    if (width == cur_w && height == cur_h) {
+===
+    if (width == cur_w && height == 0xFFFF) {
+>>>
+
+[query-list-short]
+# the answer drops the firmware's last mode
+expect = display: the mode at the next boot, stored and kept @ step 2
+narrow = yes
+edit = kernel/drivers/video/bootmode.c
+<<<
+    bi->count = cxbi_mode_count();
+===
+    bi->count = cxbi_mode_count() - 1;
+>>>
+
+[loader-lists-twice]
+# the loader lists a size once for each depth the firmware offers it at
+expect = the boot handover came through CXBI @ or lists a size
+narrow = yes
+edit = boot/vbe.asm
+<<<
+    je .list_next                ; this size is listed already (another bpp)
+===
+    jmp .list_dup_next           ; this size is listed already (another bpp)
+>>>
+
+[loader-lists-nothing]
+# the loader's list stays empty
+expect = the boot handover came through CXBI @ the mode list lacks
+expect = display: the mode at the next boot, stored and kept @ step 2
+narrow = yes
+edit = boot/vbe.asm
+<<<
+    inc word [es:CXBI_ADDR + CXBI_O_MODE_COUNT]
+    jmp .list_next
+===
+    jmp .list_next
+>>>

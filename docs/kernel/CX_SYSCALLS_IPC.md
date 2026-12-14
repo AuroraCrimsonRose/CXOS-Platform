@@ -930,6 +930,18 @@ operations leave it.
   once, so a bad address writes nothing. Its number sits in the power
   group (now "power and the system", 0x90-0x9F); the power calls keep
   `GRANT_POWER`.
+- **The display mode at the next boot** (`CXK_ABI_VERSION` 44, step
+  2.8c5c1): `SYS_BOOT_MODE` (0x99). `BOOTMODE_QUERY` fills a
+  `boot_mode_info` for anyone: this boot's mode, the record the loader reads
+  (state, the mode stored, the one a trial goes back to), what this boot
+  found, and the modes the firmware offers as the loader listed them (CXBI
+  3). `BOOTMODE_STORE` and `BOOTMODE_KEEP` change the record and write it
+  before they return; they are for **platform-signed** programs, the first
+  kernel call gated on the caller's signer rather than a grant: the mode
+  decides whether the next boot shows anything at all, and Settings, which
+  stores it, holds no grant that fits (the display server's appearance
+  calls are gated the same way, `DS_OP_APPEARANCE`). The trial is
+  `system/CX_DISPLAY.md` §8.
 - **The Phase 2 review's two mediums** (`CXK_ABI_VERSION` 40, review
   2026-11-11): no layout changes, two meanings. `SYS_INPUT_OPEN` needs
   `GRANT_FRAMEBUFFER` beside `GRANT_INPUT`. Every foreground `run` program

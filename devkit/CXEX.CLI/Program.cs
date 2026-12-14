@@ -61,6 +61,9 @@ app.Configure(config =>
     config.AddCommand<VerifyCrashlogCommand>("verify-crashlog")
         .WithDescription("Boots a copy of an image twice: the first panics on request and must save its crash log, the second must recover it to /System/crash.log and clear the area.");
 
+    config.AddCommand<VerifyBootModeCommand>("verify-bootmode")
+        .WithDescription("Boots a copy of an image three times: a stored mode on trial must be set and, never kept, gone the boot after; one the firmware does not offer must not be set, its trial undone.");
+
     config.AddCommand<VerifySeedCommand>("verify-seed")
         .WithDescription("Boots a copy of an image twice: the first must leave a random seed in the crash area, the second must credit it and leave another.");
 

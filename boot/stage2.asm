@@ -272,6 +272,7 @@ hostile_bios_limits:
 ;                 reserved(2) name(12)
 ; ----------------------------------------------------------------------------
 PART_TYPE_CXBOOT equ 0xCB
+PART_TYPE_CXBOOTCFG equ 0xCD            ; the boot mode record (2.8c5c1)
 XBPT_MAGIC_DWORD equ 0x54504258         ; 'X','B','P','T' as a LE dword
 
 find_boot_partition:
@@ -309,6 +310,30 @@ find_boot_partition:
     mov [CXBI_ADDR + CXBI_O_BOOT_DISK], eax
     mov eax, [si + 24]
     mov [CXBI_ADDR + CXBI_O_BOOT_DISK + 4], eax
+
+    ; (2.8c5c1) the boot mode record, the BOOTCFG partition's first sector,
+    ; for set_vbe_mode (abi/cxk_boot.h struct cxk_boot_mode). No partition,
+    ; or a sector that will not read, is no record: bootmode_buf stays zero.
+    mov cx, [si + 6]                    ; entry_count (non-zero: checked above)
+    lea bx, [si + 32]
+.cfg_scan:
+    cmp byte [bx + 16], PART_TYPE_CXBOOTCFG
+    je .cfg_found
+    add bx, 32
+    loop .cfg_scan
+    jmp .cfg_done
+.cfg_found:
+    mov eax, [bx + 0]
+    mov [dap_bootmode + 8], eax
+    mov eax, [bx + 4]
+    mov [dap_bootmode + 12], eax
+    mov ah, 0x42
+    mov dl, [boot_drive_s2]
+    mov si, dap_bootmode
+    int 0x13
+    jnc .cfg_done
+    mov dword [bootmode_buf], 0         ; half read is no record
+.cfg_done:
     popa
     ret
 .read_err:
@@ -332,10 +357,19 @@ dap_xbpt:
     dw 0x0000                           ; dest segment
     dq 1                                ; LBA 1 (XBPT)
 
+dap_bootmode:
+    db 0x10
+    db 0x00
+    dw 1                                ; one sector
+    dw bootmode_buf                     ; dest offset (segment 0, DS=0)
+    dw 0x0000                           ; dest segment
+    dq 0                                ; the BOOTCFG partition's start LBA
+
 msg_xbpt_rerr db '[BOOT] XBPT READ ERROR', 0
 msg_xbpt_bad  db '[BOOT] XBPT BAD MAGIC', 0
 msg_xbpt_none db '[BOOT] NO BOOT PARTITION', 0
 xbpt_buf:     times 512 db 0
+bootmode_buf: times 512 db 0
 
 ; print "[BOOT] E820 entries: N" (N as a small decimal, real mode)
 print_mem_count:

@@ -66,6 +66,7 @@
 #include "logging.h"
 #include "boot/cxbi.h"
 #include "diag/crashlog.h"
+#include "drivers/video/bootmode.h"
 #include "diag/panicscreen.h"
 
 /* Which disks this boot may write (CXK_AUTO_INSTALL, config.h). Before
@@ -451,6 +452,11 @@ void kmain_late(void) {
        after the system volume is up; before the self-tests, which write the
        area themselves. */
     crashlog_boot();
+
+    /* The boot mode record (2.8c5c1): a stored mode on trial this boot, or
+       one never kept going back. After the disks, before the self-tests,
+       which store and put back. */
+    bootmode_boot();
 
     /* The seed the last boot left, in the crash area: credited once its
        rewrite reads back (random.h). Before the self-tests, which use the

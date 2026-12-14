@@ -76,6 +76,20 @@ ATTR_NEED        equ (ATTR_SUPPORTED | ATTR_GRAPHICS | ATTR_LFB)
 ; mode-set control bits (in BX for int 10h AX=4F02h)
 SET_LFB_BIT      equ 0x4000  ; bit 14 : use linear framebuffer
 
+; the boot mode record (abi/cxk_boot.h struct cxk_boot_mode), in bootmode_buf
+BM_MAGIC         equ 0
+BM_VERSION       equ 4
+BM_STATE         equ 6
+BM_WIDTH         equ 8
+BM_HEIGHT        equ 10
+BM_KEPT_WIDTH    equ 12
+BM_KEPT_HEIGHT   equ 14
+CXBM_MAGIC_VAL   equ 0x4D425843  ; "CXBM"
+CXBM_VERSION_VAL equ 1
+CXBM_KEPT_VAL    equ 1
+CXBM_TRIAL_VAL   equ 2
+CXBM_TRYING_VAL  equ 3
+
 ; ----------------------------------------------------------------------------
 ; set_vbe_mode  -  entry point called from stage2. Real mode. Always leaves
 ; fb_addr written (0, or the base); preserves caller registers via pusha/push.
@@ -118,7 +132,70 @@ set_vbe_mode:
     cmp byte [es:VBE_CTRL_BUF + 3], 'A'
     jne .fail
 
-    ; --- 2. outer loop: walk the preference table ----------------------------
+    ; --- 2. every usable size into CXBI's mode list (CXBI 3, 2.8c5c1) --------
+    ; What a user may store for the next boot: one entry per size, in the
+    ; firmware's order, at most CXBI_MODES_MAX (the rest are not listed, and
+    ; the loader can still set them from its own table).
+    call vbe_list_reset
+.list_next:
+    call vbe_next_usable         ; CF: end of the list
+    jc .list_done
+    mov ax, [es:VBE_MODE_BUF + MIB_WIDTH]
+    mov dx, [es:VBE_MODE_BUF + MIB_HEIGHT]
+    mov cx, [es:CXBI_ADDR + CXBI_O_MODE_COUNT]
+    mov di, CXBI_MODES
+.list_dup:
+    jcxz .list_add
+    cmp ax, [es:di]
+    jne .list_dup_next
+    cmp dx, [es:di + 2]
+    je .list_next                ; this size is listed already (another bpp)
+.list_dup_next:
+    add di, 4
+    dec cx
+    jmp .list_dup
+.list_add:
+    cmp word [es:CXBI_ADDR + CXBI_O_MODE_COUNT], CXBI_MODES_MAX
+    jae .list_next
+    mov [es:di], ax
+    mov [es:di + 2], dx
+    inc word [es:CXBI_ADDR + CXBI_O_MODE_COUNT]
+    jmp .list_next
+.list_done:
+
+    ; --- 3. the mode the boot mode record asks for (stage2's bootmode_buf) ---
+    ; KEPT and TRIAL ask for width x height; TRYING (booted once and never
+    ; kept) asks for the kept one; anything else, or a size the firmware does
+    ; not offer, leaves the choice to the table.
+    cmp dword [bootmode_buf + BM_MAGIC], CXBM_MAGIC_VAL
+    jne .table
+    cmp word [bootmode_buf + BM_VERSION], CXBM_VERSION_VAL
+    jne .table
+    mov ax, [bootmode_buf + BM_WIDTH]
+    mov dx, [bootmode_buf + BM_HEIGHT]
+    mov cx, [bootmode_buf + BM_STATE]
+    cmp cx, CXBM_KEPT_VAL
+    je .stored
+    cmp cx, CXBM_TRIAL_VAL
+    je .stored
+    cmp cx, CXBM_TRYING_VAL
+    jne .table
+    mov ax, [bootmode_buf + BM_KEPT_WIDTH]
+    mov dx, [bootmode_buf + BM_KEPT_HEIGHT]
+.stored:
+    mov [vbe_want_w], ax
+    mov [vbe_want_h], dx
+    or ax, dx
+    jz .table                    ; kept 0 x 0: the table's choice
+    call vbe_find
+    jc .table
+    xor ax, ax
+    mov es, ax
+    or dword [es:CXBI_ADDR + CXBI_O_FLAGS], CXBI_FLAG_MODE_STORED
+    jmp .match
+
+    ; --- 4. otherwise the first size in the preference table offered -------
+.table:
     mov si, vbe_pref_table
 .pref_next:
     mov ax, [si]                 ; desired width
@@ -128,29 +205,132 @@ set_vbe_mode:
     ; (0,0) terminator -> nothing matched
     or  ax, dx
     jz  .none
+    call vbe_find
+    jnc .match
+    add si, 4                    ; next (width,height) pair
+    jmp .pref_next
 
-    ; reset the mode-list cursor to the list start for this rescan. The list
-    ; pointer is a far ptr (offset:segment) in the VbeInfoBlock. We KEEP it in
-    ; memory and reload fs from there each step, because int 10h (GetModeInfo)
-    ; is not guaranteed to preserve fs - relying on a live fs:bx across the BIOS
-    ; call would walk garbage on some BIOSes.
+.match:
+    xor ax, ax
+    mov es, ax
+    ; Print the chosen mode NOW, while still in text mode: once the graphics
+    ; mode is set below, text output to 0xB8000 is no longer displayed, so a
+    ; status line printed afterward would be invisible. Geometry comes from the
+    ; mode-info block (es=0 still selects it; the print helpers don't touch es).
+    mov si, msg_vbe_ok
+    call print_string
+    mov ax, [es:VBE_MODE_BUF + MIB_WIDTH]
+    call print_dec_ax
+    mov si, msg_vbe_x
+    call print_string
+    mov ax, [es:VBE_MODE_BUF + MIB_HEIGHT]
+    call print_dec_ax
+    mov si, msg_vbe_x
+    call print_string
+    xor ax, ax                   ; report the bpp actually chosen, not a guess
+    mov al, [es:VBE_MODE_BUF + MIB_BPP]
+    call print_dec_ax
+    mov si, msg_vbe_bpp
+    call print_string
+    call print_newline
+
+    ; set this mode with the linear-framebuffer bit
+    mov bx, [vbe_cur_mode]
+    or  bx, SET_LFB_BIT
+    mov ax, 0x4F02
+    int 0x10
+    cmp ax, 0x004F
+    jne .fail                    ; mode-set rejected -> stay text mode (still visible)
+    ; --- 5. persist the info struct the kernel reads (es=0) ------------------
+    xor ax, ax
+    mov es, ax                   ; re-assert es=0 (4F02 may clobber es)
+    mov ax, [es:VBE_MODE_BUF + MIB_WIDTH]
+    mov [es:CXBI_ADDR + CXBI_O_FB_WIDTH], ax
+    mov ax, [es:VBE_MODE_BUF + MIB_HEIGHT]
+    mov [es:CXBI_ADDR + CXBI_O_FB_HEIGHT], ax
+    mov al, [es:VBE_MODE_BUF + MIB_BPP]
+    mov [es:CXBI_ADDR + CXBI_O_FB_BPP], al
+    mov al, [es:VBE_MODE_BUF + MIB_RED_MASK]
+    mov [es:CXBI_ADDR + CXBI_O_FB_RBITS], al
+    mov al, [es:VBE_MODE_BUF + MIB_RED_POS]
+    mov [es:CXBI_ADDR + CXBI_O_FB_RSHIFT], al
+    mov al, [es:VBE_MODE_BUF + MIB_GREEN_MASK]
+    mov [es:CXBI_ADDR + CXBI_O_FB_GBITS], al
+    mov al, [es:VBE_MODE_BUF + MIB_GREEN_POS]
+    mov [es:CXBI_ADDR + CXBI_O_FB_GSHIFT], al
+    mov al, [es:VBE_MODE_BUF + MIB_BLUE_MASK]
+    mov [es:CXBI_ADDR + CXBI_O_FB_BBITS], al
+    mov al, [es:VBE_MODE_BUF + MIB_BLUE_POS]
+    mov [es:CXBI_ADDR + CXBI_O_FB_BSHIFT], al
+    ; pitch: prefer VBE 3.0 LinBytesPerScanLine; fall back to BytesPerScanLine
+    mov ax, [es:VBE_MODE_BUF + MIB_LIN_PITCH]
+    test ax, ax
+    jnz .pitch_ok
+    mov ax, [es:VBE_MODE_BUF + MIB_PITCH]
+.pitch_ok:
+    mov [es:CXBI_ADDR + CXBI_O_FB_PITCH], ax
+    ; the base LAST, after every field is written
+    mov eax, [es:VBE_MODE_BUF + MIB_PHYSBASE]
+    mov [es:CXBI_ADDR + CXBI_O_FB_ADDR], eax
+    jmp .ret
+
+.none:
+    mov si, msg_vbe_none         ; VBE present, no listed mode offered
+    call print_string
+    call print_newline
+    jmp .ret                     ; fb_addr already 0
+
+.fail:
+    xor ax, ax
+    mov es, ax
+    mov dword [es:CXBI_ADDR + CXBI_O_FB_ADDR], 0
+    mov si, msg_vbe_fail
+    call print_string
+    call print_newline
+    jmp .ret
+%endif
+
+.ret:
+    pop fs
+    pop es
+    popa
+    ret
+
+; ----------------------------------------------------------------------------
+; vbe_list_reset - put the mode-list cursor at the list's start. The list
+; pointer is a far ptr (offset:segment) in the VbeInfoBlock. We KEEP it in
+; memory and reload fs from there each step, because int 10h (GetModeInfo) is
+; not guaranteed to preserve fs - relying on a live fs:bx across the BIOS call
+; would walk garbage on some BIOSes.
+; ----------------------------------------------------------------------------
+vbe_list_reset:
+    push ax
+    push es
     xor ax, ax
     mov es, ax
     mov ax, [es:VBE_CTRL_BUF + VIB_VIDEOMODEPTR + 2]
     mov [vbe_list_seg], ax
     mov ax, [es:VBE_CTRL_BUF + VIB_VIDEOMODEPTR]
     mov [vbe_list_off], ax
+    pop es
+    pop ax
+    ret
 
+; ----------------------------------------------------------------------------
+; vbe_next_usable - step the cursor to the next mode the kernel can draw.
+; CF clear: its ModeInfoBlock is in VBE_MODE_BUF, its number in vbe_cur_mode,
+; and es = 0. CF set: the list has ended. Clobbers ax, bx, cx, di, fs.
+; ----------------------------------------------------------------------------
+vbe_next_usable:
 .mode_next:
     mov fs, [vbe_list_seg]       ; reload (BIOS may have clobbered fs)
     mov bx, [vbe_list_off]
     mov cx, [fs:bx]              ; next mode number
     cmp cx, 0xFFFF
-    je .pref_advance             ; end of list -> try next preferred res
+    je .end
     add word [vbe_list_off], 2   ; advance cursor in memory (clobber-proof)
     mov [vbe_cur_mode], cx
 
-    ; --- 3. GetModeInfo for this mode ---------------------------------------
     xor ax, ax
     mov es, ax
     mov di, VBE_MODE_BUF
@@ -188,7 +368,8 @@ set_vbe_mode:
     jne .mode_next
     cmp byte [es:VBE_MODE_BUF + MIB_BLUE_MASK], 5
     jne .mode_next
-    jmp .bpp_ok
+    clc
+    ret
 .bpp32:
     ; 8-8-8; the 4th byte is unused padding, which is what fb.c writes to.
     cmp byte [es:VBE_MODE_BUF + MIB_RED_MASK], 8
@@ -197,102 +378,30 @@ set_vbe_mode:
     jne .mode_next
     cmp byte [es:VBE_MODE_BUF + MIB_BLUE_MASK], 8
     jne .mode_next
-.bpp_ok:
-    ; require: resolution matches the current preferred (want_w/want_h)
+    clc
+    ret
+.end:
+    stc
+    ret
+
+; ----------------------------------------------------------------------------
+; vbe_find - the first usable mode of vbe_want_w x vbe_want_h, from the list's
+; start. CF clear: found (as vbe_next_usable leaves it). CF set: not offered.
+; Keeps si (the preference table's cursor).
+; ----------------------------------------------------------------------------
+vbe_find:
+    call vbe_list_reset
+.next:
+    call vbe_next_usable
+    jc .out
     mov ax, [es:VBE_MODE_BUF + MIB_WIDTH]
     cmp ax, [vbe_want_w]
-    jne .mode_next
+    jne .next
     mov ax, [es:VBE_MODE_BUF + MIB_HEIGHT]
     cmp ax, [vbe_want_h]
-    jne .mode_next
-
-    ; --- MATCH. -------------------------------------------------------------
-    ; Print the chosen mode NOW, while still in text mode: once the graphics
-    ; mode is set below, text output to 0xB8000 is no longer displayed, so a
-    ; status line printed afterward would be invisible. Geometry comes from the
-    ; mode-info block (es=0 still selects it; the print helpers don't touch es).
-    mov si, msg_vbe_ok
-    call print_string
-    mov ax, [es:VBE_MODE_BUF + MIB_WIDTH]
-    call print_dec_ax
-    mov si, msg_vbe_x
-    call print_string
-    mov ax, [es:VBE_MODE_BUF + MIB_HEIGHT]
-    call print_dec_ax
-    mov si, msg_vbe_x
-    call print_string
-    xor ax, ax                   ; report the bpp actually chosen, not a guess
-    mov al, [es:VBE_MODE_BUF + MIB_BPP]
-    call print_dec_ax
-    mov si, msg_vbe_bpp
-    call print_string
-    call print_newline
-
-    ; set this mode with the linear-framebuffer bit
-    mov bx, [vbe_cur_mode]
-    or  bx, SET_LFB_BIT
-    mov ax, 0x4F02
-    int 0x10
-    cmp ax, 0x004F
-    jne .fail                    ; mode-set rejected -> stay text mode (still visible)
-
-    ; --- 4. persist the info struct the kernel reads (es=0) ------------------
-    xor ax, ax
-    mov es, ax                   ; re-assert es=0 (4F02 may clobber es)
-    mov ax, [es:VBE_MODE_BUF + MIB_WIDTH]
-    mov [es:CXBI_ADDR + CXBI_O_FB_WIDTH], ax
-    mov ax, [es:VBE_MODE_BUF + MIB_HEIGHT]
-    mov [es:CXBI_ADDR + CXBI_O_FB_HEIGHT], ax
-    mov al, [es:VBE_MODE_BUF + MIB_BPP]
-    mov [es:CXBI_ADDR + CXBI_O_FB_BPP], al
-    mov al, [es:VBE_MODE_BUF + MIB_RED_MASK]
-    mov [es:CXBI_ADDR + CXBI_O_FB_RBITS], al
-    mov al, [es:VBE_MODE_BUF + MIB_RED_POS]
-    mov [es:CXBI_ADDR + CXBI_O_FB_RSHIFT], al
-    mov al, [es:VBE_MODE_BUF + MIB_GREEN_MASK]
-    mov [es:CXBI_ADDR + CXBI_O_FB_GBITS], al
-    mov al, [es:VBE_MODE_BUF + MIB_GREEN_POS]
-    mov [es:CXBI_ADDR + CXBI_O_FB_GSHIFT], al
-    mov al, [es:VBE_MODE_BUF + MIB_BLUE_MASK]
-    mov [es:CXBI_ADDR + CXBI_O_FB_BBITS], al
-    mov al, [es:VBE_MODE_BUF + MIB_BLUE_POS]
-    mov [es:CXBI_ADDR + CXBI_O_FB_BSHIFT], al
-    ; pitch: prefer VBE 3.0 LinBytesPerScanLine; fall back to BytesPerScanLine
-    mov ax, [es:VBE_MODE_BUF + MIB_LIN_PITCH]
-    test ax, ax
-    jnz .pitch_ok
-    mov ax, [es:VBE_MODE_BUF + MIB_PITCH]
-.pitch_ok:
-    mov [es:CXBI_ADDR + CXBI_O_FB_PITCH], ax
-    ; the base LAST, after every field is written
-    mov eax, [es:VBE_MODE_BUF + MIB_PHYSBASE]
-    mov [es:CXBI_ADDR + CXBI_O_FB_ADDR], eax
-    jmp .ret
-
-.pref_advance:
-    add si, 4                    ; next (width,height) pair
-    jmp .pref_next
-
-.none:
-    mov si, msg_vbe_none         ; VBE present, no listed mode offered
-    call print_string
-    call print_newline
-    jmp .ret                     ; fb_addr already 0
-
-.fail:
-    xor ax, ax
-    mov es, ax
-    mov dword [es:CXBI_ADDR + CXBI_O_FB_ADDR], 0
-    mov si, msg_vbe_fail
-    call print_string
-    call print_newline
-    jmp .ret
-%endif
-
-.ret:
-    pop fs
-    pop es
-    popa
+    jne .next
+    clc
+.out:
     ret
 
 ; ----------------------------------------------------------------------------

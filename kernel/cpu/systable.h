@@ -98,6 +98,7 @@ int syscall_power_reboot(void);                 /* SYS_POWER_REBOOT */
 int syscall_power_shutdown(void);               /* SYS_POWER_SHUTDOWN */
 int syscall_power_sleep(uint32_t ms);           /* SYS_POWER_SLEEP */
 int syscall_system_query(uint64_t si);          /* SYS_SYSTEM_QUERY */
+int syscall_boot_mode(uint32_t op, uint32_t width, uint32_t height, uint64_t info); /* SYS_BOOT_MODE */
 int syscall_file_open(uint64_t path, uint32_t flags); /* SYS_FILE_OPEN */
 int syscall_file_close(int32_t h);              /* SYS_FILE_CLOSE */
 int syscall_file_read(int32_t h, uint64_t buf, uint64_t n); /* SYS_FILE_READ */
@@ -134,7 +135,7 @@ int syscall_device_config(int32_t h, uint32_t offset, uint64_t buf, uint32_t len
  * before looking it up, and one that lands in a hole finds no decoder. */
 #define SYSCALL_ARGS            5
 #define SYSCALL_TABLE_SIZE      248
-#define SYSCALL_COUNT           113
+#define SYSCALL_COUNT           114
 
 /* An argument register is as wide as the machine's: 32 bits on x86-32, where a
  * u64 takes a register pair, and 64 on x86-64, where it takes one. */

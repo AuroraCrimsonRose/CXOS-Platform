@@ -75,7 +75,11 @@ One loader, two front ends (BIOS, UEFI), one shared core in C.
    ACPI RSDP, found and checksummed by the loader (EBDA, then
    `0xE0000`–`0xFFFFF`); CPUID leaf 0 and leaf 1; the firmware kind; and
    (CXBI 2, 2026-10-22) the XBPT disk id of the disk it read the kernel from,
-   the one disk the kernel may write with automatic install off. Its
+   the one disk the kernel may write with automatic install off; (CXBI 3,
+   2.8c5c1) every mode the firmware offers that the kernel can draw, one per
+   size, for the mode a user stores for the next boot, which stage 2 reads
+   from the first sector of the `BOOTCFG` partition and tries before its own
+   list (`system/CX_DISPLAY.md` §8). Its
    address goes to the kernel in EBX. `kernel/boot/cxbi.c` checks the magic,
    version, size and every map entry's type, refuses the boot otherwise, and
    keeps a copy; the PMM, the framebuffer driver and ACPI read only that. The

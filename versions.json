@@ -103,7 +103,7 @@
       ]
     },
     "cxex-abi": {
-      "version": 43,
+      "version": 44,
       "what": "The syscall and capability contract in abi/cxk_abi.h, stamped into every image's abi_version so a kernel can refuse one built against a different contract.",
       "field": "abi_version, u16 at offset 10",
       "bump_when": "a syscall number, struct layout or capability meaning changes. Both sides in one commit - `cxk check-abi` is the gate.",
@@ -128,7 +128,7 @@
       ]
     },
     "cxbi": {
-      "version": 2,
+      "version": 3,
       "what": "The boot-information block stage 2 hands the kernel.",
       "bump_when": "a field is added or moved. The size is in the header so a kernel can refuse a loader it does not understand.",
       "checks": [

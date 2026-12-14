@@ -522,6 +522,32 @@ screen's size when it opens it); modes from the monitor's EDID; scaling and
 several monitors; the driver as a service the supervisor starts and binds
 (`kernel/CX_DRIVERS.md` section 3), which waits for the class contracts.
 
+**Built (2.8c5c1), the mode at the next boot:** on the BIOS path the mode is
+the loader's, set by VBE in real mode, so a mode the user chooses is stored
+for it and shows from the next boot (Aurora, 2026-12-14: no mode change at
+once, on any device). The loader lists every mode the firmware offers that
+the kernel can draw, one entry per size, into CXBI (version 3, at most 64),
+and before its own preference list tries the size the **boot mode record**
+asks for: one sector, the first of a raw `BOOTCFG` partition beside the crash
+area (`abi/cxk_boot.h` `struct cxk_boot_mode`), since the loader has no
+filesystem. `SYS_BOOT_MODE` reads the list and the record (anyone) and stores
+or keeps a mode (platform-signed programs); the shell's `display` uses it.
+
+A new mode is **on trial for one boot**: stored as TRIAL, marked TRYING by
+the kernel as the boot that set it starts (`kernel/drivers/video/bootmode.c`),
+and KEPT only if kept during that boot, which is when the user can see it. A
+boot that finds it still TRYING (nobody kept it: the screen may have shown
+nothing), or a TRIAL the loader could not set, puts back the mode kept
+before. This is Android's and ChromeOS's boot counting applied to a mode, in
+place of Haiku's and Serenity's few seconds to keep a mode set at once
+(`ScreenWindow::_Apply`, `MonitorSettingsWidget::apply_settings`), which
+cannot work when the mode changes only across a reboot. Storing the mode the
+boot is in needs no trial; 0 x 0 hands the choice back to the loader.
+`cxk verify-bootmode` boots a copy three times: a trial set and, unkept,
+undone; one the firmware does not offer, never set and undone.
+*Not built:* Settings' Display page and the trial boot asking to keep the mode
+(2.8c5c2); the UEFI path (GOP modes, the same record).
+
 **Vulkan is the only GPU API.** OpenGL, if needed, through Zink. Shaders from
 the X Graphics Language compiled to SPIR-V. **Explicit sync from day one:**
 fences are waitable handles and buffers move with explicit fences.

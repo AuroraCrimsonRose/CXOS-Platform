@@ -18,7 +18,7 @@ public static class XbptParser
     public static readonly byte[] Magic = { 0x58, 0x42, 0x50, 0x54 };
 
     // CXFlags PART_CX* values (CXEX.Core.Constants.CXFlags)
-    private const byte PART_CXBOOT = 0xCB, PART_CXSTAGE = 0xCA, PART_CXFS = 0xC5, PART_CXCRASH = 0xCC;
+    private const byte PART_CXBOOT = 0xCB, PART_CXSTAGE = 0xCA, PART_CXFS = 0xC5, PART_CXCRASH = 0xCC, PART_CXBOOTCFG = 0xCD;
 
     public static DiskLayout Parse(byte[] lba1, long diskSize, int sectorSize = 512)
     {
@@ -59,6 +59,7 @@ public static class XbptParser
         PART_CXSTAGE => "CX Stage",
         PART_CXFS => "CXFS System",
         PART_CXCRASH => "CX Crash Log",
+        PART_CXBOOTCFG => "CX Boot Settings",
         _ => string.IsNullOrWhiteSpace(label) ? $"CX type 0x{t:X2}" : label,
     };
 }

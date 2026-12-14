@@ -44,6 +44,7 @@ public static class CXFlags
     public const byte PART_CXSTAGE = 0xCA;
     public const byte PART_CXFS = 0xC5;
     public const byte PART_CXCRASH = 0xCC;   // the crash log area (kernel/diag/crashrec.h)
+    public const byte PART_CXBOOTCFG = 0xCD; // the boot mode record (abi/cxk_boot.h struct cxk_boot_mode)
 
     // Partition Flags
     public const byte PART_FLAG_BOOTABLE = 0x01;

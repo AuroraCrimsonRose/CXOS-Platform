@@ -72,7 +72,7 @@
 #include <stdint.h>
 
 #define CXBI_MAGIC    0x49425843u   /* "CXBI" little-endian */
-#define CXBI_VERSION  2u
+#define CXBI_VERSION  3u
 
 /* ---- memory map ----------------------------------------------------------
  * Normalised deliberately: E820 and UEFI describe memory differently, and the
@@ -112,6 +112,9 @@ struct cxk_mmap_entry {
                                               4 GB and has NOT been made usable;
                                               a 32-bit kernel must ignore it
                                               rather than map a truncated address */
+#define CXBI_FLAG_MODE_STORED   (1u << 4)  /* the mode set is the one the boot
+                                              mode record asked for (below), not
+                                              the loader's own first choice */
 
 /* ---- the handoff structure ----------------------------------------------
  * Field order is load-bearing: the 8-byte members are grouped so every one
@@ -162,6 +165,47 @@ struct cxk_boot_info {
        say (a UEFI stub with no XBPT disk, say), and then the kernel writes to
        no disk at all rather than guess. */
     uint64_t boot_disk_id;      /* 120 */
+
+    /* (CXBI 3, 2.8c5c1) Every mode the firmware offers that the kernel can
+       draw (16 bpp 5-6-5 or 32 bpp 8-8-8, linear), one entry per size in the
+       firmware's order, at most CXBI_MODES_MAX: what a user may store for the
+       next boot. 0 entries when the loader could not ask (no VBE, UEFI). */
+    uint64_t modes_addr;        /* 128 physical addr of cxk_video_mode[] */
+    uint32_t mode_count;        /* 136 */
+    uint32_t _reserved1;        /* 140 */
+};
+
+#define CXBI_MODES_MAX  64u
+
+struct cxk_video_mode {
+    uint16_t width;
+    uint16_t height;
+};
+
+/* ---- the boot mode record (2.8c5c1) ----------------------------------------
+ * The first sector of the BOOTCFG partition (PART_TYPE_CXBOOTCFG), read by
+ * the BIOS loader before it sets a mode and written by the kernel alone
+ * (kernel/drivers/video/bootmode.c). A mode the user stores is on trial for
+ * one boot: the loader sets it (TRIAL), the kernel marks it TRYING as that
+ * boot starts, and only a "keep" during that boot makes it KEPT. A boot that
+ * finds it still TRYING sets `kept` again: the user never said they could
+ * see the new one. A record that is not this magic and version is no record:
+ * the loader uses its own list. Bytes past these 16 are zero. */
+#define CXBM_MAGIC    0x4D425843u   /* "CXBM" little-endian */
+#define CXBM_VERSION  1u
+#define CXBM_NONE     0u            /* the loader's own list */
+#define CXBM_KEPT     1u            /* width x height, kept */
+#define CXBM_TRIAL    2u            /* width x height, not booted yet */
+#define CXBM_TRYING   3u            /* width x height, booted once, not kept */
+
+struct cxk_boot_mode {
+    uint32_t magic;
+    uint16_t version;
+    uint16_t state;             /* CXBM_* */
+    uint16_t width;             /* the mode stored */
+    uint16_t height;
+    uint16_t kept_width;        /* to go back to; 0 x 0 = the loader's list */
+    uint16_t kept_height;
 };
 
 /* Layout must be identical whether this is compiled for the 32-bit kernel or a
@@ -175,8 +219,10 @@ struct cxk_boot_info {
 
 CXBI_STATIC_ASSERT(sizeof(struct cxk_mmap_entry) == 24,
                    "cxk_mmap_entry must be 24 bytes on every ABI");
-CXBI_STATIC_ASSERT(sizeof(struct cxk_boot_info) == 128,
-                   "cxk_boot_info must be 128 bytes on every ABI");
+CXBI_STATIC_ASSERT(sizeof(struct cxk_boot_info) == 144,
+                   "cxk_boot_info must be 144 bytes on every ABI");
+CXBI_STATIC_ASSERT(sizeof(struct cxk_video_mode) == 4, "cxk_video_mode is 4 bytes");
+CXBI_STATIC_ASSERT(sizeof(struct cxk_boot_mode) == 16, "cxk_boot_mode is 16 bytes");
 
 /* Spot-check the members most likely to drift if the order is disturbed. */
 #if defined(__GNUC__)
@@ -190,6 +236,8 @@ CXBI_STATIC_ASSERT(__builtin_offsetof(struct cxk_boot_info, fb_bpp) == 112,
                    "the pixel-format block must start at offset 112");
 CXBI_STATIC_ASSERT(__builtin_offsetof(struct cxk_boot_info, boot_disk_id) == 120,
                    "boot_disk_id must stay at offset 120");
+CXBI_STATIC_ASSERT(__builtin_offsetof(struct cxk_boot_info, modes_addr) == 128,
+                   "modes_addr must stay at offset 128");
 #endif
 
 #endif /* CXK_BOOT_H */

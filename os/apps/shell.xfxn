@@ -18,6 +18,7 @@ import "fmt.xfxn";
 import "fixed.xfxn";
 import "gfx.xfxn";
 import "settings.xfxn";
+import "bootmode.xfxn";
 import "net.xfxn";
 import "file.xfxn";
 import "edit.xfxn";
@@ -553,6 +554,84 @@ fn cmd_ui(arg: *u8) -> void {
     puts(", scale ");
     print_u32(u.scale * 25);
     puts("% from displayd's next start\n");
+}
+
+// `display` (2.8c5c1): the mode the loader sets at the next boot. Alone it
+// says the mode now, what is stored and the modes the firmware offers;
+// `display <w>x<h>` stores one, `display keep` keeps the one on trial,
+// `display default` gives the choice back to the loader.
+fn dm_mode(w: u32, h: u32) -> void {
+    print_u32(w);
+    puts("x");
+    print_u32(h);
+}
+
+fn dm_said(rc: i32) -> void {
+    if (rc == E_ACCESS_DENIED) { puts("display: only a platform-signed program may store a mode\n"); }
+    else if (rc == E_NOT_FOUND) { puts("display: this boot has nowhere to store a mode (no BOOTCFG area)\n"); }
+    else if (rc == E_IO) { puts("display: the record could not be written\n"); }
+    else { puts("display: refused\n"); }
+}
+
+fn cmd_display(arg: *u8) -> void {
+    let bi: boot_mode_info;
+    if (boot_mode(BOOTMODE_QUERY, 0, 0, &bi) != 0) { puts("display: no answer\n"); return; }
+    let rc: i32 = 0;
+    let w: u32 = 0;
+    let h: u32 = 0;
+    if (streq(arg, "keep") == 1) {
+        rc = boot_mode(BOOTMODE_KEEP, 0, 0, &bi);
+        if (rc == E_INVALID_ARGS) { puts("display: no mode is on trial\n"); return; }
+        if (rc != 0) { dm_said(rc); return; }
+        puts("display: kept\n");
+        return;
+    }
+    if (streq(arg, "default") == 1) {
+        rc = boot_mode(BOOTMODE_STORE, 0, 0, &bi);
+        if (rc != 0) { dm_said(rc); return; }
+        puts("display: the loader chooses from the next boot\n");
+        return;
+    }
+    if (arg[0] != 0) {
+        if (bmode_parse(arg, &w, &h) == 0) { puts("display: 'display', 'display <width>x<height>', 'display keep' or 'display default'\n"); return; }
+        if (bmode_offered(&bi, w, h) == 0) { puts("display: the firmware does not offer "); dm_mode(w, h); puts("\n"); return; }
+        rc = boot_mode(BOOTMODE_STORE, w, h, &bi);
+        if (rc != 0) { dm_said(rc); return; }
+        if (w == bi.width && h == bi.height) { puts("display: "); dm_mode(w, h); puts(" kept\n"); return; }
+        puts("display: ");
+        dm_mode(w, h);
+        puts(" from the next boot; keep it there ('display keep'), or the boot after goes back\n");
+        return;
+    }
+    puts("display: ");
+    if (bi.width == 0) { puts("no framebuffer"); } else { dm_mode(bi.width, bi.height); }
+    puts(" now; next boot: ");
+    if ((bi.flags & BOOTMODE_F_RECORD) == 0) { puts("the loader's choice (nowhere to store one)"); }
+    else if (bi.state == BOOTMODE_NONE) { puts("the loader's choice"); }
+    else if (bi.state == BOOTMODE_KEPT) { dm_mode(bi.stored_width, bi.stored_height); }
+    else if (bi.state == BOOTMODE_TRIAL) {
+        dm_mode(bi.stored_width, bi.stored_height);
+        puts(" on trial");
+    } else {
+        puts("this boot is ");
+        dm_mode(bi.stored_width, bi.stored_height);
+        puts("'s trial: 'display keep' keeps it, or the next boot goes back");
+    }
+    puts("\n");
+    if (bi.boot == BOOTMODE_BOOT_NOT_KEPT || bi.boot == BOOTMODE_BOOT_NOT_SET) {
+        puts("display: ");
+        dm_mode(bi.boot_width, bi.boot_height);
+        if (bi.boot == BOOTMODE_BOOT_NOT_KEPT) { puts(" was not kept: back\n"); }
+        else { puts(" could not be set: back\n"); }
+    }
+    puts("display: offered");
+    let i: u32 = 0;
+    while (i < bi.count) {
+        puts(" ");
+        dm_mode(bi.mode_width[i] as u32, bi.mode_height[i] as u32);
+        i = i + 1;
+    }
+    puts("\n");
 }
 
 fn cmd_pwd(arg: *u8) -> void {
@@ -1135,6 +1214,7 @@ fn _start() -> void {
     register("pwd",    cmd_pwd,    "print the working directory");
     register("font",   cmd_font,   "list console fonts, or 'font <name>' to use one");
     register("ui",     cmd_ui,     "the desktop's face and scale: 'ui face <family>', 'ui scale <percent>'");
+    register("display", cmd_display, "the display mode from the next boot: 'display <w>x<h>', 'display keep', 'display default'");
     register("ifconfig", cmd_ifconfig, "network interface status");
     register("setip",  cmd_setip,  "set the local IP address");
     register("ping",   cmd_ping,   "ICMP echo a host");

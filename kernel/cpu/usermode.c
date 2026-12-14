@@ -56,6 +56,9 @@
 #include "timer.h"
 #include "platform/platform.h"
 #include "percpu.h"           /* cpu_count, for SYS_SYSTEM_QUERY */
+#include "boot/cxbi.h"        /* the modes the loader listed, for SYS_BOOT_MODE's test */
+#include "drivers/video/bootmode.h"
+#include "drivers/video/bootmoderec.h"
 #include "arch/cpu.h"         /* arch_cpu_identity */
 #include "cxk_version.h"      /* CXK_VERSION_STR, CXOS_VERSION_STR, CXOS_RELEASE_NAME (generated) */
 #include "datetime.h"
@@ -7914,6 +7917,111 @@ int usermode_system_query_test(void) {
 
 done:
     if (!ok) klog_u32("KTEST", SEV_ERR, "system query test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    dh_end(&e);
+    return ok;
+}
+
+/* SYS_BOOT_MODE (2.8c5c1): anyone reads what the firmware offers, as the
+   loader listed it; only a platform-signed caller stores, only a mode
+   offered, and what it stores reaches the disk as the record the loader
+   reads; a trial is kept only while it is one. The record is put back as it
+   was, so the next boot is not this test's. 1 = pass. */
+static int bmt_disk_is(uint16_t state, uint16_t w, uint16_t h, uint16_t kw, uint16_t kh) {
+    uint8_t r[16];
+    if (bootmode_save(r) != 0) return 0;
+    struct cxk_boot_mode m;
+    uint8_t s[BM_SECTOR];
+    for (unsigned i = 0; i < BM_SECTOR; i++) s[i] = i < 16 ? r[i] : 0;
+    bm_read(s, &m);
+    return r[0] == 'C' && r[1] == 'X' && r[2] == 'B' && r[3] == 'M'
+        && m.state == state && m.width == w && m.height == h
+        && m.kept_width == kw && m.kept_height == kh;
+}
+
+int usermode_boot_mode_test(void) {
+    struct dh_env e;
+    if (!dh_begin(&e)) return 0;
+    struct boot_mode_info *bi = (struct boot_mode_info *)ktest_umem(PT_INFO);
+    struct proc *mine = thread_proc(e.me);
+    uint32_t trust0 = mine->trust;
+    const struct cxk_boot_info *b = cxbi();
+    uint32_t cw = b->fb_addr ? b->fb_width : 0, ch = b->fb_addr ? b->fb_height : 0;
+    uint8_t saved[16];
+    int have_saved = 0, step = 0, ok = 0;
+
+    /* 1: with no grant and no signer, the answer: the modes as the loader
+       listed them, this boot's own among them */
+    thread_set_caps(e.me, 0);
+    mine->trust = PROC_TRUST_UNSIGNED;
+    for (unsigned i = 0; i < sizeof *bi; i++) ((uint8_t *)bi)[i] = 0xA5;
+    step = 1; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_QUERY, 0, 0, PT_INFO, 0) != E_OK) goto done;
+    step = 2; if (bi->width != cw || bi->height != ch || bi->count != cxbi_mode_count()
+                  || bi->count == 0 || bi->count > BOOT_MODES_MAX) goto done;
+    int mine_listed = 0;
+    uint32_t ow = 0, oh = 0;          /* an offered mode other than this boot's */
+    for (uint32_t i = 0; i < bi->count; i++) {
+        if (bi->mode_width[i] != cxbi_mode(i)->width || bi->mode_height[i] != cxbi_mode(i)->height) goto done;
+        if (bi->mode_width[i] == cw && bi->mode_height[i] == ch) mine_listed = 1;
+        else if (!ow) { ow = bi->mode_width[i]; oh = bi->mode_height[i]; }
+    }
+    for (uint32_t i = bi->count; i < BOOT_MODES_MAX; i++) if (bi->mode_width[i] || bi->mode_height[i]) goto done;
+    step = 3; if (!mine_listed || !ow || !(bi->flags & BOOTMODE_F_RECORD)) goto done;
+
+    /* 4: storing, unsigned or published by another: refused */
+    step = 4; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_STORE, ow, oh, 0, 0) != E_ACCESS_DENIED) goto done;
+    mine->trust = PROC_TRUST_PUBLISHER;
+    if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_KEEP, 0, 0, 0, 0) != E_ACCESS_DENIED) goto done;
+
+    mine->trust = PROC_TRUST_PLATFORM;
+    step = 5; if (bootmode_save(saved) != 0) goto done;
+    have_saved = 1;
+    /* from no record, whatever this boot found (a trial boot holds TRYING,
+       and a store then goes back to the mode kept before, not this one) */
+    uint8_t blank[16] = { 0 };
+    step = 5; if (bootmode_restore(blank) != 0) goto done;
+    /* 6: a mode the firmware does not offer, and an unknown op: refused */
+    step = 6; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_STORE, 7, 7, 0, 0) != E_INVALID_ARGS
+                  || syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_STORE, ow, 0, 0, 0) != E_INVALID_ARGS
+                  || syscall_dispatch(SYS_BOOT_MODE, 3, 0, 0, 0, 0) != E_INVALID_ARGS) goto done;
+
+    /* 7: another offered mode: on trial, back to this one, on disk */
+    step = 7; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_STORE, ow, oh, 0, 0) != E_OK
+                  || !bmt_disk_is(CXBM_TRIAL, (uint16_t)ow, (uint16_t)oh, (uint16_t)cw, (uint16_t)ch)) goto done;
+    step = 8; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_QUERY, 0, 0, PT_INFO, 0) != E_OK
+                  || bi->state != BOOTMODE_TRIAL || bi->stored_width != ow || bi->stored_height != oh
+                  || bi->kept_width != cw || bi->kept_height != ch) goto done;
+    /* 9: nothing is on trial this boot: nothing to keep, and nothing moved */
+    step = 9; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_KEEP, 0, 0, 0, 0) != E_INVALID_ARGS
+                  || !bmt_disk_is(CXBM_TRIAL, (uint16_t)ow, (uint16_t)oh, (uint16_t)cw, (uint16_t)ch)) goto done;
+
+    /* 10: a boot that is the trial (as bm_boot leaves it): kept */
+    uint8_t trying[BM_SECTOR];
+    struct cxk_boot_mode t = { CXBM_MAGIC, CXBM_VERSION, CXBM_TRYING, (uint16_t)cw, (uint16_t)ch, (uint16_t)ow, (uint16_t)oh };
+    bm_seal(trying, &t);
+    step = 10; if (bootmode_restore(trying) != 0
+                  || syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_KEEP, 0, 0, 0, 0) != E_OK
+                  || !bmt_disk_is(CXBM_KEPT, (uint16_t)cw, (uint16_t)ch, (uint16_t)cw, (uint16_t)ch)) goto done;
+
+    /* 11: this boot's own mode, kept at once; then Defaults: no record */
+    step = 11; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_STORE, ow, oh, 0, 0) != E_OK
+                  || syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_STORE, cw, ch, 0, 0) != E_OK
+                  || !bmt_disk_is(CXBM_KEPT, (uint16_t)cw, (uint16_t)ch, (uint16_t)cw, (uint16_t)ch)) goto done;
+    step = 12; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_STORE, 0, 0, 0, 0) != E_OK
+                  || !bmt_disk_is(CXBM_NONE, 0, 0, 0, 0)) goto done;
+
+    /* 13: a bad address: refused */
+    step = 13; if (syscall_dispatch(SYS_BOOT_MODE, BOOTMODE_QUERY, 0, 0, (uintptr_t)&t, 0) != E_BAD_ADDRESS) goto done;
+    ok = 1;
+
+done:
+    if (have_saved && bootmode_restore(saved) != 0) ok = 0;
+    if (have_saved) {
+        uint8_t again[16];
+        if (bootmode_save(again) != 0) ok = 0;
+        for (int i = 0; i < 16; i++) if (again[i] != saved[i]) ok = 0;
+    }
+    mine->trust = trust0;
+    if (!ok) klog_u32("KTEST", SEV_ERR, "boot mode test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
     dh_end(&e);
     return ok;
 }

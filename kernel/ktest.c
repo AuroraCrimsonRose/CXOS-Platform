@@ -1694,6 +1694,19 @@ static int test_cxbi(void) {
         klog("KTEST", SEV_FAIL, "CXBI: the screen is not the framebuffer handed over");
         return 0;
     }
+    /* (CXBI 3) the modes the firmware offers, listed by the loader, one entry
+       per size: the screen's own among them, and nothing listed twice */
+    int listed = 0, twice = 0;
+    for (uint32_t i = 0; i < cxbi_mode_count(); i++) {
+        const struct cxk_video_mode *m = cxbi_mode(i);
+        if (m->width == b->fb_width && m->height == b->fb_height) listed = 1;
+        for (uint32_t j = 0; j < i; j++)
+            if (cxbi_mode(j)->width == m->width && cxbi_mode(j)->height == m->height) twice = 1;
+    }
+    if (b->firmware == CXBI_FW_BIOS && b->fb_addr && (!listed || twice)) {
+        klog("KTEST", SEV_FAIL, "CXBI: the mode list lacks the screen's mode, or lists a size twice");
+        return 0;
+    }
     if (b->firmware == CXBI_FW_BIOS && (low_u16(0x500) != 0xA5A5u || (low_u16(0x1C40) & 0xFFu) != 0xA5u)) {
         klog("KTEST", SEV_FAIL, "CXBI: the loader's old addresses are not poisoned");
         return 0;
@@ -4194,6 +4207,7 @@ void ktest_run(void) {
     KT("processes: listed for GRANT_INSPECT, and the device tree", usermode_process_query_test());
     KT("processes: each its own, to read and nothing more", usermode_process_self_test());
     KT("system: what it is, to anyone", usermode_system_query_test());
+    KT("display: the mode at the next boot, stored and kept", usermode_boot_mode_test());
     KT("procman: the program against the kernel's count", ktest_procman_program());
     KT("ipc: queued calls, reply tokens, badges", usermode_ipc_test());
     KT("ipc: handles in messages", usermode_ipc_handles_test());

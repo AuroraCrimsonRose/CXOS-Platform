@@ -32,4 +32,8 @@ uint32_t cxbi_mmap_count(void);
 const struct cxk_mmap_entry *cxbi_mmap(uint32_t i);
 uint32_t cxbi_mmap_dropped(void);
 
+/* The modes the firmware offers (CXBI 3): entries 0..cxbi_mode_count()-1. */
+uint32_t cxbi_mode_count(void);
+const struct cxk_video_mode *cxbi_mode(uint32_t i);
+
 #endif

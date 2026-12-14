@@ -53,7 +53,21 @@ public static class DiskGeometryEngine
             cursorLba += stageTotalSectors;
         }
 
-        // 3. CRASH Partition: where a kernel panic leaves its log for the next
+        // 3. BOOTCFG Partition: the boot mode record (abi/cxk_boot.h struct
+        // cxk_boot_mode, 2.8c5c1), the one setting the BIOS loader reads, in
+        // its first sector. Raw for the same reason as CRASH: the loader has no
+        // filesystem. Zero, as written here, is no record: the loader's list.
+        map.Partitions.Add(new PartitionLayout
+        {
+            Label = "BOOTCFG",
+            TypeCode = CXFlags.PART_CXBOOTCFG,
+            Flags = 0,
+            StartLba = cursorLba,
+            SectorCount = ALIGN_SECTORS
+        });
+        cursorLba += ALIGN_SECTORS;
+
+        // 4. CRASH Partition: where a kernel panic leaves its log for the next
         // boot (kernel/diag/crashrec.h). A raw area rather than a file because
         // the panic may not touch the filesystem; one aligned MiB, well past
         // the record's 33 sectors.
@@ -67,7 +81,7 @@ public static class DiskGeometryEngine
         });
         cursorLba += ALIGN_SECTORS;
 
-        // 4. SYSTEM Partition (Takes up the rest of the disk)
+        // 5. SYSTEM Partition (Takes up the rest of the disk)
         if (cursorLba >= map.TotalSectors)
             throw new InvalidOperationException("Disk size is too small for the requested partition layout.");
 

@@ -40,7 +40,7 @@ domain kernel
 /// mismatch. Declared in versions.json as `cxex-abi` and checked against this
 /// line; bump both, and the DevKit's stamp, in the one commit that changes the
 /// contract.
-const CXK_ABI_VERSION: u32 = 43
+const CXK_ABI_VERSION: u32 = 44
 
 /// ---- syscall numbers ----
 /// lifecycle 0x00-0x0F (no capability required)
@@ -504,6 +504,18 @@ syscall SYS_POWER_SLEEP = 0x92 fn sleep(ms: u32) -> i32
 /// anyone's. One moment's answer: mem_free moves. E_BAD_ADDRESS: not
 /// writable memory of the caller's, and nothing written.
 syscall SYS_SYSTEM_QUERY = 0x98 fn system_query(si: *system_info) -> i32
+/// ebx = op (BOOTMODE_*), ecx x edx = a mode, esi = *boot_mode_info -> 0.
+/// The display mode the loader sets at the next boot (2.8c5c1; the BIOS
+/// path: the loader asks the firmware, so nothing changes until then).
+/// BOOTMODE_QUERY fills info, for anyone. BOOTMODE_STORE stores width x
+/// height, one the firmware offers (E_INVALID_ARGS otherwise), or 0 x 0 for
+/// the loader's own choice: the mode now is kept at once, any other is on
+/// trial for one boot and goes back unless BOOTMODE_KEEP is called during
+/// it (E_INVALID_ARGS with nothing on trial). STORE and KEEP are for
+/// platform-signed programs (E_ACCESS_DENIED) and write the record before
+/// they return (E_IO); E_NOT_FOUND: this boot has no record to write (no
+/// BOOTCFG area on the boot disk, or a build that writes no disk).
+syscall SYS_BOOT_MODE = 0x99 fn boot_mode(op: u32, width: u32, height: u32, info: *boot_mode_info) -> i32
 /// files 0xA0-0xBF (privileged: GRANT_DISK). 32 numbers: the 18 calls did not
 /// fit 0x60-0x6F, now the queues'. Paths, offsets and handles: see "files" below.
 /// flags = FOPEN_*, one of FOPEN_READ / FOPEN_WRITE required -> a handle
@@ -1036,6 +1048,40 @@ struct system_info {
     kernel_version: char[SYSINFO_TEXT]  /// CXK's (versions.json cxk-kernel)
     cpu_vendor: char[SYSINFO_TEXT]      /// "AuthenticAMD", "GenuineIntel", ...
     cpu_name: char[SYSINFO_CPU_NAME]    /// its brand string, leading spaces dropped
+}
+
+/// ---- the display mode at the next boot (SYS_BOOT_MODE) ----
+const BOOTMODE_QUERY: u32 = 0
+const BOOTMODE_STORE: u32 = 1
+const BOOTMODE_KEEP: u32 = 2
+/// the record's state (abi/cxk_boot.h CXBM_*)
+const BOOTMODE_NONE: u32 = 0     /// the loader's own choice
+const BOOTMODE_KEPT: u32 = 1     /// stored and kept
+const BOOTMODE_TRIAL: u32 = 2    /// stored, for the next boot to try
+const BOOTMODE_TRYING: u32 = 3   /// this boot is the trial: keep it, or the next goes back
+/// what this boot found
+const BOOTMODE_BOOT_SAME: u32 = 0      /// nothing was on trial
+const BOOTMODE_BOOT_TRYING: u32 = 1    /// this boot is a trial
+const BOOTMODE_BOOT_NOT_KEPT: u32 = 2  /// the last boot's trial was not kept: back
+const BOOTMODE_BOOT_NOT_SET: u32 = 3   /// the loader could not set the mode stored: back
+const BOOTMODE_F_RECORD: u32 = 0x1u    /// there is a record to store in
+const BOOTMODE_F_STORED: u32 = 0x2u    /// this boot's mode is the stored one
+const BOOT_MODES_MAX: u32 = 64
+struct boot_mode_info {
+    width: u32          /// this boot's mode; 0 x 0: no framebuffer
+    height: u32
+    state: u32          /// BOOTMODE_NONE .. BOOTMODE_TRYING, as stored now
+    stored_width: u32   /// the mode stored (0 x 0 with BOOTMODE_NONE)
+    stored_height: u32
+    kept_width: u32     /// what a trial goes back to; 0 x 0: the loader's choice
+    kept_height: u32
+    boot: u32           /// BOOTMODE_BOOT_*
+    boot_width: u32     /// the mode that was tried, for NOT_KEPT and NOT_SET
+    boot_height: u32
+    flags: u32          /// BOOTMODE_F_*
+    count: u32          /// modes the firmware offers, at most BOOT_MODES_MAX
+    mode_width: u16[BOOT_MODES_MAX]     /// in the firmware's order
+    mode_height: u16[BOOT_MODES_MAX]
 }
 
 /// ---- the processes there are (SYS_PROCESS_QUERY; GRANT_INSPECT) ----

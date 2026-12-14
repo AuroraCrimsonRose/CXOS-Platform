@@ -41,6 +41,7 @@ set(KERNEL_SOURCES
     ${KDIR}/drivers/input/keymap.c
     ${KDIR}/lib/math/kmath.c
     ${KDIR}/diag/crashrec.c
+    ${KDIR}/drivers/video/bootmoderec.c
     ${KDIR}/diag/hwfmt.c
     ${KDIR}/diag/panicrep.c
     ${KDIR}/diag/ksym.c

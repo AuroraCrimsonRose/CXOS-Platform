@@ -17,6 +17,8 @@
 static struct cxk_boot_info  info;
 static struct cxk_mmap_entry map[CXBI_MAX_MMAP];
 static uint32_t map_n, map_dropped;
+static struct cxk_video_mode modes[CXBI_MODES_MAX];
+static uint32_t mode_n;
 
 /* The kernel's view of [phys, phys+len) in the boot window, or 0 if it is not
    wholly inside. */
@@ -50,9 +52,26 @@ void cxbi_init(uintptr_t phys) {
             kpanic("CXBI: the memory map has an entry of no known type");
         map[i] = *e;
     }
+
+    /* (CXBI 3) the modes the firmware offers: what a user may store for the
+       next boot (video/bootmode.c). None is not an error (no VBE, UEFI). */
+    if (info.mode_count > CXBI_MODES_MAX)
+        kpanic("CXBI: the mode list is longer than any loader writes");
+    if (info.mode_count) {
+        const struct cxk_video_mode *m = boot_window(info.modes_addr,
+            info.mode_count * (uint32_t)sizeof *m);
+        if (!m) kpanic("CXBI: the mode list lies outside low memory");
+        for (uint32_t i = 0; i < info.mode_count; i++) {
+            if (!m[i].width || !m[i].height) kpanic("CXBI: the mode list has an empty mode");
+            modes[i] = m[i];
+        }
+    }
+    mode_n = info.mode_count;
 }
 
 const struct cxk_boot_info *cxbi(void)          { return &info; }
 uint32_t cxbi_mmap_count(void)                  { return map_n; }
 const struct cxk_mmap_entry *cxbi_mmap(uint32_t i) { return i < map_n ? &map[i] : 0; }
 uint32_t cxbi_mmap_dropped(void)                { return map_dropped; }
+uint32_t cxbi_mode_count(void)                  { return mode_n; }
+const struct cxk_video_mode *cxbi_mode(uint32_t i) { return i < mode_n ? &modes[i] : 0; }

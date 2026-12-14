@@ -267,6 +267,8 @@ set(KERNEL_C_SRCS
     ${SRC_DIR}/kernel/drivers/char/console.c
     ${SRC_DIR}/kernel/drivers/char/serial.c
     ${SRC_DIR}/kernel/drivers/video/fb.c
+    ${SRC_DIR}/kernel/drivers/video/bootmode.c
+    ${SRC_DIR}/kernel/drivers/video/bootmoderec.c
     ${SRC_DIR}/kernel/drivers/input/keyboard.c
     ${SRC_DIR}/kernel/drivers/input/keymap.c
     ${SRC_DIR}/kernel/drivers/input/mouse.c

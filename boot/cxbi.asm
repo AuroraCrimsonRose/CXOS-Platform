@@ -17,7 +17,7 @@
 ;
 ; Offsets mirror abi/cxk_boot.h; the kernel checks magic, version and size.
 
-CXBI_ADDR          equ 0x2000      ; the structure (128 bytes)
+CXBI_ADDR          equ 0x2000      ; the structure (144 bytes)
 CXBI_MMAP          equ 0x2100      ; its memory map, up to E820_MAX_ENTRIES
 CXBI_AREA_END      equ 0x2800
 
@@ -45,10 +45,16 @@ CXBI_O_FB_RSHIFT   equ 116
 CXBI_O_FB_GSHIFT   equ 117
 CXBI_O_FB_BSHIFT   equ 118
 CXBI_O_BOOT_DISK   equ 120         ; qword: the XBPT disk id (stage2 find_boot_partition)
+CXBI_O_MODES_ADDR  equ 128         ; qword: the mode list (CXBI 3; vbe.asm)
+CXBI_O_MODE_COUNT  equ 136
+CXBI_O_FLAGS       equ 76
+CXBI_MODES         equ 0x2700      ; the mode list: CXBI_MODES_MAX x 4 bytes, after the map (64 x 24 = 0x600)
+CXBI_MODES_MAX     equ 64
+CXBI_FLAG_MODE_STORED equ 0x10
 
 CXBI_MAGIC_VAL     equ 0x49425843  ; "CXBI"
-CXBI_VERSION_VAL   equ 2
-CXBI_SIZE_VAL      equ 128
+CXBI_VERSION_VAL   equ 3
+CXBI_SIZE_VAL      equ 144
 CXBI_ENTRY_SIZE    equ 24
 CXBI_FW_BIOS       equ 1
 CXBI_MEM_RESERVED  equ 2
@@ -104,6 +110,7 @@ cxbi_finish:
 .types_done:
     mov dword [CXBI_ADDR + CXBI_O_MMAP_ADDR], CXBI_MMAP
     mov dword [CXBI_ADDR + CXBI_O_MMAP_ESIZE], CXBI_ENTRY_SIZE
+    mov dword [CXBI_ADDR + CXBI_O_MODES_ADDR], CXBI_MODES   ; vbe.asm filled mode_count
 
     ; framebuffer size, if vbe.asm set one
     cmp dword [CXBI_ADDR + CXBI_O_FB_ADDR], 0
