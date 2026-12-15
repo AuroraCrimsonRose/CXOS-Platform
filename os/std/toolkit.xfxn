@@ -881,6 +881,17 @@ fn tk_builtin(key: *u8) -> *u8 {
     if (streq(key, "tk-key-enter") != 0) { return "Enter"; }
     if (streq(key, "tk-key-tab") != 0) { return "Tab"; }
     if (streq(key, "tk-key-space") != 0) { return "Space"; }
+    if (streq(key, "tk-key-super") != 0) { return "Super"; }
+    if (streq(key, "tk-key-backspace") != 0) { return "Backspace"; }
+    if (streq(key, "tk-key-ins") != 0) { return "Ins"; }
+    if (streq(key, "tk-key-home") != 0) { return "Home"; }
+    if (streq(key, "tk-key-end") != 0) { return "End"; }
+    if (streq(key, "tk-key-pgup") != 0) { return "PgUp"; }
+    if (streq(key, "tk-key-pgdn") != 0) { return "PgDn"; }
+    if (streq(key, "tk-key-left") != 0) { return "Left"; }
+    if (streq(key, "tk-key-right") != 0) { return "Right"; }
+    if (streq(key, "tk-key-up") != 0) { return "Up"; }
+    if (streq(key, "tk-key-down") != 0) { return "Down"; }
     return 0 as *u8;
 }
 
@@ -1427,12 +1438,30 @@ fn tk_str_lw(ui: *tk_ui, s: *u8) -> i32 {
 // What a word of a key's name may take of its 32 bytes, so the whole fits.
 fn tk_room(n: u32) -> u32 { if (n >= 26) { return 1; } return 26 - n; }
 
+// A punctuation key's character as the US layout has it (a key, not what
+// it types: the name a shortcut is known by), or 0.
+fn tk_key_char(key: u32) -> u32 {
+    if (key == KC_MINUS) { return 45; }
+    if (key == KC_EQUAL) { return 61; }
+    if (key == KC_MINUS + 2) { return 91; }    // [
+    if (key == KC_MINUS + 3) { return 93; }    // ]
+    if (key == KC_MINUS + 4) { return 92; }    // backslash
+    if (key == KC_MINUS + 6) { return 59; }    // ;
+    if (key == KC_QUOTE) { return 39; }
+    if (key == KC_GRAVE) { return 96; }
+    if (key == KC_COMMA) { return 44; }
+    if (key == KC_PERIOD) { return 46; }
+    if (key == KC_SLASH) { return 47; }
+    return 0;
+}
+
 // The name of a key with its modifiers, as a menu shows it ("Ctrl+Shift+Z"):
 // its length in out (room for 32), or 0 for no key. The words are the
 // ui's locale's (tk-key-*).
 fn tk_key_name(ui: *tk_ui, key: u32, mods: u32, out: *u8) -> u32 {
     if (key == 0) { out[0] = 0; return 0; }
     let n: u32 = 0;
+    if ((mods & KEYMOD_SUPER) != 0) { n = n + tk_word(ui, "tk-key-super", &out[n], tk_room(n)); n = n + strcopy(&out[n], "+", 32 - n); }
     if ((mods & KEYMOD_CTRL) != 0) { n = n + tk_word(ui, "tk-key-ctrl", &out[n], tk_room(n)); n = n + strcopy(&out[n], "+", 32 - n); }
     if ((mods & KEYMOD_ALT) != 0) { n = n + tk_word(ui, "tk-key-alt", &out[n], tk_room(n)); n = n + strcopy(&out[n], "+", 32 - n); }
     if ((mods & KEYMOD_SHIFT) != 0) { n = n + tk_word(ui, "tk-key-shift", &out[n], tk_room(n)); n = n + strcopy(&out[n], "+", 32 - n); }
@@ -1449,6 +1478,17 @@ fn tk_key_name(ui: *tk_ui, key: u32, mods: u32, out: *u8) -> u32 {
     else if (key == KC_ENTER) { n = n + tk_word(ui, "tk-key-enter", &out[n], tk_room(n)); }
     else if (key == KC_TAB) { n = n + tk_word(ui, "tk-key-tab", &out[n], tk_room(n)); }
     else if (key == KC_SPACE) { n = n + tk_word(ui, "tk-key-space", &out[n], tk_room(n)); }
+    else if (key == KC_BACKSPACE) { n = n + tk_word(ui, "tk-key-backspace", &out[n], tk_room(n)); }
+    else if (key == KC_INSERT) { n = n + tk_word(ui, "tk-key-ins", &out[n], tk_room(n)); }
+    else if (key == KC_HOME) { n = n + tk_word(ui, "tk-key-home", &out[n], tk_room(n)); }
+    else if (key == KC_END) { n = n + tk_word(ui, "tk-key-end", &out[n], tk_room(n)); }
+    else if (key == KC_PGUP) { n = n + tk_word(ui, "tk-key-pgup", &out[n], tk_room(n)); }
+    else if (key == KC_PGDN) { n = n + tk_word(ui, "tk-key-pgdn", &out[n], tk_room(n)); }
+    else if (key == KC_LEFT) { n = n + tk_word(ui, "tk-key-left", &out[n], tk_room(n)); }
+    else if (key == KC_RIGHT) { n = n + tk_word(ui, "tk-key-right", &out[n], tk_room(n)); }
+    else if (key == KC_UP) { n = n + tk_word(ui, "tk-key-up", &out[n], tk_room(n)); }
+    else if (key == KC_DOWN) { n = n + tk_word(ui, "tk-key-down", &out[n], tk_room(n)); }
+    else if (tk_key_char(key) != 0) { out[n] = tk_key_char(key) as u8; n = n + 1; }
     else { out[n] = 63; n = n + 1; }
     out[n] = 0;
     return n;

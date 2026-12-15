@@ -132,7 +132,7 @@ fn lt_locale(arg: u64) -> i32 {
         }
         r += 1;
     }
-    if (count != 14 || tk_builtin("tk-nope") != (0 as *u8)) { return 6323; }
+    if (count != 25 || tk_builtin("tk-nope") != (0 as *u8)) { return 6323; }
     return 0;
 }
 

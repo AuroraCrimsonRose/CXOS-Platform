@@ -455,8 +455,36 @@ which the server saves first (`/Shared/Config/input.xuco`: `repeat`,
 once. The pages offer four delays (250 to 1000 ms), four rates (10 to 40
 a second) and five speeds, each with Revert and Defaults for its own
 part; the commands are `keyboard.repeat`, `.faster`, `.slower` and
-`pointer.faster`, `.slower`, `.left-handed`. Keybinds (c5d2) and a second
-layout (c5d3) join Keyboard later.
+`pointer.faster`, `.slower`, `.left-handed`.
+
+The system's keys (2.8c5d2a) are the server's too, and the user's to
+move: Settings (Super+,), minimise (Super+B), the next workspace
+(Super+W), the window to it (Super+E), reduce motion (Super+R) and always
+on top (Super+Ctrl+T), each a combination held with Super (`wm.bind`,
+`wm_system_key`). Super stays the system's whatever is bound (roadmap
+2.8, Keybinds; Aurora, 2026-12-15), so no app's key ever moves with these
+and the toolkit's reserved list (`tk_key_reserved`) never depends on the
+user's settings; Super alone, Alt+Tab, Alt+F4 and the fixed three stay
+where they are. Settings asks for a whole set (`DS_OP_KEYS`,
+`win_keys_ask`; asking is anybody's, the rest a platform-signed app's
+alone), taken whole or refused whole as the store takes it
+(`settings_keys_ok`): two actions on one combination `E_ALREADY_EXISTS`,
+a fixed key (Super+Ctrl+Enter, Ctrl+Alt+Delete) `E_ACCESS_DENIED`, a key
+no combination may end in (Esc among them; `settings_key_word`)
+`E_INVALID_ARGS`; saved first (`/Shared/Config/keys.xuco`, one line an
+action, `minimise = "Super+B"`), and a file holding a set the store does
+not take is left aside whole for the defaults. To move a key the user
+presses its button on the Keyboard page and then the new combination:
+Settings asks the server for the next combination pressed with Super
+(`WIN_KEYS_CAPTURE`), which goes to Settings' focused window as a key
+instead of doing what it does, once; only while a window of the client
+that asked has the focus (another focused, the keys do what they do),
+and gone with that client. Esc keeps the old one; Keyboard's Revert and
+Defaults put the keys back with the rest of the page; the line under them
+says why a set was refused. The system's screen puts them back as
+they were made (K, below): a set bound so that the user cannot reach
+Settings is undone where nothing bound can be in the way. Apps' own
+commands, rebindable from the same page, are c5d2b; a second layout c5d3.
 
 ## 7. Input and trusted UI
 
@@ -485,7 +513,8 @@ landed in. A press raises and focuses.
   surface and nothing else: no client layer exists to draw over it, keys and
   the pointer reach only the server, and a press in progress is ended first so
   no client is left holding a button. It lists the programs running; a number
-  ends one, Esc goes back.
+  ends one, Esc goes back. K puts the system's keys back as they were made
+  (2.8c5d2a), and kept, and the screen says so.
 - *Consent.* `DS_OP_CONSENT` asks for one capability and is answered when the
   user has, on the same screen, naming the asker's signer. It does not take
   keys for its first 500 ms, counted from the first clock tick it is up for,

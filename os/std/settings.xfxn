@@ -455,6 +455,231 @@ fn settings_input_save(name: *u8, v: *settings_input) -> i32 {
     return settings_store("/Shared/Config", name, "xuco", &body[0]);
 }
 
+// ---- the system's keys (roadmap 2.8c5d2a) ----
+//
+// /Shared/Config/<name>.<slot>.xuco, name "keys" (a test's own otherwise):
+// a line for each of the display server's own keys the user may move,
+// `settings`, `minimise`, `workspace`, `send`, `reduce_motion` and
+// `always_on_top`, each a combination written as "Super+Ctrl+T": Super,
+// any of Ctrl, Alt and Shift, then a key a combination may end in
+// (settings_key_word). Super is the system's whatever the user binds
+// (roadmap 2.8, Keybinds), so every combination holds it and no app's
+// key ever changes with these. A set the store does not take
+// (settings_keys_ok: two actions on one combination, or a fixed key) is
+// left aside whole when read, for the defaults: a user is never left with
+// two actions on one key. The display server reads it when it starts and
+// writes it when Settings' Keyboard page, or the system's screen (K),
+// changes it (std/dserver.xfxn).
+
+const SETTINGS_KEYS: u32 = 6;           // the same order as wm.xfxn's WM_ACT_ (an xtest holds them equal)
+
+// A combination is its key's code (KC_*) in bits 0-7 and the modifiers
+// held (KEYMOD_HELD's) in bits 8-11.
+struct settings_keys {
+    bind: [6]u32        // SETTINGS_KEYS
+}
+
+// Action a's name in the file, or "" past the last.
+fn settings_keys_name(a: u32) -> *u8 {
+    if (a == 0) { return "settings"; }
+    if (a == 1) { return "minimise"; }
+    if (a == 2) { return "workspace"; }
+    if (a == 3) { return "send"; }
+    if (a == 4) { return "reduce_motion"; }
+    if (a == 5) { return "always_on_top"; }
+    return "";
+}
+
+// The defaults: Super+, Settings; Super+B minimise; Super+W the next
+// workspace; Super+E the window to it; Super+R reduce motion; Super+Ctrl+T
+// always on top.
+fn settings_keys_default(k: *settings_keys) -> void {
+    k.bind[0] = KC_COMMA | (KEYMOD_SUPER << 8);
+    k.bind[1] = KC_B | (KEYMOD_SUPER << 8);
+    k.bind[2] = KC_W | (KEYMOD_SUPER << 8);
+    k.bind[3] = KC_E | (KEYMOD_SUPER << 8);
+    k.bind[4] = KC_R | (KEYMOD_SUPER << 8);
+    k.bind[5] = KC_T | ((KEYMOD_SUPER | KEYMOD_CTRL) << 8);
+}
+
+// The punctuation keys' characters, from KC_MINUS; 0 for one that is not.
+fn settings_key_char(code: u32) -> u32 {
+    if (code == KC_MINUS) { return 45; }        // -
+    if (code == KC_EQUAL) { return 61; }        // =
+    if (code == KC_MINUS + 2) { return 91; }    // [
+    if (code == KC_MINUS + 3) { return 93; }    // ]
+    if (code == KC_MINUS + 6) { return 59; }    // ;
+    if (code == KC_QUOTE) { return 39; }        // '
+    if (code == KC_GRAVE) { return 96; }        // `
+    if (code == KC_COMMA) { return 44; }
+    if (code == KC_PERIOD) { return 46; }
+    if (code == KC_SLASH) { return 47; }
+    return 0;
+}
+
+// The name of a key a combination may end in, into out (room for 16): its
+// length, or 0 for a key no combination may have (Esc, which ends asking
+// for one; a modifier; one only some layouts have).
+fn settings_key_word(code: u32, out: *u8) -> u32 {
+    let n: u32 = 0;
+    if (code >= KC_A && code <= KC_Z) { out[0] = (65 + code - KC_A) as u8; n = 1; }
+    else if (code >= KC_1 && code <= KC_9) { out[0] = (49 + code - KC_1) as u8; n = 1; }
+    else if (code == KC_0) { out[0] = 48; n = 1; }
+    else if (code >= KC_F1 && code <= KC_F12) {
+        let f: u32 = code - KC_F1 + 1;
+        out[0] = 70; n = 1;
+        if (f >= 10) { out[n] = 49; n = n + 1; f = f - 10; }
+        out[n] = (48 + f) as u8; n = n + 1;
+    }
+    else if (settings_key_char(code) != 0) { out[0] = settings_key_char(code) as u8; n = 1; }
+    else if (code == KC_MINUS + 4) { n = strcopy(out, "Backslash", 16); }
+    else if (code == KC_ENTER) { n = strcopy(out, "Enter", 16); }
+    else if (code == KC_BACKSPACE) { n = strcopy(out, "Backspace", 16); }
+    else if (code == KC_TAB) { n = strcopy(out, "Tab", 16); }
+    else if (code == KC_SPACE) { n = strcopy(out, "Space", 16); }
+    else if (code == KC_INSERT) { n = strcopy(out, "Insert", 16); }
+    else if (code == KC_HOME) { n = strcopy(out, "Home", 16); }
+    else if (code == KC_PGUP) { n = strcopy(out, "PageUp", 16); }
+    else if (code == KC_DELETE) { n = strcopy(out, "Delete", 16); }
+    else if (code == KC_END) { n = strcopy(out, "End", 16); }
+    else if (code == KC_PGDN) { n = strcopy(out, "PageDown", 16); }
+    else if (code == KC_RIGHT) { n = strcopy(out, "Right", 16); }
+    else if (code == KC_LEFT) { n = strcopy(out, "Left", 16); }
+    else if (code == KC_DOWN) { n = strcopy(out, "Down", 16); }
+    else if (code == KC_UP) { n = strcopy(out, "Up", 16); }
+    out[n] = 0;
+    return n;
+}
+
+// May an action of the system's have combination b? 0, or E_INVALID_ARGS
+// (no Super, a bit past the four modifiers, or a key no combination may
+// have: settings_key_word), or E_ACCESS_DENIED (a fixed key: Super+Ctrl+
+// Enter, the screen reader's, or Ctrl+Alt+Delete, the kernel's).
+fn settings_bind_ok(b: u32) -> i32 {
+    let code: u32 = b & 0xFF;
+    let held: u32 = b >> 8;
+    if ((held & (0 - 1 - KEYMOD_HELD)) != 0 || (held & KEYMOD_SUPER) == 0) { return E_INVALID_ARGS; }
+    let w: [16]u8;
+    if (settings_key_word(code, &w[0]) == 0) { return E_INVALID_ARGS; }
+    if (held == (KEYMOD_SUPER | KEYMOD_CTRL) && code == KC_ENTER) { return E_ACCESS_DENIED; }
+    if ((held & (KEYMOD_CTRL | KEYMOD_ALT)) == (KEYMOD_CTRL | KEYMOD_ALT) && code == KC_DELETE) { return E_ACCESS_DENIED; }
+    return 0;
+}
+
+// Is k a set the store takes? 0, or settings_bind_ok's refusal of the
+// first that is not, or E_ALREADY_EXISTS (two actions on one combination).
+fn settings_keys_ok(k: *settings_keys) -> i32 {
+    let a: u32 = 0;
+    while (a < SETTINGS_KEYS) {
+        let rc: i32 = settings_bind_ok(k.bind[a]);
+        if (rc != 0) { return rc; }
+        a = a + 1;
+    }
+    a = 0;
+    while (a < SETTINGS_KEYS) {
+        let b: u32 = a + 1;
+        while (b < SETTINGS_KEYS) {
+            if (k.bind[a] == k.bind[b]) { return E_ALREADY_EXISTS; }
+            b = b + 1;
+        }
+        a = a + 1;
+    }
+    return 0;
+}
+
+// Combination b as the file writes it ("Super+Ctrl+T"), into out (room for
+// 48): its length.
+fn settings_key_text(b: u32, out: *u8) -> u32 {
+    let held: u32 = b >> 8;
+    let n: u32 = 0;
+    out[0] = 0;
+    n = settings_cat(out, 48, n, "Super+");
+    if ((held & KEYMOD_CTRL) != 0) { n = settings_cat(out, 48, n, "Ctrl+"); }
+    if ((held & KEYMOD_ALT) != 0) { n = settings_cat(out, 48, n, "Alt+"); }
+    if ((held & KEYMOD_SHIFT) != 0) { n = settings_cat(out, 48, n, "Shift+"); }
+    let w: [16]u8;
+    settings_key_word(b & 0xFF, &w[0]);
+    return settings_cat(out, 48, n, &w[0]);
+}
+
+// s as a combination settings_key_text writes: it, or 0 if it is not one.
+// Super comes first, the others in any order, each once.
+fn settings_key_parse(s: *u8) -> u32 {
+    let held: u32 = 0;
+    let at: u32 = 0;
+    let part: [16]u8;
+    while (1 == 1) {
+        let n: u32 = 0;
+        while (s[at + n] != 0 && s[at + n] != 43 && n < 15) { part[n] = s[at + n]; n = n + 1; }
+        part[n] = 0;
+        if (s[at + n] != 43 || n == 0) {
+            if (s[at + n] != 0 || n == 0) { return 0; }
+            let code: u32 = 1;
+            let w: [16]u8;
+            while (code <= KC_UP) {
+                if (settings_key_word(code, &w[0]) != 0 && streq(&w[0], &part[0]) == 1) { return code | (held << 8); }
+                code = code + 1;
+            }
+            return 0;
+        }
+        let m: u32 = 0;
+        if (streq(&part[0], "Super") == 1) { m = KEYMOD_SUPER; }
+        else if (held == 0) { return 0; }       // Super first
+        if (streq(&part[0], "Ctrl") == 1) { m = KEYMOD_CTRL; }
+        if (streq(&part[0], "Alt") == 1) { m = KEYMOD_ALT; }
+        if (streq(&part[0], "Shift") == 1) { m = KEYMOD_SHIFT; }
+        if (m == 0 || (held & m) != 0) { return 0; }
+        held = held | m;
+        at = at + n + 1;
+    }
+    return 0;
+}
+
+// What domain name saved into k: k left as it was if the set saved is not
+// one the store takes; an action not saved, or not as a combination, keeps
+// its own.
+fn settings_keys_read(name: *u8, k: *settings_keys) -> void {
+    let text: [512]u8;
+    let seq: u32 = 0;
+    let n: i32 = settings_load("/Shared/Config", name, "xuco", &text[0], sizeof text, &seq);
+    if (n <= 0) { return; }
+    let t: settings_keys;
+    let s: [48]u8;
+    let a: u32 = 0;
+    while (a < SETTINGS_KEYS) {
+        t.bind[a] = k.bind[a];
+        if (settings_get_str(&text[0], n as u32, settings_keys_name(a), &s[0], sizeof s) == 1) {
+            let b: u32 = settings_key_parse(&s[0]);
+            if (b != 0) { t.bind[a] = b; }
+        }
+        a = a + 1;
+    }
+    if (settings_keys_ok(&t) != 0) { return; }
+    a = 0;
+    while (a < SETTINGS_KEYS) { k.bind[a] = t.bind[a]; a = a + 1; }
+}
+
+// k saved as domain name: 0, settings_keys_ok's refusal, or the store's
+// error.
+fn settings_keys_save(name: *u8, k: *settings_keys) -> i32 {
+    let rc: i32 = settings_keys_ok(k);
+    if (rc != 0) { return rc; }
+    let body: [512]u8;
+    let s: [48]u8;
+    let n: u32 = 0;
+    body[0] = 0;
+    let a: u32 = 0;
+    while (a < SETTINGS_KEYS) {
+        n = settings_cat(&body[0], sizeof body, n, settings_keys_name(a));
+        n = settings_cat(&body[0], sizeof body, n, " = \"");
+        settings_key_text(k.bind[a], &s[0]);
+        n = settings_cat(&body[0], sizeof body, n, &s[0]);
+        n = settings_cat(&body[0], sizeof body, n, "\"\n");
+        a = a + 1;
+    }
+    return settings_store("/Shared/Config", name, "xuco", &body[0]);
+}
+
 // ---- the apps (roadmap 2.8c3b) ----
 //
 // /Shared/Config/apps.<slot>.xuco: `on_top`, the apps the user keeps

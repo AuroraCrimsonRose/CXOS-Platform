@@ -69,6 +69,7 @@ const DS_OP_TITLE: u32 = 18;       // win: its own; title: the new one (2.8c5a1)
 const DS_OP_OPENED: u32 = 19;      // after WM_EV_OPEN: the command asked of this running app (2.8c5a1) -> status: its length, 0 none; text: it
 const DS_OP_APPEARANCE: u32 = 20;  // w: the scale in quarters (4-16); flags: WIN_LOOK_* (win_look_ok); a platform-signed app's alone (Settings, 2.8c5b1) -> status: 0 or an error
 const DS_OP_INPUT: u32 = 21;       // flags: 1 to change it, 0 to ask; w: WIN_IN_*; h: the repeat's delay (ms); buffer: its rate (a second); layer: the pointer's speed (quarters); changing it a platform-signed app's alone (Settings, 2.8c5d1) -> status: 0 or an error; ev.a, b, c, win: what the server has, as w, h, buffer, layer
+const DS_OP_KEYS: u32 = 22;        // flags: WIN_KEYS_ASK, _SET, _CAPTURE, _STOP; w, h, buffer: the combinations, two in each (WIN_KEYS_*); all but asking a platform-signed app's alone (Settings, 2.8c5d2a) -> status: 0 or an error; ev.a, b, c: what the server has, as w, h, buffer
 
 // The window list the taskbar is shown (2.8c2b): the ordinary windows on
 // the screen's workspace, the launcher's left out, oldest first. A window
@@ -315,6 +316,49 @@ fn win_input_ask(w: *win, set: u32, v: *win_input) -> i32 {
     v.delay = rep.ev.b as u32;
     v.rate = rep.ev.c as u32;
     v.speed = rep.ev.win;
+    return 0;
+}
+
+// ---- the system's keys (2.8c5d2a) ----
+// The display server's own keys the user may move, in the order of wm.xfxn's
+// WM_ACT_ and settings.xfxn's (an xtest holds them equal): Settings, minimise,
+// the next workspace, the window to it, reduce motion, always on top. Each
+// is a combination: its key's code (KC_*) in bits 0-7, the modifiers held
+// in bits 8-11, Super always among them.
+const WIN_KEYS: u32 = 6;
+const WIN_KEYS_ASK: u32 = 0;        // what the server has: anybody's
+const WIN_KEYS_SET: u32 = 1;        // the whole set at once, or none of it
+const WIN_KEYS_CAPTURE: u32 = 2;    // the next combination pressed with Super, to this client's focused window as a key
+const WIN_KEYS_STOP: u32 = 3;       // not any longer
+
+struct win_keys {
+    bind: [6]u32        // WIN_KEYS
+}
+
+// DS_OP_KEYS, how (WIN_KEYS_*), k the set for WIN_KEYS_SET: 0 or an error
+// (E_ACCESS_DENIED for a client not platform-signed changing anything, or
+// capturing without the focus; E_INVALID_ARGS for a combination the store
+// does not take, E_ALREADY_EXISTS for two actions on one, E_ACCESS_DENIED
+// for a fixed key; or the error saving it: each changes nothing). On 0, k
+// is what the server has.
+fn win_keys_ask(w: *win, how: u32, k: *win_keys) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    memzero((&rep) as *u8, sizeof rep);
+    req.op = DS_OP_KEYS;
+    req.flags = how;
+    req.w = k.bind[0] | (k.bind[1] << 16);
+    req.h = k.bind[2] | (k.bind[3] << 16);
+    req.buffer = k.bind[4] | (k.bind[5] << 16);
+    let rc: i32 = win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+    if (rc != 0) { return rc; }
+    let a: u32 = rep.ev.a as u32;
+    let b: u32 = rep.ev.b as u32;
+    let c: u32 = rep.ev.c as u32;
+    k.bind[0] = a & 0xFFFF; k.bind[1] = a >> 16;
+    k.bind[2] = b & 0xFFFF; k.bind[3] = b >> 16;
+    k.bind[4] = c & 0xFFFF; k.bind[5] = c >> 16;
     return 0;
 }
 

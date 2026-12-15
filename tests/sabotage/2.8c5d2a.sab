@@ -1,0 +1,316 @@
+# 2.8c5d2a: the display server's own keys, a table the user moves from
+# Settings' Keyboard page (DS_OP_KEYS), Super always held; a set taken or
+# refused whole, saved in /Shared/Config/keys.xuco; the next combination
+# captured for Settings' focused window; the system's screen's K puts them
+# back. Tests: xtest's "display: the system's keys moved, refused, asked
+# for" (w_keybinds) and "settings: the system's keys, moved and put back"
+# (st_sysbinds).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[defaults-differ]
+# the window manager's defaults are not the store's
+expect = x: display: the system's keys moved and refused @ step 9147
+group = k1
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    w.bind[WM_ACT_PIN] = WM_KEY_PIN | ((KEYMOD_SUPER | KEYMOD_CTRL) << 8);
+===
+    w.bind[WM_ACT_PIN] = WM_KEY_PIN | (KEYMOD_SUPER << 8);
+>>>
+
+[set-not-applied]
+# a set taken and saved, but the window manager keeps the old keys
+expect = x: display: the system's keys moved and refused @ step 9148
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+            while (a < WM_ACTS) { s.w.bind[a] = k.bind[a]; a = a + 1; }
+        }
+    }
+    if (rc != 0) { return rc; }
+===
+            while (a < WM_ACTS) { s.w.bind[a] = s.w.bind[a]; a = a + 1; }
+        }
+    }
+    if (rc != 0) { return rc; }
+>>>
+
+[set-not-saved]
+# a set applied but never saved
+expect = x: display: the system's keys moved and refused @ step 9148
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (rc == 0 && s.keys_name[0] != 0) { rc = settings_keys_save(&s.keys_name[0], &k); }
+===
+        if (rc == 0 && s.keys_name[0] == 1) { rc = settings_keys_save(&s.keys_name[0], &k); }
+>>>
+
+[old-key-still-acts]
+# the action found by its default key, not the one bound
+expect = x: display: the system's keys moved and refused @ step 9149
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (w.bind[a] == (code | (held << 8))) { return a; }
+===
+        if (a == WM_ACT_MOTION && code == WM_KEY_MOTION && held == KEYMOD_SUPER) { return a; }
+        if (w.bind[a] == (code | (held << 8)) && a != WM_ACT_MOTION) { return a; }
+>>>
+
+[clash-taken]
+# two actions on one combination taken
+expect = x: display: the system's keys moved and refused @ step 9151
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+            if (k.bind[a] == k.bind[b]) { return E_ALREADY_EXISTS; }
+===
+            if (k.bind[a] == k.bind[b] && a == b) { return E_ALREADY_EXISTS; }
+>>>
+
+[reader-key-taken]
+# the screen reader's fixed key bound to an action
+expect = x: display: the system's keys moved and refused @ step 9152
+group = k2
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if (held == (KEYMOD_SUPER | KEYMOD_CTRL) && code == KC_ENTER) { return E_ACCESS_DENIED; }
+===
+    if (held == (KEYMOD_SUPER | KEYMOD_CTRL) && code == KC_KP_ENTER) { return E_ACCESS_DENIED; }
+>>>
+
+[no-super-taken]
+# a combination without Super taken: an app's key would move
+expect = x: display: the system's keys moved and refused @ step 9153
+group = k3
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if ((held & (0 - 1 - KEYMOD_HELD)) != 0 || (held & KEYMOD_SUPER) == 0) { return E_INVALID_ARGS; }
+===
+    if ((held & (0 - 1 - KEYMOD_HELD)) != 0) { return E_INVALID_ARGS; }
+>>>
+
+[anybody-sets]
+# a client not the platform's changes the keys
+expect = x: display: the system's keys moved and refused @ step 9154
+group = k4
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (req.flags != WIN_KEYS_ASK && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+===
+    if (req.flags == WIN_KEYS_CAPTURE && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+>>>
+
+[capture-without-focus]
+# a client whose window has not the focus captures the next combination
+expect = x: display: the system's keys moved and refused @ step 9155
+group = k5
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (w.focus == WM_NONE || w.win[w.focus].client != c) { return E_ACCESS_DENIED; }
+===
+    if (w.focus == WM_NONE) { return E_ACCESS_DENIED; }
+>>>
+
+[capture-acts-too]
+# the combination captured also does what it does
+expect = x: display: the system's keys moved and refused @ step 9156
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+            wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, 0, mods as i32);
+            return 1;
+        }
+===
+            wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, 0, mods as i32);
+        }
+>>>
+
+[capture-forever]
+# a capture takes every combination after, not one
+expect = x: display: the system's keys moved and refused @ step 9157
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+            w.keys_capture = 0;
+            wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, 0, mods as i32);
+===
+            wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, 0, mods as i32);
+>>>
+
+[capture-any-focus]
+# the combination goes to the client that asked whatever has the focus
+expect = x: display: the system's keys moved and refused @ step 9158
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        if (w.keys_capture != 0 && w.focus != WM_NONE && w.win[w.focus].client + 1 == w.keys_capture) {
+===
+        if (w.keys_capture != 0 && w.focus != WM_NONE) {
+>>>
+
+[capture-outlives-client]
+# a capture left behind for whoever has the slot next
+expect = x: display: the system's keys moved and refused @ step 9160
+group = k6
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+    if (w.keys_capture == c + 1) { w.keys_capture = 0; }
+    let i: u32 = 0;
+===
+    let i: u32 = 0;
+>>>
+
+[text-not-read-back]
+# Alt written as Ctrl: the file says another combination
+expect = x: display: the system's keys moved and refused @ step 9161
+group = k7
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if ((held & KEYMOD_ALT) != 0) { n = settings_cat(out, 48, n, "Alt+"); }
+===
+    if ((held & KEYMOD_ALT) != 0 && (held & KEYMOD_CTRL) == 0) { n = settings_cat(out, 48, n, "Ctrl+"); }
+>>>
+
+[file-clash-read]
+# a file holding two actions on one combination is taken
+expect = x: display: the system's keys moved and refused @ step 9162
+group = k8
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if (settings_keys_ok(&t) != 0) { return; }
+    a = 0;
+===
+    a = 0;
+>>>
+
+[reset-not-kept]
+# the system's screen's K puts them back but nothing saves it
+expect = x: display: the system's keys moved and refused @ step 9163
+group = k9
+narrow = yes
+edit = os/std/wm.xfxn
+<<<
+        w.keys_reset = w.keys_reset + 1;
+===
+        w.keys_reset = w.keys_reset + 0;
+>>>
+
+[settings-asks-no-capture]
+# Settings' key button never asks the server for the next combination
+expect = x: settings: the system's keys, moved and put back @ step 9165
+group = k1
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+            if (win_keys_ask(&sg_win.w, WIN_KEYS_CAPTURE, &k) == 0) {
+===
+            if (win_keys_ask(&sg_win.w, WIN_KEYS_ASK, &k) == 0) {
+>>>
+
+[settings-key-ignored]
+# the combination captured never reaches the action awaited
+expect = x: settings: the system's keys, moved and put back @ step 9166
+group = k2
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    k.bind[sg_key_wait] = code | ((mods & KEYMOD_HELD) << 8);
+===
+    k.bind[sg_key_wait] = k.bind[sg_key_wait] | ((mods & KEYMOD_HELD) << 8) * 0;
+>>>
+
+[super-not-named]
+# the toolkit names a combination without its Super
+expect = x: settings: the system's keys, moved and put back @ step 9167
+group = k3
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if ((mods & KEYMOD_SUPER) != 0) { n = n + tk_word(ui, "tk-key-super", &out[n], tk_room(n)); n = n + strcopy(&out[n], "+", 32 - n); }
+===
+>>>
+
+[comma-not-named]
+# a punctuation key named "?"
+expect = x: settings: the system's keys, moved and put back @ step 9167
+group = k4
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (key == KC_COMMA) { return 44; }
+===
+    if (key == KC_COMMA) { return 0; }
+>>>
+
+[copy-skips-keys]
+# the page's Copy leaves out the keys' buttons
+expect = x: settings: the system's keys, moved and put back @ step 9167
+group = k5
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if ((kind == TK_LABEL || kind == TK_ITEM || sg_is_key_button(i) == 1) && (sg_ui.node[i].flags & TK_F_HIDDEN) == 0
+===
+        if ((kind == TK_LABEL || kind == TK_ITEM) && sg_is_key_button(i) != 2 && (sg_ui.node[i].flags & TK_F_HIDDEN) == 0
+>>>
+
+[refusal-unsaid]
+# a set refused, the page says nothing
+expect = x: settings: the system's keys, moved and put back @ step 9169
+group = k6
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (rc == E_ALREADY_EXISTS) { sg_key_say("settings-keys-taken"); }
+===
+        if (rc == E_ALREADY_EXISTS) { sg_key_say(""); }
+>>>
+
+[shows-what-was-asked]
+# the buttons show the set asked for, not the server's after a refusal
+expect = x: settings: the system's keys, moved and put back @ step 9169
+group = k7
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        sg_keys_copy(&t, &sg_binds);
+        if (win_keys_ask(&sg_win.w, WIN_KEYS_ASK, &t) == 0) { sg_keys_copy(&sg_binds, &t); }
+===
+        sg_keys_copy(&sg_binds, k);
+>>>
+
+[esc-ignored]
+# Esc leaves the server asking for a combination
+expect = x: settings: the system's keys, moved and put back @ step 9170
+group = k8
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (code != KC_ESC || (mods & KEYMOD_HELD) != 0) { return; }
+===
+        return;
+>>>
+
+[defaults-skip-keys]
+# Keyboard's Defaults puts back the repeat but not the keys
+expect = x: settings: the system's keys, moved and put back @ step 9171
+group = k9
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (id == sg_kb_defaults) { sg_keys_default(&k); } else { sg_keys_copy(&k, &sg_was_binds); }
+        sg_keys_ask(&k);
+===
+        if (id == sg_kb_defaults) { sg_keys_copy(&k, &sg_binds); } else { sg_keys_copy(&k, &sg_was_binds); }
+        sg_keys_ask(&k);
+>>>

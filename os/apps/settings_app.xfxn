@@ -18,11 +18,12 @@
 // a keybind, the launcher and a script can run it as well (roadmap 2.8a2).
 //
 // The pages so far: Appearance (c5b), Display (c5c2), Keyboard and Pointer
-// (c5d1), and About and Security, both read-only (c5a). Each has
-// Copy (the toolkit's copy, Ctrl+C anywhere but a field): the page's text
-// onto the clipboard, a line a label or a row. The keybinds and a second
-// layout join Keyboard in c5d2 and c5d3; Language and input, Time and date
-// and Apps come with their steps (c5e, c5f).
+// (c5d1, the system's keys c5d2a), and About and Security, both read-only
+// (c5a). Each has Copy (the toolkit's copy, Ctrl+C anywhere but a field):
+// the page's text onto the clipboard, a line a label, a row or a key's
+// combination. Apps' own keys and a second layout join Keyboard in c5d2b and
+// c5d3; Language and input, Time and date and Apps come with their steps
+// (c5e, c5f).
 //
 // `settings --commands` ends at once, its exit code how many commands it
 // adds to the toolkit's own (copy, paste and the rest): xtest holds that
@@ -479,6 +480,7 @@ fn sg_keyboard(page: u32) -> u32 {
     if (sg_radios(page, SG_RATES, 4, &sg_rate_r[0], 1) != 0) { return 1; }
     sg_try = tk_add_key(&sg_ui, page, TK_TEXTFIELD, "settings-keyboard-try");
     if (sg_try == 0) { return 1; }
+    if (sg_keys_rows(page) != 0) { return 1; }
     if (sg_note(page, "settings-input-note") != 0) { return 1; }
     if (sg_two_buttons(page, &sg_kb_revert, &sg_kb_defaults) != 0) { return 1; }
     if (tk_command(&sg_ui, "keyboard.repeat", 0, 0) <= 0) { return 1; }
@@ -606,6 +608,9 @@ fn sg_in_button(id: u32) -> void {
         v.delay = from.delay;
         v.rate = from.rate;
         sg_in_ask(&v);
+        let k: win_keys;
+        if (id == sg_kb_defaults) { sg_keys_default(&k); } else { sg_keys_copy(&k, &sg_was_binds); }
+        sg_keys_ask(&k);
     }
     if (id == sg_pt_revert || id == sg_pt_defaults) {
         let from: *win_input = &sg_was_in;
@@ -645,6 +650,202 @@ fn sg_in_change(id: u32, val: i32) -> void {
         if (val != 0) { v.flags = v.flags | WIN_IN_LEFT; }
         sg_in_ask(&v);
     }
+}
+
+// ---- Keyboard: the system's keys (c5d2a) ----
+//
+// The display server's own keys the user may move, each a combination
+// held with Super (Super is the system's whatever is bound: no app has a
+// key with it, so moving these never moves an app's). A button shows each;
+// pressed, it asks the server for the next combination pressed with Super
+// (WIN_KEYS_CAPTURE), which comes here as a key instead of doing what it
+// does, and the whole set with it in the action's place is asked of the
+// server, taken or refused whole: two actions on one combination, a fixed
+// key, or a key no combination may have, the line under them saying why.
+// Esc keeps the one it had. The keyboard's Revert and Defaults put these
+// back with the rest of the page. The buttons show what the server says,
+// never what was asked. The system's screen (Ctrl+Alt+Del, then K) puts
+// them back as they were made, whatever they were made into here.
+
+const SG_ACTS: u32 = 6;         // WIN_KEYS
+const SG_KEY_CAP: u32 = 32;     // a button's text, kept (tk_key_name's room)
+const SG_SAID_CAP: u32 = 160;   // the line's
+global sg_key_b: [6]u32;        // SG_ACTS: the buttons, and the text each shows
+global sg_key_t: [6]u32;
+global sg_key_said: u32;        // the line, and its text
+global sg_key_said_t: u32;
+global sg_binds: win_keys;       // as the server last said them
+global sg_was_binds: win_keys;   // as Settings found them, for Revert
+global sg_key_wait: u32;        // the action whose combination is awaited, or SG_ACTS
+
+fn sg_act_key(a: u32) -> *u8 {
+    if (a == 0) { return "settings-keys-settings"; }
+    if (a == 1) { return "settings-keys-minimise"; }
+    if (a == 2) { return "settings-keys-workspace"; }
+    if (a == 3) { return "settings-keys-send"; }
+    if (a == 4) { return "settings-keys-motion"; }
+    return "settings-keys-pin";
+}
+
+// settings_keys_default's, as win_keys (an xtest holds them equal).
+fn sg_keys_default(k: *win_keys) -> void {
+    k.bind[0] = KC_COMMA | (KEYMOD_SUPER << 8);
+    k.bind[1] = KC_B | (KEYMOD_SUPER << 8);
+    k.bind[2] = KC_W | (KEYMOD_SUPER << 8);
+    k.bind[3] = KC_E | (KEYMOD_SUPER << 8);
+    k.bind[4] = KC_R | (KEYMOD_SUPER << 8);
+    k.bind[5] = KC_T | ((KEYMOD_SUPER | KEYMOD_CTRL) << 8);
+}
+
+fn sg_keys_copy(dst: *win_keys, src: *win_keys) -> void {
+    let a: u32 = 0;
+    while (a < SG_ACTS) { dst.bind[a] = src.bind[a]; a = a + 1; }
+}
+
+// Is node i (an index) one of the keys' buttons? 1 if so.
+fn sg_is_key_button(i: u32) -> u32 {
+    let a: u32 = 0;
+    while (a < SG_ACTS) {
+        if (tk_index(&sg_ui, sg_key_b[a]) == i) { return 1; }
+        a = a + 1;
+    }
+    return 0;
+}
+
+// The buttons made to say sg_binds, the one awaited saying so.
+fn sg_keys_show() -> void {
+    let a: u32 = 0;
+    while (a < SG_ACTS) {
+        let t: [512]u8;     // TK_MSG_BYTES
+        let mn: u8 = TK_MN_NONE;
+        if (a == sg_key_wait) { tk_look(&sg_ui, "settings-keys-waiting", 0 as *u8, 0, &t[0], &mn); }
+        else { tk_key_name(&sg_ui, sg_binds.bind[a] & 0xFF, sg_binds.bind[a] >> 8, &t[0]); }
+        tk_rewrite_text(&sg_ui, sg_key_t[a], SG_KEY_CAP, &t[0]);
+        a = a + 1;
+    }
+}
+
+// The line under the keys says message key, or goes ("").
+fn sg_key_say(key: *u8) -> void {
+    if (key[0] == 0) { tk_set_flags(&sg_ui, sg_key_said, TK_F_HIDDEN, 0); return; }
+    let t: [512]u8;         // TK_MSG_BYTES
+    let mn: u8 = TK_MN_NONE;
+    tk_look(&sg_ui, key, 0 as *u8, 0, &t[0], &mn);
+    tk_rewrite_text(&sg_ui, sg_key_said_t, SG_SAID_CAP, &t[0]);
+    tk_set_flags(&sg_ui, sg_key_said, 0, TK_F_HIDDEN);
+}
+
+// A row for each action, its button, and the line: 0, or 1.
+fn sg_keys_rows(page: u32) -> u32 {
+    let blank: [161]u8;     // SG_SAID_CAP + 1
+    let i: u32 = 0;
+    while (i < SG_SAID_CAP) { blank[i] = 32; i = i + 1; }
+    blank[SG_KEY_CAP] = 0;
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-keys") == 0) { return 1; }
+    let a: u32 = 0;
+    while (a < SG_ACTS) {
+        let row: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+        if (row == 0) { return 1; }
+        tk_set_spacing(&sg_ui, row, 8, 0);
+        let name: u32 = tk_add_key(&sg_ui, row, TK_LABEL, sg_act_key(a));
+        if (name == 0) { return 1; }
+        tk_set_min(&sg_ui, name, 200, 0);
+        sg_key_b[a] = tk_add(&sg_ui, row, TK_BUTTON, 0 as *u8);
+        sg_key_t[a] = tk_keep_text(&sg_ui, &blank[0]);
+        if (sg_key_b[a] == 0 || sg_key_t[a] == TK_NONE) { return 1; }
+        if (tk_show_text(&sg_ui, sg_key_b[a], sg_key_t[a]) != 0) { return 1; }
+        a = a + 1;
+    }
+    blank[SG_KEY_CAP] = 32;
+    blank[SG_SAID_CAP] = 0;
+    sg_key_said = tk_add(&sg_ui, page, TK_LABEL, 0 as *u8);
+    sg_key_said_t = tk_keep_text(&sg_ui, &blank[0]);
+    if (sg_key_said == 0 || sg_key_said_t == TK_NONE) { return 1; }
+    if (tk_show_text(&sg_ui, sg_key_said, sg_key_said_t) != 0) { return 1; }
+    tk_set_flags(&sg_ui, sg_key_said, TK_F_MUTED | TK_F_HIDDEN, 0);
+    sg_key_wait = SG_ACTS;
+    sg_keys_default(&sg_binds);
+    sg_keys_copy(&sg_was_binds, &sg_binds);
+    sg_keys_show();
+    return 0;
+}
+
+// The window is open: the keys the server has, kept for Revert.
+fn sg_keys_start() -> void {
+    let k: win_keys;
+    sg_keys_copy(&k, &sg_binds);
+    if (win_keys_ask(&sg_win.w, WIN_KEYS_ASK, &k) == 0) { sg_keys_copy(&sg_binds, &k); }
+    sg_keys_copy(&sg_was_binds, &sg_binds);
+    sg_keys_show();
+}
+
+// No combination awaited any longer, here or at the server.
+fn sg_keys_stop() -> void {
+    if (sg_key_wait == SG_ACTS) { return; }
+    let k: win_keys;
+    sg_keys_copy(&k, &sg_binds);
+    win_keys_ask(&sg_win.w, WIN_KEYS_STOP, &k);
+    sg_key_wait = SG_ACTS;
+}
+
+// k asked of the server; the buttons then say what it has, and the line
+// why it refused k, if it did.
+fn sg_keys_ask(k: *win_keys) -> void {
+    sg_keys_stop();
+    let t: win_keys;
+    sg_keys_copy(&t, k);
+    let rc: i32 = win_keys_ask(&sg_win.w, WIN_KEYS_SET, &t);
+    if (rc == 0) {
+        sg_keys_copy(&sg_binds, &t);
+        sg_key_say("");
+    } else {
+        if (rc == E_ALREADY_EXISTS) { sg_key_say("settings-keys-taken"); }
+        else if (rc == E_ACCESS_DENIED) { sg_key_say("settings-keys-fixed"); }
+        else if (rc == E_INVALID_ARGS) { sg_key_say("settings-keys-invalid"); }
+        else { sg_key_say("settings-keys-failed"); }
+        sg_keys_copy(&t, &sg_binds);
+        if (win_keys_ask(&sg_win.w, WIN_KEYS_ASK, &t) == 0) { sg_keys_copy(&sg_binds, &t); }
+    }
+    sg_keys_show();
+}
+
+// A key's button pressed: the next combination pressed with Super is its.
+fn sg_keys_button(id: u32) -> void {
+    let a: u32 = 0;
+    while (a < SG_ACTS) {
+        if (id == sg_key_b[a]) {
+            let k: win_keys;
+            sg_keys_copy(&k, &sg_binds);
+            if (win_keys_ask(&sg_win.w, WIN_KEYS_CAPTURE, &k) == 0) {
+                sg_key_wait = a;
+                sg_key_say("settings-keys-press");
+            } else {
+                sg_key_wait = SG_ACTS;
+                sg_key_say("settings-keys-refused");
+            }
+            sg_keys_show();
+            return;
+        }
+        a = a + 1;
+    }
+}
+
+// A key no widget took (TK_EV_KEY): while a combination is awaited, the one
+// the server sent (Super held) is the action's new one; Esc keeps the old.
+fn sg_keys_key(code: u32, mods: u32) -> void {
+    if (sg_key_wait == SG_ACTS) { return; }
+    if ((mods & KEYMOD_SUPER) == 0) {
+        if (code != KC_ESC || (mods & KEYMOD_HELD) != 0) { return; }
+        sg_keys_stop();
+        sg_key_say("");
+        sg_keys_show();
+        return;
+    }
+    let k: win_keys;
+    sg_keys_copy(&k, &sg_binds);
+    k.bind[sg_key_wait] = code | ((mods & KEYMOD_HELD) << 8);
+    sg_key_wait = SG_ACTS;      // the server's capture took that one and ended
+    sg_keys_ask(&k);
 }
 
 // ---- Display (c5c2): the mode at the next start ----
@@ -1065,7 +1266,7 @@ fn sg_page_text() -> u32 {
     while (i != TK_NONE) {
         let s: *u8 = tk_text_of(&sg_ui, i);
         let kind: u32 = sg_ui.node[i].kind;
-        if ((kind == TK_LABEL || kind == TK_ITEM) && (sg_ui.node[i].flags & TK_F_HIDDEN) == 0
+        if ((kind == TK_LABEL || kind == TK_ITEM || sg_is_key_button(i) == 1) && (sg_ui.node[i].flags & TK_F_HIDDEN) == 0
             && s != (0 as *u8) && s[0] != 0) {
             n = n + strcopy(&sg_text[n], s, 4096 - n);
             n = n + strcopy(&sg_text[n], "\n", 4096 - n);
@@ -1114,6 +1315,7 @@ fn _start() -> void {
     if (tk_win_open(&sg_win, &sg_ui, ep, "Settings", WM_F_RESIZE) != 0) { exit(4); }
     sg_show(sg_cur);    // the title, now there is a window to give it to
     sg_in_start();      // the keyboard and the pointer as the server has them
+    sg_keys_start();    // and the system's keys
     if (sg_pending[0] != 0) { sg_run(&sg_pending[0]); sg_pending[0] = 0; }
     let ev: tk_event;
     while (1 == 1) {
@@ -1130,7 +1332,8 @@ fn _start() -> void {
             else if (name != (0 as *u8)) { sg_run(name); }
         }
         if (ev.kind == TK_EV_LOOK) { sg_look_show(); }
-        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); sg_in_button(ev.id); }
+        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); sg_in_button(ev.id); sg_keys_button(ev.id); }
+        if (ev.kind == TK_EV_KEY) { sg_keys_key(ev.code, ev.mods); }
         if (ev.kind == TK_EV_CHANGE && ev.id != sg_side) {
             sg_look_change(ev.id, ev.value);
             sg_display_change(ev.id, ev.value);

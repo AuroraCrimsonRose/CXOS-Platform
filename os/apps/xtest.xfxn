@@ -5530,6 +5530,276 @@ fn st_input(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- the system's keys (2.8c5d2a) ----
+
+// A combination pressed and let go with Super, held the whole time.
+fn kb_super(code: u32, held: u32) -> void {
+    wm_key(&wx.w, KC_LSUPER, 0, KEYMOD_SUPER);
+    wm_key(&wx.w, code, 0, held);
+    wm_key(&wx.w, code, 0, held | KEYEV_RELEASE);
+    wm_key(&wx.w, KC_LSUPER, 0, KEYEV_RELEASE);
+}
+
+// DS_OP_KEYS from client c, how (WIN_KEYS_*), k the set for WIN_KEYS_SET.
+fn kb_ask(c: u32, how: u32, k: *settings_keys) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    memzero((&rep) as *u8, sizeof rep);
+    req.op = DS_OP_KEYS;
+    req.flags = how;
+    req.w = k.bind[0] | (k.bind[1] << 16);
+    req.h = k.bind[2] | (k.bind[3] << 16);
+    req.buffer = k.bind[4] | (k.bind[5] << 16);
+    let rc: i32 = dsv_keys(&wx, c, &req, &rep);
+    if (rc == 0 && ((rep.ev.a as u32) != (wx.w.bind[0] | (wx.w.bind[1] << 16))
+        || (rep.ev.c as u32) != (wx.w.bind[4] | (wx.w.bind[5] << 16)))) { return 0 - 9999; }
+    return rc;
+}
+
+// 1 if the window manager's keys are k's.
+fn kb_is(k: *settings_keys) -> u32 {
+    let a: u32 = 0;
+    while (a < SETTINGS_KEYS) {
+        if (wx.w.bind[a] != k.bind[a]) { return 0; }
+        a = a + 1;
+    }
+    return 1;
+}
+
+// 1 if domain name holds k.
+fn kb_saved(name: *u8, k: *settings_keys) -> u32 {
+    let t: settings_keys;
+    settings_keys_default(&t);
+    t.bind[0] = 0;          // nothing the file did not say
+    settings_keys_read(name, &t);
+    let a: u32 = 0;
+    while (a < SETTINGS_KEYS) {
+        if (t.bind[a] != k.bind[a]) { return 0; }
+        a = a + 1;
+    }
+    return 1;
+}
+
+// 9147: the server's own keys are the user's to move, Super always held:
+// one moved does what it did, at the new keys only, and neither reaches a
+// client; a set is taken whole or refused whole (two actions on one
+// combination, a fixed key, a key no combination may have, from a client
+// not the platform's) and saved first. The focused window's client may ask
+// for the next combination itself, once, instead of what it would do: not
+// while another window has the focus, and gone with the client. The
+// store's text reads back every combination it writes, and a file with
+// two actions on one is left aside whole. The system's screen's K puts
+// them back as they were made, kept. The three lists of defaults agree.
+fn w_keybinds(arg: u64) -> i32 {
+    if (WM_ACTS != SETTINGS_KEYS || WIN_KEYS != SETTINGS_KEYS) { return 9147; }
+    if (wx_up() != 0) { return 9147; }
+    let d: settings_keys;
+    settings_keys_default(&d);
+    let rc: i32 = 0;
+    if (kb_is(&d) == 0) { rc = 9147; }
+    let a: u32; let b: u32; let ca: u32; let cb: u32;
+    if (rc == 0 && wx_two(&a, &b, &ca, &cb) != 0) { rc = 9147; }
+    // a domain of the test's own, defaults in it first: a run before may have left any
+    if (rc == 0 && settings_keys_save("kbtest", &d) != 0) { rc = 9148; }
+    strcopy(&wx.keys_name[0], "kbtest", 16);
+    wx.w.client[cb].trust = PROC_TRUST_PLATFORM;
+    // reduce motion moved from Super+R to Super+Shift+M
+    let k: settings_keys;
+    let m: u32 = KC_M | ((KEYMOD_SUPER | KEYMOD_SHIFT) << 8);
+    settings_keys_default(&k);
+    k.bind[WM_ACT_MOTION] = m;
+    let ev: wm_event;
+    if (rc == 0 && (kb_ask(cb, WIN_KEYS_SET, &k) != 0 || kb_is(&k) == 0 || kb_saved("kbtest", &k) == 0)) { rc = 9148; }
+    let r0: u32 = wx.w.reduce;
+    kb_super(KC_M, KEYMOD_SUPER | KEYMOD_SHIFT);
+    wx_next(cb, &ev);
+    if (rc == 0 && (wx.w.reduce == r0 || ev.kind != 0)) { rc = 9149; }
+    kb_super(KC_R, KEYMOD_SUPER);
+    wx_next(cb, &ev);
+    if (rc == 0 && (wx.w.reduce == r0 || ev.kind != 0)) { rc = 9150; }    // Super+R: nothing now, and nobody's
+    // refused whole, nothing changed: two on one; the fixed keys; no Super,
+    // Esc, a bit past the four; and from a client not the platform's
+    let t: settings_keys;
+    settings_keys_default(&t);
+    t.bind[WM_ACT_SETTINGS] = KC_W | (KEYMOD_SUPER << 8);     // the workspace's
+    if (rc == 0 && (kb_ask(cb, WIN_KEYS_SET, &t) != E_ALREADY_EXISTS || kb_is(&k) == 0 || kb_saved("kbtest", &k) == 0)) { rc = 9151; }
+    t.bind[WM_ACT_SETTINGS] = KC_ENTER | ((KEYMOD_SUPER | KEYMOD_CTRL) << 8);
+    if (rc == 0 && (kb_ask(cb, WIN_KEYS_SET, &t) != E_ACCESS_DENIED || kb_is(&k) == 0)) { rc = 9152; }
+    t.bind[WM_ACT_SETTINGS] = KC_DELETE | ((KEYMOD_SUPER | KEYMOD_CTRL | KEYMOD_ALT) << 8);
+    if (rc == 0 && (kb_ask(cb, WIN_KEYS_SET, &t) != E_ACCESS_DENIED || kb_is(&k) == 0)) { rc = 9152; }
+    t.bind[WM_ACT_SETTINGS] = KC_M | (KEYMOD_CTRL << 8);
+    if (rc == 0 && (kb_ask(cb, WIN_KEYS_SET, &t) != E_INVALID_ARGS || kb_is(&k) == 0)) { rc = 9153; }
+    t.bind[WM_ACT_SETTINGS] = KC_ESC | (KEYMOD_SUPER << 8);
+    if (rc == 0 && (kb_ask(cb, WIN_KEYS_SET, &t) != E_INVALID_ARGS || kb_is(&k) == 0)) { rc = 9153; }
+    t.bind[WM_ACT_SETTINGS] = KC_M | ((KEYMOD_SUPER | 0x10) << 8);
+    if (rc == 0 && (kb_ask(cb, WIN_KEYS_SET, &t) != E_INVALID_ARGS || kb_is(&k) == 0)) { rc = 9153; }
+    settings_keys_default(&t);
+    if (rc == 0 && (kb_ask(ca, WIN_KEYS_SET, &t) != E_ACCESS_DENIED || kb_is(&k) == 0)) { rc = 9154; }
+    if (rc == 0 && kb_ask(ca, WIN_KEYS_ASK, &t) != 0) { rc = 9154; }     // asking is anybody's
+    if (rc == 0 && kb_ask(ca, WIN_KEYS_CAPTURE, &t) != E_ACCESS_DENIED) { rc = 9154; }
+    // the next combination, to B's client, focused, once
+    wx.w.client[ca].trust = PROC_TRUST_PLATFORM;
+    if (rc == 0 && kb_ask(ca, WIN_KEYS_CAPTURE, &t) != E_ACCESS_DENIED) { rc = 9155; }     // A has not the focus
+    if (rc == 0 && kb_ask(cb, WIN_KEYS_CAPTURE, &t) != 0) { rc = 9155; }
+    r0 = wx.w.reduce;
+    kb_super(KC_M, KEYMOD_SUPER | KEYMOD_SHIFT);
+    wx_next(cb, &ev);
+    if (rc == 0 && (wx.w.reduce != r0 || ev.kind != WM_EV_KEY || ev.win != b || ev.a != (KC_M as i32)
+        || ((ev.c as u32) & KEYMOD_HELD) != (KEYMOD_SUPER | KEYMOD_SHIFT))) { rc = 9156; }
+    wx_clear(cb);
+    kb_super(KC_M, KEYMOD_SUPER | KEYMOD_SHIFT);
+    wx_next(cb, &ev);
+    if (rc == 0 && (wx.w.reduce == r0 || ev.kind != 0)) { rc = 9157; }     // once
+    // another window focused: the keys do what they do; back, it takes them
+    if (rc == 0 && kb_ask(cb, WIN_KEYS_CAPTURE, &t) != 0) { rc = 9158; }
+    wx_click(30, 50);
+    wx_clear(ca); wx_clear(cb);
+    r0 = wx.w.reduce;
+    kb_super(KC_M, KEYMOD_SUPER | KEYMOD_SHIFT);
+    wx_next(ca, &ev);
+    let evb: wm_event;
+    wx_next(cb, &evb);
+    if (rc == 0 && (wx.w.reduce == r0 || ev.kind != 0 || evb.kind != 0)) { rc = 9158; }
+    wx_click(140, 120);
+    wx_clear(ca); wx_clear(cb);
+    kb_super(KC_M, KEYMOD_SUPER | KEYMOD_SHIFT);
+    wx_next(cb, &ev);
+    if (rc == 0 && (ev.kind != WM_EV_KEY || ev.a != (KC_M as i32))) { rc = 9159; }
+    // asked and no longer; and gone with its client
+    wx_clear(cb);
+    if (rc == 0 && (kb_ask(cb, WIN_KEYS_CAPTURE, &t) != 0 || kb_ask(cb, WIN_KEYS_STOP, &t) != 0 || wx.w.keys_capture != 0)) { rc = 9160; }
+    if (rc == 0 && kb_ask(cb, WIN_KEYS_CAPTURE, &t) != 0) { rc = 9160; }
+    wm_client_gone(&wx.w, cb);
+    if (rc == 0 && wx.w.keys_capture != 0) { rc = 9160; }
+    // the store: each combination it writes, read back as it was; none it does not take
+    let held: u32 = 0;
+    while (rc == 0 && held < 32) {
+        let code: u32 = 0;
+        while (rc == 0 && code < 256) {
+            let bnd: u32 = code | (held << 8);
+            let s: [48]u8;
+            if (settings_bind_ok(bnd) == 0) {
+                settings_key_text(bnd, &s[0]);
+                if (settings_key_parse(&s[0]) != bnd) { rc = 9161; }
+            } else if (settings_bind_ok(bnd) == E_INVALID_ARGS && (held & KEYMOD_SUPER) != 0 && held <= KEYMOD_HELD) {
+                let w: [16]u8;
+                if (settings_key_word(code, &w[0]) != 0) { rc = 9161; }
+            }
+            code = code + 1;
+        }
+        held = held + 1;
+    }
+    if (rc == 0 && (settings_key_parse("Super+Ctrl+T") != d.bind[WM_ACT_PIN] || settings_key_parse("Ctrl+Super+T") != 0
+        || settings_key_parse("Super+Ctrl+Ctrl+T") != 0 || settings_key_parse("Super+Esc") != 0 || settings_key_parse("Super+") != 0)) { rc = 9161; }
+    // a file with two on one is left aside whole
+    if (rc == 0 && settings_store("/Shared/Config", "kbtest", "xuco", "settings = \"Super+M\"\nminimise = \"Super+M\"\nsend = \"Super+J\"\n") != 0) { rc = 9162; }
+    settings_keys_default(&t);
+    settings_keys_read("kbtest", &t);
+    if (rc == 0 && kb_saved("kbtest", &d) == 1) { rc = 9162; }      // the file is not the defaults
+    if (rc == 0 && (t.bind[WM_ACT_SEND] != d.bind[WM_ACT_SEND] || t.bind[WM_ACT_SETTINGS] != d.bind[WM_ACT_SETTINGS])) { rc = 9162; }
+    // the system's screen: K puts them back, kept
+    if (rc == 0 && (kb_ask(ca, WIN_KEYS_SET, &k) != 0 || kb_is(&k) == 0)) { rc = 9163; }
+    wm_attention(&wx.w);
+    sa_key(KC_K, 107);
+    wm_ts_key(&wx.w, KC_ESC);
+    dsv_settle(&wx);
+    if (rc == 0 && (kb_is(&d) == 0 || kb_saved("kbtest", &d) == 0 || wx.w.ts != WM_TS_NONE)) { rc = 9163; }
+    wx_down();
+    return rc;
+}
+
+// Turn the loop until the server's action a is bound to bnd: 1, or 0 if it
+// never was.
+fn kb_until(a: u32, bnd: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (wx.w.bind[a] == bnd) { return 1; }
+    }
+    return 0;
+}
+
+// Turn the loop until the server's capture is on (want 1) or off: 1, or 0.
+fn kb_capture_until(want: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if ((want == 1 && wx.w.keys_capture != 0) || (want == 0 && wx.w.keys_capture == 0)) { return 1; }
+    }
+    return 0;
+}
+
+// 9164: Settings' Keyboard page moves the system's keys: a key's button
+// pressed, the combination pressed next is its, shown and kept, and it no
+// longer does what it did; one another action has is refused, the page
+// saying why, nothing changed; Esc keeps the old one; Defaults puts them
+// all back.
+fn st_sysbinds(arg: u64) -> i32 {
+    if (st_up() != 0) { return 9164; }
+    dsv_ui_load(&wx);
+    let d: settings_keys;
+    settings_keys_default(&d);
+    if (settings_keys_save("kbst", &d) != 0) { return 9164; }
+    dsv_keys_load(&wx, "kbst");
+    let rc: i32 = 0;
+    if (st_open("page.keyboard", "Keyboard - Settings") == 0) { rc = 9164; }
+    // from the sidebar: the switch, four delays, four rates, the field to
+    // try them in, Settings' key: Minimise's is the twelfth stop
+    let m: u32 = KC_M | ((KEYMOD_SUPER | KEYMOD_SHIFT) << 8);
+    if (rc == 0) {
+        let n: u32 = 0;
+        while (n < 12) { sa_key(KC_TAB, 9); n = n + 1; }
+        sa_key(KC_SPACE, 32);
+        if (kb_capture_until(1) == 0) { rc = 9165; }
+    }
+    if (rc == 0) {
+        st_settle();
+        let r0: u32 = wx.w.reduce;
+        kb_super(KC_M, KEYMOD_SUPER | KEYMOD_SHIFT);
+        if (kb_until(WM_ACT_MINIMISE, m) == 0 || wx.w.reduce != r0 || kb_saved("kbst", &d) == 1) { rc = 9166; }
+    }
+    // shown, nothing refused
+    if (rc == 0) { st_settle(); rc = st_clip_by(0); }
+    if (rc == 0 && (st_has_line(&st_clip[0], "Super+Shift+M") == 0 || st_has_line(&st_clip[0], "Super+W") == 0
+        || st_has_line(&st_clip[0], "Super+,") == 0 || st_has_line(&st_clip[0], "Super+Ctrl+T") == 0
+        || st_has_line(&st_clip[0], "Another of these has those keys already: nothing changed.") == 1)) { rc = 9167; }
+    // the workspace's (next) given Minimise's new keys: refused, said
+    if (rc == 0) {
+        sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        if (kb_capture_until(1) == 0) { rc = 9168; }
+    }
+    if (rc == 0) {
+        st_settle();
+        kb_super(KC_M, KEYMOD_SUPER | KEYMOD_SHIFT);
+        if (kb_capture_until(0) == 0) { rc = 9168; }
+    }
+    if (rc == 0) { st_settle(); rc = st_clip_by(0); }
+    if (rc == 0 && (st_has_line(&st_clip[0], "Another of these has those keys already: nothing changed.") == 0
+        || st_has_line(&st_clip[0], "Super+W") == 0
+        || wx.w.bind[WM_ACT_WORKSPACE] != d.bind[WM_ACT_WORKSPACE] || wx.w.bind[WM_ACT_MINIMISE] != m)) { rc = 9169; }
+    // Esc: the old keys kept, the server asking no longer
+    if (rc == 0) {
+        sa_key(KC_SPACE, 32);
+        if (kb_capture_until(1) == 0) { rc = 9170; }
+        st_settle();
+        sa_key(KC_ESC, 27);
+        if (kb_capture_until(0) == 0 || wx.w.bind[WM_ACT_WORKSPACE] != d.bind[WM_ACT_WORKSPACE]) { rc = 9170; }
+    }
+    // Defaults: past send, reduce motion, always on top and Revert
+    if (rc == 0) {
+        st_settle();
+        let n: u32 = 0;
+        while (n < 5) { sa_key(KC_TAB, 9); n = n + 1; }
+        sa_key(KC_SPACE, 32);
+        if (kb_until(WM_ACT_MINIMISE, d.bind[WM_ACT_MINIMISE]) == 0 || kb_is(&d) == 0) { rc = 9171; }
+        if (rc == 0 && kb_saved("kbst", &d) == 0) { rc = 9171; }
+    }
+    wx_down();
+    return rc;
+}
+
 // 9070: Settings' Appearance, the whole way, from 125 %: its options, run
 // as the launcher runs them, change the server's look, saved; Settings is
 // told as every client is, and draws itself dark, then in high contrast;
@@ -6090,6 +6360,8 @@ fn all() -> void {
     test_run("settings: Appearance, the whole way", st_appearance,                 600000);
     test_run("display: the pointer at the user's speed, hand", st_pointer_speed,   30000);
     test_run("settings: Keyboard and Pointer, kept", st_input,                     300000);
+    test_run("display: the system's keys moved and refused", w_keybinds,        30000);
+    test_run("settings: the system's keys, moved and put back", st_sysbinds,     300000);
     test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);
     test_run("taskbar: the window list and activation", tb_list,                    30000);
     test_run("look: the server's, saved and told", lk_server,                       30000);

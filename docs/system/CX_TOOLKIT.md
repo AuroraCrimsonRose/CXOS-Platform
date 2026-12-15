@@ -244,15 +244,18 @@ Core timers).
 - **The system's keys** are the window server's (`wm_system_key`) or the
   kernel's, and never reach a client, pressed, held or let go: **Super**
   alone or with anything (the launcher's from 2.8c; Super+B minimise, W
-  next workspace, E send, R reduce motion), **Alt+Tab** (Shift allowed, held
-  it goes on round), **Alt+F4** (asks the window to close, as its close box
-  does), and the **three fixed keys**: Ctrl+Alt+Delete (the kernel's
-  attention, once a press: the trusted screen), Ctrl+Alt+F2 (end the
-  session, back to the console), Super+Ctrl+Enter (the screen reader,
-  counted as asked until 2.8c has one). The old Ctrl+Q/N/B/W/E/R are gone:
+  next workspace, E send, R reduce motion, by default: the user moves
+  them, among Super's combinations only, from Settings since 2.8c5d2a,
+  `CX_DISPLAY.md` §6, so this list never depends on what is bound),
+  **Alt+Tab** (Shift allowed, held it goes on round), **Alt+F4** (asks
+  the window to close, as its close box does), and the **three fixed
+  keys**: Ctrl+Alt+Delete (the kernel's attention, once a press: the
+  trusted screen), Ctrl+Alt+F2 (end the session, back to the console),
+  Super+Ctrl+Enter (the screen reader, counted as asked until 2.8c has
+  one). The old Ctrl+Q/N/B/W/E/R are gone:
   they were keys an app needs. The trusted screen takes presses only, and
   only without Ctrl, Alt or Super, by code (Y, N or Esc, Esc for the next,
-  1 to 9 to end a client).
+  1 to 9 to end a client, K for the system's keys as they were made).
 - **Dispatch in the toolkit:** `tk_key(ui, code, ch, mods)`. A release is
   nobody's. A press goes to the input method if a text field has the
   focus (§9), then to the focused widget (only with no Ctrl, Alt or Super

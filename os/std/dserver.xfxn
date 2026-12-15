@@ -86,7 +86,12 @@ struct dsv {
     inp: settings_input,
     in_name: [16]u8,
     acc_x: i32,
-    acc_y: i32
+    acc_y: i32,
+    // 2.8c5d2a: the settings domain the system's keys are saved in ("keys";
+    // a virtual screen's: none until a test names one), and the system's
+    // screen's resets of them saved so far
+    keys_name: [16]u8,
+    keys_seen: u32
 }
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
@@ -141,6 +146,7 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
         strcopy(&s.in_name[0], "input", 16);
     }
     dsv_input_apply(s);
+    if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_keys_load(s, "keys"); }
     return 0;
 }
 
@@ -352,6 +358,63 @@ fn dsv_input(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
     rep.ev.b = s.inp.delay as i32;
     rep.ev.c = s.inp.rate as i32;
     rep.ev.win = s.inp.speed;
+    return 0;
+}
+
+// ---- the system's keys (2.8c5d2a) ----
+
+// Take the system's keys from settings domain `name` (/Shared/Config), and
+// save there from now on: a set it holds that the store does not take
+// leaves the defaults (settings_keys_read).
+fn dsv_keys_load(s: *dsv, name: *u8) -> void {
+    strcopy(&s.keys_name[0], name, 16);
+    let k: settings_keys;
+    settings_keys_default(&k);
+    settings_keys_read(name, &k);
+    let a: u32 = 0;
+    while (a < WM_ACTS) { s.w.bind[a] = k.bind[a]; a = a + 1; }
+}
+
+// The window manager's keys saved, if there is a domain: 0 or the store's
+// error.
+fn dsv_keys_save(s: *dsv) -> i32 {
+    if (s.keys_name[0] == 0) { return 0; }
+    let k: settings_keys;
+    let a: u32 = 0;
+    while (a < WM_ACTS) { k.bind[a] = s.w.bind[a]; a = a + 1; }
+    return settings_keys_save(&s.keys_name[0], &k);
+}
+
+// DS_OP_KEYS from client c: what the server has, after req.flags asks
+// (WIN_KEYS_*). A new set (WIN_KEYS_SET) is taken whole or not at all, as
+// the store takes it (settings_keys_ok: E_INVALID_ARGS, E_ACCESS_DENIED for
+// a fixed key, E_ALREADY_EXISTS for two actions on one combination), saved
+// first, the error saving it changing nothing, as the look's
+// (dsv_appearance). Capturing the next combination is the focused window's
+// client's (wm_keys_capture). Anything but asking is a platform-signed
+// app's alone (Settings): E_ACCESS_DENIED. rep.ev says what the server has.
+fn dsv_keys(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
+    if (req.flags > WIN_KEYS_STOP) { return E_INVALID_ARGS; }
+    if (req.flags != WIN_KEYS_ASK && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+    let rc: i32 = 0;
+    if (req.flags == WIN_KEYS_CAPTURE) { rc = wm_keys_capture(&s.w, c, 1); }
+    if (req.flags == WIN_KEYS_STOP) { rc = wm_keys_capture(&s.w, c, 0); }
+    if (req.flags == WIN_KEYS_SET) {
+        let k: settings_keys;
+        k.bind[0] = req.w & 0xFFFF; k.bind[1] = req.w >> 16;
+        k.bind[2] = req.h & 0xFFFF; k.bind[3] = req.h >> 16;
+        k.bind[4] = req.buffer & 0xFFFF; k.bind[5] = req.buffer >> 16;
+        rc = settings_keys_ok(&k);
+        if (rc == 0 && s.keys_name[0] != 0) { rc = settings_keys_save(&s.keys_name[0], &k); }
+        if (rc == 0) {
+            let a: u32 = 0;
+            while (a < WM_ACTS) { s.w.bind[a] = k.bind[a]; a = a + 1; }
+        }
+    }
+    if (rc != 0) { return rc; }
+    rep.ev.a = (s.w.bind[0] | (s.w.bind[1] << 16)) as i32;
+    rep.ev.b = (s.w.bind[2] | (s.w.bind[3] << 16)) as i32;
+    rep.ev.c = (s.w.bind[4] | (s.w.bind[5] << 16)) as i32;
     return 0;
 }
 
@@ -961,6 +1024,7 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_ON_TOP && count == 0) { rep.status = dsv_on_top(s, c, req); }
         if (req.op == DS_OP_APPEARANCE && count == 0) { rep.status = dsv_appearance(s, c, req); }
         if (req.op == DS_OP_INPUT && count == 0) { rep.status = dsv_input(s, c, req, &rep); }
+        if (req.op == DS_OP_KEYS && count == 0) { rep.status = dsv_keys(s, c, req, &rep); }
         if (req.op == DS_OP_TITLE && count == 0 && wm_owns(&s.w, c, req.win) == 1) {
             req.title[WM_TITLE_LEN - 1] = 0;
             rep.status = wm_title_set(&s.w, req.win, &req.title[0]);
@@ -1009,6 +1073,11 @@ fn dsv_settle(s: *dsv) -> void {
         // presses that came together are one: an even count is not a no-op
         s.launcher_seen = s.w.launcher_asked;
         dsv_launcher_toggle(s);
+    }
+    if (s.w.keys_reset != s.keys_seen) {
+        // the system's screen put the keys back (K): kept so, if it can be
+        s.keys_seen = s.w.keys_reset;
+        dsv_keys_save(s);
     }
     if (s.w.settings_asked != s.settings_seen) {
         // Super+, (2.8c5a1): Settings started, or brought forward

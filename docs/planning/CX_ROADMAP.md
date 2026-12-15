@@ -1912,6 +1912,20 @@ language work in `language/CX_X_PLAN.md`.
      the platform's), saved in `/Shared/Config/input.xuco`; Settings'
      Keyboard and Pointer pages (`system/CX_DISPLAY.md` §6). The x tests
      ~1285 s guest of the 1600 s deadline.
+     **c5d2 goes in two** (Aurora, 2026-12-15): **c5d2a** the system's
+     keys (the display server's Super combinations) moved from Settings,
+     **c5d2b** apps' own commands rebindable from the same page. Super
+     stays the system's whatever is bound: a system key moves only among
+     Super's combinations, so no app's key moves with it and the toolkit's
+     reserved list never depends on the user's settings.
+     **c5d2a done** (2026-12-15): the server's six Super keys a table
+     (`wm.bind`) the user moves on the Keyboard page, a button each, the
+     next combination pressed with Super captured for Settings' focused
+     window (`DS_OP_KEYS`); a set taken whole or refused whole (two
+     actions on one, a fixed key, a key no combination may end in), saved
+     in `/Shared/Config/keys.xuco`, a file the store does not take left
+     aside for the defaults; Revert and Defaults with the page; the
+     system's screen's K puts them back (`system/CX_DISPLAY.md` §6, §7).
 **Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands (**done**: `2.8c5b1-buttons.sab`); the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite (**measured, nothing cheap to cut**, 2026-12-13: 13 s guest at 150 % in `st_appearance`; the server ~20 s of CPU, each frame ~2.7 s to compose with Settings' window greyed as not answering past `WM_HANG_MS` while it draws, the window-size call 1.85 s; Settings ~8 s, its glyphs rasterised again ~3.3 s and its whole window painted ~2.9 s; hidden pages are not measured, layout ~0; the costs are compose and paint speed in general, not the scale's; **the deadline raised to 1300 s**, seen to bite at 900 s, `2.8c5b1-deadline.sab`).
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),

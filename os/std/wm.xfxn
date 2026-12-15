@@ -68,6 +68,20 @@ const WM_KEY_MOTION: u32 = 0x15;    // Super+R: reduce motion, on and off
 const WM_KEY_PIN: u32 = 0x17;       // Super+Ctrl+T (KC_T, PowerToys' key): the focused window always on top, on and off
 const WM_KEY_SETTINGS: u32 = 0x36;  // Super+, (KC_COMMA): Settings, as Windows' Super+I and macOS' Cmd+, (2.8c5a1)
 
+// The system's keys the user may move (2.8c5d2a): each action's
+// combination, its key's code in bits 0-7 and the modifiers held in 8-11,
+// Super always among them. The WM_KEY_ above are the defaults
+// (wm_binds_default; settings.xfxn's settings_keys_default, which an xtest
+// holds equal, in the same order). Super alone, Alt+Tab, Alt+F4 and the
+// fixed three stay where they are.
+const WM_ACTS: u32 = 6;
+const WM_ACT_SETTINGS: u32 = 0;
+const WM_ACT_MINIMISE: u32 = 1;
+const WM_ACT_WORKSPACE: u32 = 2;
+const WM_ACT_SEND: u32 = 3;
+const WM_ACT_MOTION: u32 = 4;
+const WM_ACT_PIN: u32 = 5;
+
 // The clipboard (roadmap goal 7): text, held by the server. Written by the
 // focused window's client, and read by it only within WM_GESTURE_MS of its
 // taking a press of a key or a button from its queue (the user's paste is
@@ -308,6 +322,14 @@ struct wm {
     settings_asked: u32, // Super+, pressed this many times (2.8c5a1)
     top_changes: u32,   // an app's always on top changed, this many times (2.8c3b): client.top_set
     super_alone: u32,   // a Super is down and nothing else was pressed since
+    // the system's keys (2.8c5d2a): WM_ACTS combinations, WM_ACT_ order; the
+    // client (+1, 0 none) that asked, its window focused, for the next
+    // combination pressed with Super (wm_keys_capture); how many times the
+    // system's screen put them back (K); that it did, while it is up
+    bind: [6]u32,
+    keys_capture: u32,
+    keys_reset: u32,
+    ts_keys: u32,
     reduce: u32,        // reduce motion, for everybody
     // keys held down, repeated by the server at the user's pace (2.8c5d1):
     // rep_delay 0 is none; the key repeating (0: none), what it typed and
@@ -891,6 +913,42 @@ fn wm_pin(w: *wm, i: u32, on: u32) -> i32 {
 
 // ---- input ----
 
+// The system's keys as they were made: WM_KEY_'s.
+fn wm_binds_default(w: *wm) -> void {
+    w.bind[WM_ACT_SETTINGS] = WM_KEY_SETTINGS | (KEYMOD_SUPER << 8);
+    w.bind[WM_ACT_MINIMISE] = WM_KEY_MINIMISE | (KEYMOD_SUPER << 8);
+    w.bind[WM_ACT_WORKSPACE] = WM_KEY_WORKSPACE | (KEYMOD_SUPER << 8);
+    w.bind[WM_ACT_SEND] = WM_KEY_SEND | (KEYMOD_SUPER << 8);
+    w.bind[WM_ACT_MOTION] = WM_KEY_MOTION | (KEYMOD_SUPER << 8);
+    w.bind[WM_ACT_PIN] = WM_KEY_PIN | ((KEYMOD_SUPER | KEYMOD_CTRL) << 8);
+}
+
+// The action (WM_ACT_) bound to code with held, or WM_ACTS for none.
+fn wm_bind_find(w: *wm, code: u32, held: u32) -> u32 {
+    let a: u32 = 0;
+    while (a < WM_ACTS) {
+        if (w.bind[a] == (code | (held << 8))) { return a; }
+        a = a + 1;
+    }
+    return WM_ACTS;
+}
+
+// Client c asks for the next combination pressed with Super (on 1), as a
+// key for its focused window instead of what it would do, or no longer
+// (on 0): 0, or E_ACCESS_DENIED for a client whose window has not the
+// focus. It is kept while another window has the focus, and goes with the
+// client: a combination goes only to a window of the client that asked, and
+// only while the user is looking at it (wm_system_key).
+fn wm_keys_capture(w: *wm, c: u32, on: u32) -> i32 {
+    if (on == 0) {
+        if (w.keys_capture == c + 1) { w.keys_capture = 0; }
+        return 0;
+    }
+    if (w.focus == WM_NONE || w.win[w.focus].client != c) { return E_ACCESS_DENIED; }
+    w.keys_capture = c + 1;
+    return 0;
+}
+
 // A key that is the system's: 1, and it is done (on a press); 0 for a client.
 fn wm_system_key(w: *wm, code: u32, mods: u32) -> u32 {
     let held: u32 = mods & KEYMOD_HELD;
@@ -916,17 +974,22 @@ fn wm_system_key(w: *wm, code: u32, mods: u32) -> u32 {
         if (press == 1) { w.reader_asked = w.reader_asked + 1; }
         return 1;
     }
-    if (held == (KEYMOD_SUPER | KEYMOD_CTRL) && code == WM_KEY_PIN) {
-        if (press == 1 && w.focus != WM_NONE) { wm_pin(w, w.focus, 1 - w.win[w.focus].pinned); }
-        return 1;
-    }
     if ((held & KEYMOD_SUPER) != 0) {
-        if (press == 0 || held != KEYMOD_SUPER) { return 1; }
-        if (code == WM_KEY_MOTION) { w.reduce = 1 - w.reduce; }
-        if (code == WM_KEY_SETTINGS) { w.settings_asked = w.settings_asked + 1; }
-        if (code == WM_KEY_WORKSPACE) { wm_workspace(w, (w.ws + 1) % WM_WORKSPACES); }
-        if (w.focus != WM_NONE && code == WM_KEY_MINIMISE) { wm_minimise(w, w.focus); }
-        if (w.focus != WM_NONE && code == WM_KEY_SEND) { wm_send(w, w.focus); }
+        if (press == 0) { return 1; }
+        if (w.keys_capture != 0 && w.focus != WM_NONE && w.win[w.focus].client + 1 == w.keys_capture) {
+            // asked for by the focused window's client (Settings, moving a
+            // key): the combination itself, once, and not what it would do
+            w.keys_capture = 0;
+            wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, 0, mods as i32);
+            return 1;
+        }
+        let a: u32 = wm_bind_find(w, code, held);
+        if (a == WM_ACT_MOTION) { w.reduce = 1 - w.reduce; }
+        if (a == WM_ACT_SETTINGS) { w.settings_asked = w.settings_asked + 1; }
+        if (a == WM_ACT_WORKSPACE) { wm_workspace(w, (w.ws + 1) % WM_WORKSPACES); }
+        if (w.focus != WM_NONE && a == WM_ACT_MINIMISE) { wm_minimise(w, w.focus); }
+        if (w.focus != WM_NONE && a == WM_ACT_SEND) { wm_send(w, w.focus); }
+        if (w.focus != WM_NONE && a == WM_ACT_PIN) { wm_pin(w, w.focus, 1 - w.win[w.focus].pinned); }
         return 1;
     }
     if ((held & ~KEYMOD_SHIFT) == KEYMOD_ALT && code == WM_KEY_NEXT) {
@@ -1293,6 +1356,7 @@ fn wm_init(w: *wm, comp: *ds_comp, desktop: *ds_surface, cursor: *ds_surface, fo
     w.px = w.sw / 2; w.py = w.sh / 2;
     sp_rest(&w.ws_pos, 0);
     wm_repeat_set(w, 500, 25);      // settings_input_default's
+    wm_binds_default(w);            // settings_keys_default's
     wm_restack(w);
     ds_damage_all(&comp.damage);
 }
@@ -1466,6 +1530,7 @@ fn wm_owns(w: *wm, c: u32, i: u32) -> u32 {
 
 // A client has gone: every window of its, and a call it had waiting.
 fn wm_client_gone(w: *wm, c: u32) -> void {
+    if (w.keys_capture == c + 1) { w.keys_capture = 0; }
     let i: u32 = 0;
     while (i < WM_WIN_MAX) {
         if (w.win[i].used == 1 && w.win[i].client == c) { wm_window_destroy(w, i); }
@@ -1568,6 +1633,8 @@ fn wm_ts_paint(w: *wm) -> void {
             }
             n = n + 1;
         }
+        if (w.ts_keys == 1) { wm_ts_row(w, 88 + 20 * 9 + 8, "The system's keys are back as they were made."); }
+        else { wm_ts_row(w, 88 + 20 * 9 + 8, "K puts the system's keys back as they were made."); }
     }
     ds_damage_all(&w.comp.damage);
 }
@@ -1613,6 +1680,7 @@ fn wm_attention(w: *wm) -> void {
     if (w.ts != WM_TS_NONE) { return; }
     wm_ts_cover(w);
     w.ts = WM_TS_SYSTEM;
+    w.ts_keys = 0;
     wm_restack(w);
     wm_ts_paint(w);
 }
@@ -1635,6 +1703,15 @@ fn wm_ts_key(w: *wm, code: u32) -> void {
         return;
     }
     if (code == KC_ESC) { wm_ts_next(w); return; }
+    if (code == KC_K) {
+        // the user's keys made so that they cannot reach what they need: as
+        // they were made, here where nothing they bound can be in the way
+        wm_binds_default(w);
+        w.keys_reset = w.keys_reset + 1;
+        w.ts_keys = 1;
+        wm_ts_paint(w);
+        return;
+    }
     if (code >= KC_1 && code <= KC_9) {
         let c: u32 = wm_ts_nth(w, code - KC_1);
         if (c != WM_NONE) { w.client[c].kill = 1; }
