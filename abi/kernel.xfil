@@ -40,7 +40,7 @@ domain kernel
 /// mismatch. Declared in versions.json as `cxex-abi` and checked against this
 /// line; bump both, and the DevKit's stamp, in the one commit that changes the
 /// contract.
-const CXK_ABI_VERSION: u32 = 44
+const CXK_ABI_VERSION: u32 = 45
 
 /// ---- syscall numbers ----
 /// lifecycle 0x00-0x0F (no capability required)
@@ -1270,7 +1270,10 @@ struct screen_info {
 /// mods, and text takes ch only with none of them held. Modifier keys come
 /// as events of their own.
 const INPUT_EVENT_KEY: u32 = 1
-/// x, y: where the pointer is now; buttons: bit 0 left, 1 right, 2 middle
+/// x, y: where the pointer is now, held to the screen; dx, dy: how far the
+/// mouse moved since the last pointer event, held to nothing, so that the
+/// display server can move its own pointer at the user's speed (2.8c5d1);
+/// buttons: bit 0 left, 1 right, 2 middle
 const INPUT_EVENT_POINTER: u32 = 2
 /// The secure attention combination, Ctrl+Alt+Del. No other field means
 /// anything. A full ring cannot lose it, it comes before any waiting event,
@@ -1282,6 +1285,8 @@ struct input_event {
     code: u32       /// KEY: KC_*
     x: i32
     y: i32
+    dx: i32         /// POINTER: the movement since the last pointer event
+    dy: i32
     buttons: u32
     mods: u32       /// KEY: KEYMOD_* | KEYEV_*
     ch: u32         /// KEY: the character, or 0

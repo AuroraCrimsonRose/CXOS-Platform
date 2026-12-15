@@ -340,6 +340,121 @@ fn settings_ui_save(name: *u8, u: *settings_ui) -> i32 {
     return settings_store("/Shared/Config", name, "xuco", &body[0]);
 }
 
+// ---- the keyboard and the pointer (roadmap 2.8c5d1) ----
+//
+// /Shared/Config/<name>.<slot>.xuco, name "input" (a test's own otherwise):
+// `repeat`, "on" or "off", whether a key held down types again;
+// `repeat_delay`, the milliseconds it is held before it does, 200 to 1000
+// in steps of 50; `repeat_rate`, how many times a second it does then, 2
+// to 40; `pointer_speed`, a percentage of the mouse's own movement, 50 to
+// 200 in steps of 25; `buttons`, "right" or "left", the hand the buttons
+// are for (left: the right button is the primary). The display server reads
+// it when it starts, repeats keys and moves its pointer so
+// (std/dserver.xfxn), and writes it when Settings' Keyboard and Pointer
+// pages change it.
+
+const SETTINGS_IN_REPEAT: u32 = 1;      // the same bits as window.xfxn's WIN_IN_ (an xtest holds them equal)
+const SETTINGS_IN_LEFT: u32 = 2;
+
+struct settings_input {
+    flags: u32,         // SETTINGS_IN_*
+    delay: u32,         // ms before a held key repeats
+    rate: u32,          // repeats a second
+    speed: u32          // the pointer's speed in quarters, 2-8 (4: as the mouse moves)
+}
+
+// The defaults: keys repeat after 500 ms, 25 times a second; the pointer as
+// the mouse moves it, for the right hand.
+fn settings_input_default(v: *settings_input) -> void {
+    v.flags = SETTINGS_IN_REPEAT;
+    v.delay = 500;
+    v.rate = 25;
+    v.speed = 4;
+}
+
+// 1 if v is one the store takes.
+fn settings_input_ok(v: *settings_input) -> u32 {
+    if ((v.flags & (0 - 1 - SETTINGS_IN_REPEAT - SETTINGS_IN_LEFT)) != 0) { return 0; }
+    if (v.delay < 200 || v.delay > 1000 || v.delay % 50 != 0) { return 0; }
+    if (v.rate < 2 || v.rate > 40) { return 0; }
+    if (v.speed < 2 || v.speed > 8) { return 0; }
+    return 1;
+}
+
+// s as a number if it is all digits, one to four of them; else 0.
+fn settings_in_num(s: *u8) -> u32 {
+    let n: u32 = strlen(s);
+    if (n == 0 || n > 4) { return 0; }
+    let v: u32 = 0;
+    let i: u32 = 0;
+    while (i < n) {
+        if (s[i] < 48 || s[i] > 57) { return 0; }
+        v = v * 10 + ((s[i] - 48) as u32);
+        i += 1;
+    }
+    return v;
+}
+
+// What domain name saved into v: each field left as it was if not saved,
+// or not one the store takes.
+fn settings_input_read(name: *u8, v: *settings_input) -> void {
+    let text: [512]u8;
+    let seq: u32 = 0;
+    let n: i32 = settings_load("/Shared/Config", name, "xuco", &text[0], sizeof text, &seq);
+    if (n <= 0) { return; }
+    let t: settings_input;
+    let s: [16]u8;
+    t.flags = v.flags; t.delay = v.delay; t.rate = v.rate; t.speed = v.speed;
+    if (settings_get_str(&text[0], n as u32, "repeat", &s[0], sizeof s) == 1) {
+        if (streq(&s[0], "on") == 1) { t.flags = t.flags | SETTINGS_IN_REPEAT; }
+        else if (streq(&s[0], "off") == 1) { t.flags = t.flags & (0 - 1 - SETTINGS_IN_REPEAT); }
+    }
+    if (settings_get_str(&text[0], n as u32, "buttons", &s[0], sizeof s) == 1) {
+        if (streq(&s[0], "left") == 1) { t.flags = t.flags | SETTINGS_IN_LEFT; }
+        else if (streq(&s[0], "right") == 1) { t.flags = t.flags & (0 - 1 - SETTINGS_IN_LEFT); }
+    }
+    if (settings_get_str(&text[0], n as u32, "repeat_delay", &s[0], sizeof s) == 1) {
+        let d: u32 = settings_in_num(&s[0]);
+        if (d >= 200 && d <= 1000 && d % 50 == 0) { t.delay = d; }
+    }
+    if (settings_get_str(&text[0], n as u32, "repeat_rate", &s[0], sizeof s) == 1) {
+        let r: u32 = settings_in_num(&s[0]);
+        if (r >= 2 && r <= 40) { t.rate = r; }
+    }
+    if (settings_get_str(&text[0], n as u32, "pointer_speed", &s[0], sizeof s) == 1) {
+        let p: u32 = settings_in_num(&s[0]);
+        if (p >= 50 && p <= 200 && p % 25 == 0) { t.speed = p / 25; }
+    }
+    v.flags = t.flags; v.delay = t.delay; v.rate = t.rate; v.speed = t.speed;
+}
+
+// v saved as domain name: 0, E_INVALID_ARGS (not settings_input_ok), or
+// the store's error.
+fn settings_input_save(name: *u8, v: *settings_input) -> i32 {
+    if (settings_input_ok(v) == 0) { return E_INVALID_ARGS; }
+    let num: [12]u8;
+    let body: [192]u8;
+    let n: u32 = 0;
+    body[0] = 0;
+    n = settings_cat(&body[0], sizeof body, n, "repeat = \"");
+    if ((v.flags & SETTINGS_IN_REPEAT) != 0) { n = settings_cat(&body[0], sizeof body, n, "on"); }
+    else { n = settings_cat(&body[0], sizeof body, n, "off"); }
+    n = settings_cat(&body[0], sizeof body, n, "\"\nrepeat_delay = \"");
+    num[u32_to_dec(&num[0], sizeof num, v.delay)] = 0;
+    n = settings_cat(&body[0], sizeof body, n, &num[0]);
+    n = settings_cat(&body[0], sizeof body, n, "\"\nrepeat_rate = \"");
+    num[u32_to_dec(&num[0], sizeof num, v.rate)] = 0;
+    n = settings_cat(&body[0], sizeof body, n, &num[0]);
+    n = settings_cat(&body[0], sizeof body, n, "\"\npointer_speed = \"");
+    num[u32_to_dec(&num[0], sizeof num, v.speed * 25)] = 0;
+    n = settings_cat(&body[0], sizeof body, n, &num[0]);
+    n = settings_cat(&body[0], sizeof body, n, "\"\nbuttons = \"");
+    if ((v.flags & SETTINGS_IN_LEFT) != 0) { n = settings_cat(&body[0], sizeof body, n, "left"); }
+    else { n = settings_cat(&body[0], sizeof body, n, "right"); }
+    n = settings_cat(&body[0], sizeof body, n, "\"");
+    return settings_store("/Shared/Config", name, "xuco", &body[0]);
+}
+
 // ---- the apps (roadmap 2.8c3b) ----
 //
 // /Shared/Config/apps.<slot>.xuco: `on_top`, the apps the user keeps

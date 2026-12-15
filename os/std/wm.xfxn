@@ -309,6 +309,15 @@ struct wm {
     top_changes: u32,   // an app's always on top changed, this many times (2.8c3b): client.top_set
     super_alone: u32,   // a Super is down and nothing else was pressed since
     reduce: u32,        // reduce motion, for everybody
+    // keys held down, repeated by the server at the user's pace (2.8c5d1):
+    // rep_delay 0 is none; the key repeating (0: none), what it typed and
+    // with what held, and when it is next due (ms, as wm.now)
+    rep_delay: u32,
+    rep_every: u32,
+    rep_code: u32,
+    rep_ch: u32,
+    rep_mods: u32,
+    rep_at: u64,
     births: u32,        // windows made, ever (wm_win.born)
     clip: [4096]u8,     // WM_CLIP_MAX
     clip_n: u32,
@@ -945,6 +954,64 @@ fn wm_key(w: *wm, code: u32, ch: u32, mods: u32) -> void {
     wm_push(w, w.win[w.focus].client, WM_EV_KEY, w.focus, code as i32, ch as i32, mods as i32);
 }
 
+// ---- keys held down (2.8c5d1) ----
+//
+// The server repeats a key held down, not the keyboard: a USB keyboard
+// repeats nothing (its reports say what is held), a PS/2 one at its own
+// pace, and either would ignore the user's. So the keyboard's own repeats
+// are dropped, and the key last pressed types again after rep_delay ms
+// and every rep_every ms from then until it is let go, another key is
+// pressed, or a modifier changes (what it types would), as Haiku's
+// input_server does (KeyboardInputDevice::_ControlThread). Modifiers and
+// the locks do not repeat. Due repeats are sent by wm_tick, one a tick at
+// most: a server that fell behind does not type a burst.
+
+// Keys repeat after delay ms, rate times a second; delay 0: they do not.
+fn wm_repeat_set(w: *wm, delay: u32, rate: u32) -> void {
+    w.rep_delay = delay;
+    w.rep_every = 1000 / ds_max(rate, 1);
+    if (delay == 0) { w.rep_code = 0; }
+}
+
+fn wm_repeats(code: u32) -> u32 {
+    if (code >= KC_LCTRL && code <= KC_RSUPER) { return 0; }
+    if (code == KC_CAPS || code == KC_NUMLOCK) { return 0; }
+    return 1;
+}
+
+// A key from the keyboard at time now (ms, as wm_tick takes it), as wm_key
+// takes it, its repeats the server's own.
+fn wm_key_in(w: *wm, code: u32, ch: u32, mods: u32, now: u64) -> void {
+    if ((mods & KEYEV_REPEAT) != 0) { return; }    // the keyboard's: the server makes its own
+    if ((mods & KEYEV_RELEASE) != 0) {
+        if (code == w.rep_code || wm_repeats(code) == 0) { w.rep_code = 0; }
+        wm_key(w, code, ch, mods);
+        return;
+    }
+    w.rep_code = 0;
+    wm_key(w, code, ch, mods);
+    if (w.rep_delay == 0 || wm_repeats(code) == 0) { return; }
+    w.rep_code = code;
+    w.rep_ch = ch;
+    w.rep_mods = mods;
+    w.rep_at = now + (w.rep_delay as u64);
+}
+
+// How long until a repeat is due (ms), or 0xFFFFFFFF with none held.
+fn wm_repeat_due(w: *wm, now: u64) -> u32 {
+    if (w.rep_code == 0) { return 0xFFFFFFFF; }
+    if (w.rep_at <= now) { return 0; }
+    return (w.rep_at - now) as u32;
+}
+
+// wm_tick's: the key held types again if it is due.
+fn wm_repeat_tick(w: *wm, now: u64) -> void {
+    if (w.rep_code == 0 || now < w.rep_at) { return; }
+    wm_key(w, w.rep_code, w.rep_ch, w.rep_mods | KEYEV_REPEAT);
+    w.rep_at = w.rep_at + (w.rep_every as u64);
+    if (w.rep_at <= now) { w.rep_at = now + (w.rep_every as u64); }
+}
+
 // For tests and the virtual screen: a press of the key that types ch on a US
 // keyboard (a letter, a digit, Enter as 13, Esc as 27), with these mods.
 fn wm_press(w: *wm, ch: u32, mods: u32) -> void {
@@ -1225,6 +1292,7 @@ fn wm_init(w: *wm, comp: *ds_comp, desktop: *ds_surface, cursor: *ds_surface, fo
     w.focus = WM_NONE; w.capture = WM_NONE; w.drag = WM_NONE; w.sizing = WM_NONE;
     w.px = w.sw / 2; w.py = w.sh / 2;
     sp_rest(&w.ws_pos, 0);
+    wm_repeat_set(w, 500, 25);      // settings_input_default's
     wm_restack(w);
     ds_damage_all(&comp.damage);
 }
@@ -1816,6 +1884,7 @@ fn wm_tick(w: *wm, now: u64) -> void {
     let ms: u64 = 0;
     if (now > w.now) { ms = now - w.now; }
     w.now = now;
+    wm_repeat_tick(w, now);
     if (ms > (SP_MS_MAX as u64)) { ms = SP_MS_MAX as u64; }
     wm_animate(w, ms as u32);
     // counted from the first tick it was up for, so that a screen raised

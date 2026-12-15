@@ -89,7 +89,7 @@ int input_post_key(uint32_t code, uint32_t mods, uint32_t ch) {
     return k != 0;
 }
 
-void input_post_pointer(int32_t x, int32_t y, uint32_t buttons) {
+void input_post_pointer(int32_t x, int32_t y, int32_t dx, int32_t dy, uint32_t buttons) {
     uint32_t f = kwait_lock();
     struct kinput *k = holder;
     if (k) {
@@ -97,10 +97,16 @@ void input_post_pointer(int32_t x, int32_t y, uint32_t buttons) {
         e.kind = INPUT_EVENT_POINTER;
         e.x = x;
         e.y = y;
+        e.dx = dx;
+        e.dy = dy;
         e.buttons = buttons;
         struct input_event *last = k->count
             ? &k->ring[(k->head + k->count - 1) % INPUT_RING] : 0;
-        if (last && last->kind == INPUT_EVENT_POINTER && last->buttons == buttons) *last = e;
+        if (last && last->kind == INPUT_EVENT_POINTER && last->buttons == buttons) {
+            e.dx += last->dx;
+            e.dy += last->dy;
+            *last = e;
+        }
         else ring_push(k, &e);
     }
     kwait_unlock(f);

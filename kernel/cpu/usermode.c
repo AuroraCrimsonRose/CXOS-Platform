@@ -7118,8 +7118,9 @@ int usermode_input_handle_test(void) {
     }
     /* 7: the signal goes with the last event */
     step = 7; if (ih_ready(h) != E_TIMED_OUT || ih_events(h, 8) != 0) goto done;
-    /* 8: movements with the same buttons are one event, where it ended up;
-       a change of buttons is another */
+    /* 8: movements with the same buttons are one event, where it ended up
+       and the whole way it moved (2.8c5d1); a change of buttons is another,
+       its own way from there */
     int32_t x0 = mouse_x();
     mouse_inject(2, 0, 0);
     mouse_inject(3, 0, 0);
@@ -7127,7 +7128,9 @@ int usermode_input_handle_test(void) {
     int32_t x1 = mouse_x();
     step = 8; if (x1 == x0 || ih_events(h, 8) != 2
                   || ev[0].kind != INPUT_EVENT_POINTER || ev[0].x != x1 || ev[0].buttons != 0
-                  || ev[1].kind != INPUT_EVENT_POINTER || ev[1].x != x1 || ev[1].buttons != 1) goto done;
+                  || ev[0].dx != 5 || ev[0].dy != 0
+                  || ev[1].kind != INPUT_EVENT_POINTER || ev[1].x != x1 || ev[1].buttons != 1
+                  || ev[1].dx != 0 || ev[1].dy != 0) goto done;
     mouse_inject(0, 0, 0);
     if (ih_events(h, 8) != 1) goto done;
     /* 9: refusals, with nothing taken */

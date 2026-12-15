@@ -857,8 +857,12 @@ operations leave it.
   `INPUT_EVENT_KEY` is a press or a release: `code` a USB HID usage
   (`KC_*`), `ch` the code point it types under the kernel's US layout or 0,
   `mods` the `KEYMOD_*` held and locked with `KEYEV_RELEASE` or
-  `KEYEV_REPEAT`. `input_event` is `{kind, code, x, y, buttons, mods, ch,
-  reserved}`, 32 bytes. Ctrl+Alt+Delete is the attention and no event.
+  `KEYEV_REPEAT`. `input_event` is `{kind, code, x, y, dx, dy, buttons,
+  mods, ch, reserved}`, 40 bytes since ABI 45 (2.8c5d1): a pointer event's
+  `dx`, `dy` are the mouse's movement since the last one, held to nothing
+  and summed when unread events are merged, so that the display server
+  moves its own pointer at the user's speed; `x`, `y` stay the kernel's
+  position, held to the screen. Ctrl+Alt+Delete is the attention and no event.
   With the handle not held, presses still reach `SYS_INPUT_READ` as one
   byte each, as before (the console's codes). Why, and what Serenity does:
   `system/CX_TOOLKIT.md` §7.

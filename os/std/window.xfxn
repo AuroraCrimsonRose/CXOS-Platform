@@ -68,6 +68,7 @@ const DS_OP_ON_TOP: u32 = 17;      // win: its own; flags: 1 on, 0 off; a platfo
 const DS_OP_TITLE: u32 = 18;       // win: its own; title: the new one (2.8c5a1) -> status: 0 or an error
 const DS_OP_OPENED: u32 = 19;      // after WM_EV_OPEN: the command asked of this running app (2.8c5a1) -> status: its length, 0 none; text: it
 const DS_OP_APPEARANCE: u32 = 20;  // w: the scale in quarters (4-16); flags: WIN_LOOK_* (win_look_ok); a platform-signed app's alone (Settings, 2.8c5b1) -> status: 0 or an error
+const DS_OP_INPUT: u32 = 21;       // flags: 1 to change it, 0 to ask; w: WIN_IN_*; h: the repeat's delay (ms); buffer: its rate (a second); layer: the pointer's speed (quarters); changing it a platform-signed app's alone (Settings, 2.8c5d1) -> status: 0 or an error; ev.a, b, c, win: what the server has, as w, h, buffer, layer
 
 // The window list the taskbar is shown (2.8c2b): the ordinary windows on
 // the screen's workspace, the launcher's left out, oldest first. A window
@@ -275,6 +276,46 @@ fn win_appearance(w: *win, scale: u32, look: u32) -> i32 {
     req.w = scale;
     req.flags = look;
     return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+}
+
+// ---- the keyboard and the pointer (2.8c5d1) ----
+// As the display server repeats keys and moves its pointer for everybody:
+// keys held down repeat (WIN_IN_REPEAT) after delay ms, rate times a
+// second; the pointer moves speed quarters of the way the mouse does, and
+// for the left hand (WIN_IN_LEFT) the buttons are swapped. The bits are
+// settings.xfxn's SETTINGS_IN_ (an xtest holds them equal).
+const WIN_IN_REPEAT: u32 = 1;
+const WIN_IN_LEFT: u32 = 2;
+
+struct win_input {
+    flags: u32,         // WIN_IN_*
+    delay: u32,         // ms, 200-1000 in steps of 50
+    rate: u32,          // 2-40
+    speed: u32          // quarters, 2-8
+}
+
+// v asked of the server (set 1), or only what it has (set 0): 0 or an error
+// (E_ACCESS_DENIED for a client not platform-signed asking to change it,
+// E_INVALID_ARGS for one the store does not take, or the error saving
+// it, which changes nothing). Either way, on 0 v is what the server has.
+fn win_input_ask(w: *win, set: u32, v: *win_input) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    memzero((&rep) as *u8, sizeof rep);
+    req.op = DS_OP_INPUT;
+    req.flags = set;
+    req.w = v.flags;
+    req.h = v.delay;
+    req.buffer = v.rate;
+    req.layer = v.speed;
+    let rc: i32 = win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+    if (rc != 0) { return rc; }
+    v.flags = rep.ev.a as u32;
+    v.delay = rep.ev.b as u32;
+    v.rate = rep.ev.c as u32;
+    v.speed = rep.ev.win;
+    return 0;
 }
 
 // The window list (2.8c2b) into memory the caller made (at least sizeof

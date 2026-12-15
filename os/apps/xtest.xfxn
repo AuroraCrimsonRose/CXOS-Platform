@@ -5327,6 +5327,209 @@ fn sa_drawn(px: u32, old: u32) -> u32 {
     return why;
 }
 
+// ---- the keyboard and the pointer (2.8c5d1) ----
+
+// 9110: a key held down repeats at the user's pace, the server's, never
+// the keyboard's: once after the delay, then every 1000 / rate ms, one a
+// tick however late the tick, the next a whole interval on; the keyboard's own repeats dropped; let go,
+// or another key pressed, it stops; a modifier stops it and never repeats
+// itself; with a delay of 0 nothing does.
+fn w_repeat(arg: u64) -> i32 {
+    if (wx_up() != 0) { return 9110; }
+    let a: u32; let b: u32; let ca: u32; let cb: u32;
+    if (wx_two(&a, &b, &ca, &cb) != 0) { return 9110; }
+    wx_clear(ca); wx_clear(cb);
+    let ev: wm_event;
+    let more: wm_event;
+    let rc: i32 = 0;
+    wm_repeat_set(&wx.w, 300, 20);      // every 50 ms
+    wm_tick(&wx.w, 1000);
+    wm_key_in(&wx.w, KC_A, 97, 0, 1000);
+    wx_next(cb, &ev);
+    if (ev.kind != WM_EV_KEY || ev.a != (KC_A as i32) || ev.b != 97 || ev.c != 0) { rc = 9111; }
+    // the keyboard's own repeat, dropped; nothing before the delay
+    wm_key_in(&wx.w, KC_A, 97, KEYEV_REPEAT, 1100);
+    wm_tick(&wx.w, 1299);
+    wx_next(cb, &ev);
+    if (rc == 0 && ev.kind != 0) { rc = 9112; }
+    wm_tick(&wx.w, 1300);
+    wx_next(cb, &ev);
+    if (rc == 0 && (ev.kind != WM_EV_KEY || ev.a != (KC_A as i32) || ev.b != 97 || ev.c != (KEYEV_REPEAT as i32))) { rc = 9113; }
+    wm_tick(&wx.w, 1349);
+    wx_next(cb, &ev);
+    if (rc == 0 && ev.kind != 0) { rc = 9114; }
+    wm_tick(&wx.w, 1350);
+    wx_next(cb, &ev);
+    if (rc == 0 && (ev.kind != WM_EV_KEY || ev.c != (KEYEV_REPEAT as i32))) { rc = 9114; }
+    // a tick late: one, not the burst it missed
+    wm_tick(&wx.w, 5000);
+    wx_next(cb, &ev);
+    wx_next(cb, &more);
+    if (rc == 0 && (ev.kind != WM_EV_KEY || more.kind != 0)) { rc = 9115; }
+    // and the next a whole interval after it, not at the next tick
+    wm_tick(&wx.w, 5049);
+    wx_next(cb, &ev);
+    if (rc == 0 && ev.kind != 0) { rc = 9146; }
+    wm_tick(&wx.w, 5050);
+    wx_next(cb, &ev);
+    if (rc == 0 && ev.kind != WM_EV_KEY) { rc = 9146; }
+    // let go: no more
+    wm_key_in(&wx.w, KC_A, 0, KEYEV_RELEASE, 5010);
+    wx_clear(cb);
+    wm_tick(&wx.w, 9000);
+    wx_next(cb, &ev);
+    if (rc == 0 && ev.kind != 0) { rc = 9116; }
+    // B pressed with A held: B repeats, A no longer
+    wm_key_in(&wx.w, KC_A, 97, 0, 9000);
+    wm_key_in(&wx.w, KC_B, 98, 0, 9100);
+    wx_clear(cb);
+    wm_tick(&wx.w, 9400);
+    wx_next(cb, &ev);
+    wx_next(cb, &more);
+    if (rc == 0 && (ev.kind != WM_EV_KEY || ev.a != (KC_B as i32) || more.kind != 0)) { rc = 9117; }
+    // Shift pressed: B stops, and Shift itself never repeats
+    wm_key_in(&wx.w, KC_LSHIFT, 0, KEYMOD_SHIFT, 9410);
+    wx_clear(cb);
+    wm_tick(&wx.w, 12000);
+    wx_next(cb, &ev);
+    if (rc == 0 && ev.kind != 0) { rc = 9118; }
+    wm_key_in(&wx.w, KC_LSHIFT, 0, KEYEV_RELEASE, 12000);
+    // a delay of 0: keys do not repeat
+    wm_repeat_set(&wx.w, 0, 20);
+    wm_key_in(&wx.w, KC_C, 99, 0, 12000);
+    wx_clear(cb);
+    wm_tick(&wx.w, 20000);
+    wx_next(cb, &ev);
+    if (rc == 0 && ev.kind != 0) { rc = 9119; }
+    wx_down();
+    return rc;
+}
+
+// 9120: the server moves its pointer by the mouse's movement at the user's
+// speed, none of the way lost to rounding, either way, held to the screen;
+// left-handed, the first two buttons are swapped and the rest kept. The
+// defaults are settings_input_default's.
+fn st_pointer_speed(arg: u64) -> i32 {
+    if (st_up() != 0) { return 9120; }
+    let rc: i32 = 0;
+    if (wx.inp.speed != 4 || wx.inp.flags != SETTINGS_IN_REPEAT || wx.inp.delay != 500 || wx.inp.rate != 25
+        || wx.w.rep_delay != 500 || wx.w.rep_every != 40) { rc = 9121; }
+    let x0: u32 = wx.w.px;
+    let y0: u32 = wx.w.py;
+    dsv_pointer_in(&wx, 10, 0 - 7, 0);
+    if (rc == 0 && (wx.w.px != x0 + 10 || wx.w.py != y0 - 7)) { rc = 9122; }
+    // half speed: 3 and 3 again go 1 and 2
+    wx.inp.speed = 2;
+    dsv_pointer_in(&wx, 3, 0, 0);
+    let x1: u32 = wx.w.px;
+    dsv_pointer_in(&wx, 3, 0, 0);
+    if (rc == 0 && (x1 != x0 + 11 || wx.w.px != x0 + 13)) { rc = 9123; }
+    // and back the same way
+    dsv_pointer_in(&wx, 0 - 3, 0, 0);
+    dsv_pointer_in(&wx, 0 - 3, 0, 0);
+    if (rc == 0 && wx.w.px != x0 + 10) { rc = 9124; }
+    wx.inp.speed = 8;
+    dsv_pointer_in(&wx, 5, 0, 0);
+    if (rc == 0 && wx.w.px != x0 + 20) { rc = 9125; }
+    dsv_pointer_in(&wx, 5000, 5000, 0);
+    if (rc == 0 && (wx.w.px != 639 || wx.w.py != 479)) { rc = 9126; }
+    wx.inp.flags = wx.inp.flags | SETTINGS_IN_LEFT;
+    dsv_pointer_in(&wx, 0, 0, 2);
+    if (rc == 0 && wx.w.buttons != 1) { rc = 9127; }
+    dsv_pointer_in(&wx, 0, 0, 5);
+    if (rc == 0 && wx.w.buttons != 6) { rc = 9128; }
+    dsv_pointer_in(&wx, 0, 0, 0);
+    wx_down();
+    return rc;
+}
+
+// Turn the loop until the server's input settings are flags, rate and
+// speed: 1, or 0 if they never were.
+fn si_until(flags: u32, rate: u32, speed: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (wx.inp.flags == flags && wx.inp.rate == rate && wx.inp.speed == speed) { return 1; }
+    }
+    return 0;
+}
+
+// 9130: Settings' Keyboard and Pointer pages change how the server repeats
+// keys and moves the pointer, at once and kept: options as the launcher
+// runs them, and Pointer's Revert pressed, which puts back its own part
+// alone. DS_OP_INPUT says what the server has to anybody; a change from a
+// client that is not the platform's is refused, and one the store would
+// not take, from any, changes nothing.
+fn st_input(arg: u64) -> i32 {
+    if (WIN_IN_REPEAT != SETTINGS_IN_REPEAT || WIN_IN_LEFT != SETTINGS_IN_LEFT) { return 9130; }
+    if (st_up() != 0) { return 9130; }
+    dsv_ui_load(&wx);
+    dsv_input_domain(&wx, "intest");
+    let rc: i32 = 0;
+    let v: settings_input;
+    if (st_open("page.keyboard", "Keyboard - Settings") == 0) { rc = 9131; }
+    // repeat off, as the launcher runs it: the window manager's too, and saved
+    if (rc == 0 && dsv_open(&wx, "settings", dsv_settings(), "keyboard.repeat") != 0) { rc = 9132; }
+    if (rc == 0 && (si_until(0, 25, 4) == 0 || wx.w.rep_delay != 0)) { rc = 9133; }
+    settings_input_default(&v);
+    settings_input_read("intest", &v);
+    if (rc == 0 && (v.flags != 0 || v.rate != 25 || v.speed != 4)) { rc = 9134; }
+    // faster: from 25 a second to 40
+    if (rc == 0) { st_settle(); }
+    if (rc == 0 && dsv_open(&wx, "settings", dsv_settings(), "keyboard.faster") != 0) { rc = 9135; }
+    if (rc == 0 && si_until(0, 40, 4) == 0) { rc = 9135; }
+    // the pointer faster, 100 % to 150 %, and left-handed, on its own page
+    if (rc == 0) { st_settle(); }
+    if (rc == 0 && dsv_open(&wx, "settings", dsv_settings(), "pointer.faster") != 0) { rc = 9136; }
+    if (rc == 0 && (si_until(0, 40, 6) == 0 || lw_until("Pointer - Settings", 1) == 0)) { rc = 9136; }
+    if (rc == 0) { st_settle(); }
+    if (rc == 0 && dsv_open(&wx, "settings", dsv_settings(), "pointer.left-handed") != 0) { rc = 9137; }
+    if (rc == 0 && si_until(SETTINGS_IN_LEFT, 40, 6) == 0) { rc = 9137; }
+    settings_input_default(&v);
+    settings_input_read("intest", &v);
+    if (rc == 0 && (v.flags != SETTINGS_IN_LEFT || v.rate != 40 || v.speed != 6 || v.delay != 500)) { rc = 9138; }
+    // Revert, pressed: past the five speeds and Left-handed. The pointer as
+    // Settings found it; the keyboard as it is now
+    if (rc == 0) {
+        st_settle();
+        let t: u32 = 0;
+        while (t < 7) {
+            sa_key(KC_TAB, 9);
+            t = t + 1;
+        }
+        sa_key(KC_SPACE, 32);
+        if (si_until(0, 40, 4) == 0) { rc = 9139; }
+    }
+    // anybody may ask; only the platform may change it, and only to what
+    // the store takes
+    let c: u32 = wm_client_new(&wx.w);
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    memzero((&rep) as *u8, sizeof rep);
+    req.op = DS_OP_INPUT;
+    if (rc == 0 && (dsv_input(&wx, c, &req, &rep) != 0 || rep.ev.a != 0 || rep.ev.b != 500 || rep.ev.c != 40 || rep.ev.win != 4)) { rc = 9140; }
+    req.flags = 1;
+    req.w = WIN_IN_REPEAT;
+    req.h = 500;
+    req.buffer = 25;
+    req.layer = 4;
+    if (rc == 0 && (dsv_input(&wx, c, &req, &rep) != E_ACCESS_DENIED || wx.inp.flags != 0 || wx.inp.rate != 40)) { rc = 9141; }
+    wx.w.client[c].trust = PROC_TRUST_PLATFORM;
+    req.h = 520;            // not a step of 50
+    if (rc == 0 && (dsv_input(&wx, c, &req, &rep) != E_INVALID_ARGS || wx.inp.rate != 40)) { rc = 9142; }
+    req.h = 500;
+    req.layer = 9;          // past 200 %
+    if (rc == 0 && (dsv_input(&wx, c, &req, &rep) != E_INVALID_ARGS || wx.inp.speed != 4)) { rc = 9143; }
+    req.layer = 4;
+    req.w = 4;              // a bit there is none of
+    if (rc == 0 && (dsv_input(&wx, c, &req, &rep) != E_INVALID_ARGS || wx.inp.flags != 0)) { rc = 9144; }
+    req.w = WIN_IN_REPEAT;
+    if (rc == 0 && (dsv_input(&wx, c, &req, &rep) != 0 || wx.inp.flags != WIN_IN_REPEAT || wx.w.rep_every != 40 || rep.ev.a != (WIN_IN_REPEAT as i32))) { rc = 9145; }
+    wx_down();
+    return rc;
+}
+
 // 9070: Settings' Appearance, the whole way, from 125 %: its options, run
 // as the launcher runs them, change the server's look, saved; Settings is
 // told as every client is, and draws itself dark, then in high contrast;
@@ -5789,6 +5992,7 @@ fn all() -> void {
     test_run("windows: the stack, a press raises",     w_stack,                    30000);
     test_run("windows: keys to the focused one only",  w_keys,                     30000);
     test_run("windows: the system's keys are nobody else's", w_system_keys,           30000);
+    test_run("windows: a key held repeats at the user's pace", w_repeat,            30000);
     test_run("windows: system keys no app can bind",   w_keys_agree,               60000);
     test_run("windows: the clipboard needs a press",   w_clipboard,                30000);
     test_run("windows: the pointer, held by a press",  w_pointer,                  30000);
@@ -5884,6 +6088,8 @@ fn all() -> void {
     test_run("settings: Display, a mode's trial kept", st_display,                   300000);
     test_run("settings: About, the system and its licences", st_about,             300000);
     test_run("settings: Appearance, the whole way", st_appearance,                 600000);
+    test_run("display: the pointer at the user's speed, hand", st_pointer_speed,   30000);
+    test_run("settings: Keyboard and Pointer, kept", st_input,                     300000);
     test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);
     test_run("taskbar: the window list and activation", tb_list,                    30000);
     test_run("look: the server's, saved and told", lk_server,                       30000);

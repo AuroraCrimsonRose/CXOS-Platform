@@ -14,7 +14,7 @@ expect = x tests: the runner ran cleanly @ step 2
 # not narrowed, as 2.8ap4b-deadlines.sab's runner-deadline-short
 edit = kernel/ktest_loader.c
 <<<
-    uint64_t deadline = timer_now_ns() + 1300000 * TIMER_NS_PER_TICK;
+    uint64_t deadline = timer_now_ns() + 1600000 * TIMER_NS_PER_TICK;
 ===
     uint64_t deadline = timer_now_ns() + 900000 * TIMER_NS_PER_TICK;
 >>>

@@ -1899,6 +1899,19 @@ language work in `language/CX_X_PLAN.md`.
      Settings on `page.display` with Keep focused, Enter keeping it; the
      kernel logs each store and keep; `cxk verify-bootmode` four boots, the
      first kept by Enter over QMP (`system/CX_DISPLAY.md` §8).
+     **c5d goes in three** (Aurora, 2026-12-15): **c5d1** key repeat (the
+     server's, at the user's delay and rate, PS/2 and USB alike) and the
+     Pointer page; **c5d2** the keybinds, rebindable, clashes refused, a
+     reset; **c5d3** keyboard layouts as data files the kernel loads, and
+     a second layout. With it, the x runner's deadline raised to 1600 s
+     for c5d to c5f.
+     **c5d1 done** (2026-12-15): the display server repeats keys itself
+     (the keyboard's repeats dropped) and moves its pointer by the mouse's
+     movement (`input_event.dx`, `dy`, ABI 45) at 50 to 200 %, left-handed
+     swapping the buttons; `DS_OP_INPUT` (asking anybody's, changing it
+     the platform's), saved in `/Shared/Config/input.xuco`; Settings'
+     Keyboard and Pointer pages (`system/CX_DISPLAY.md` §6). The x tests
+     ~1285 s guest of the 1600 s deadline.
 **Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands (**done**: `2.8c5b1-buttons.sab`); the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite (**measured, nothing cheap to cut**, 2026-12-13: 13 s guest at 150 % in `st_appearance`; the server ~20 s of CPU, each frame ~2.7 s to compose with Settings' window greyed as not answering past `WM_HANG_MS` while it draws, the window-size call 1.85 s; Settings ~8 s, its glyphs rasterised again ~3.3 s and its whole window painted ~2.9 s; hidden pages are not measured, layout ~0; the costs are compose and paint speed in general, not the scale's; **the deadline raised to 1300 s**, seen to bite at 900 s, `2.8c5b1-deadline.sab`).
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),

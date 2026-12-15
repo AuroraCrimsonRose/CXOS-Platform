@@ -1,5 +1,5 @@
 # Step 2.8a′4b, the deadlines brought back down after the speed-ups: the
-# x-test runner's 1000 s (kernel/ktest_loader.c; 1300 s since 2.8c5b1-c) and the gallery's 300 s
+# x-test runner's 1000 s (kernel/ktest_loader.c; 1300 s since 2.8c5b1-c, 1600 s since 2.8c5d1) and the gallery's 300 s
 # (os/apps/xtest.xfxn). Each sabotage sets one below what it bounds, so the
 # limit is seen to be enforced. Format: docs/devkit/CX_CXK_PLAN.md,
 # "cxk test sabotage".
@@ -27,7 +27,7 @@ expect = x tests: the runner ran cleanly @ step 2
 # base not the thread's block) in 2 of 3 runs, 2026-12-09, open bug
 edit = kernel/ktest_loader.c
 <<<
-    uint64_t deadline = timer_now_ns() + 1300000 * TIMER_NS_PER_TICK;
+    uint64_t deadline = timer_now_ns() + 1600000 * TIMER_NS_PER_TICK;
 ===
     uint64_t deadline = timer_now_ns() + 300000 * TIMER_NS_PER_TICK;
 >>>

@@ -17,11 +17,12 @@
 // the server runs it once (dsv_open). An option changed is one command run;
 // a keybind, the launcher and a script can run it as well (roadmap 2.8a2).
 //
-// The pages so far: Appearance (c5b), Display (c5c2), and About and
-// Security, both read-only (c5a). Each has
+// The pages so far: Appearance (c5b), Display (c5c2), Keyboard and Pointer
+// (c5d1), and About and Security, both read-only (c5a). Each has
 // Copy (the toolkit's copy, Ctrl+C anywhere but a field): the page's text
-// onto the clipboard, a line a label or a row. Keyboard, Pointer, Language
-// and input, Time and date and Apps join with their steps (c5d to c5f).
+// onto the clipboard, a line a label or a row. The keybinds and a second
+// layout join Keyboard in c5d2 and c5d3; Language and input, Time and date
+// and Apps come with their steps (c5e, c5f).
 //
 // `settings --commands` ends at once, its exit code how many commands it
 // adds to the toolkit's own (copy, paste and the rest): xtest holds that
@@ -34,18 +35,20 @@ import "licences.xfxn";
 import "fmt.xfxn";
 import "bootmode.xfxn";
 
-const SG_PAGES: u32 = 4;
+const SG_PAGES: u32 = 6;
 const SG_P_APPEARANCE: u32 = 0;     // the pages, in the sidebar's order
 const SG_P_DISPLAY: u32 = 1;
-const SG_P_ABOUT: u32 = 2;
-const SG_P_SECURITY: u32 = 3;
+const SG_P_KEYBOARD: u32 = 2;
+const SG_P_POINTER: u32 = 3;
+const SG_P_ABOUT: u32 = 4;
+const SG_P_SECURITY: u32 = 5;
 
 global sg_ui: tk_ui;
 global sg_win: tk_win;
 global sg_side: u32;            // the sidebar, a list
-global sg_item: [4]u32;         // SG_PAGES: its rows
-global sg_page: [4]u32;         // SG_PAGES: the pages, in a stack
-global sg_cmd: [4]u32;          // SG_PAGES: each page's command
+global sg_item: [6]u32;         // SG_PAGES: its rows
+global sg_page: [6]u32;         // SG_PAGES: the pages, in a stack
+global sg_cmd: [6]u32;          // SG_PAGES: each page's command
 global sg_cur: u32;             // the page shown
 
 // The pages: each one's command, its sidebar text's key, its heading's and
@@ -53,18 +56,24 @@ global sg_cur: u32;             // the page shown
 fn sg_page_cmd(k: u32) -> *u8 {
     if (k == SG_P_APPEARANCE) { return "page.appearance"; }
     if (k == SG_P_DISPLAY) { return "page.display"; }
+    if (k == SG_P_KEYBOARD) { return "page.keyboard"; }
+    if (k == SG_P_POINTER) { return "page.pointer"; }
     if (k == SG_P_ABOUT) { return "page.about"; }
     return "page.security";
 }
 fn sg_page_key(k: u32) -> *u8 {
     if (k == SG_P_APPEARANCE) { return "settings-appearance"; }
     if (k == SG_P_DISPLAY) { return "settings-display"; }
+    if (k == SG_P_KEYBOARD) { return "settings-keyboard"; }
+    if (k == SG_P_POINTER) { return "settings-pointer"; }
     if (k == SG_P_ABOUT) { return "settings-about"; }
     return "settings-security";
 }
 fn sg_page_line(k: u32) -> *u8 {
     if (k == SG_P_APPEARANCE) { return "settings-appearance-line"; }
     if (k == SG_P_DISPLAY) { return "settings-display-line"; }
+    if (k == SG_P_KEYBOARD) { return "settings-keyboard-line"; }
+    if (k == SG_P_POINTER) { return "settings-pointer-line"; }
     if (k == SG_P_ABOUT) { return "settings-about-line"; }
     return "settings-security-line";
 }
@@ -103,6 +112,7 @@ fn sg_run(name: *u8) -> u32 {
     }
     if (streq(name, "about.copy-info") == 1) { sg_copy_info(); return 1; }
     if (sg_option(name) == 1) { return 1; }
+    if (sg_in_option(name) == 1) { return 1; }
     return 0;
 }
 
@@ -146,6 +156,8 @@ fn sg_build() -> u32 {
         tk_set_flags(&sg_ui, line, TK_F_MUTED, 0);
         if (k == SG_P_APPEARANCE && sg_appearance(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_DISPLAY && sg_display(sg_page[k]) != 0) { return 1; }
+        if (k == SG_P_KEYBOARD && sg_keyboard(sg_page[k]) != 0) { return 1; }
+        if (k == SG_P_POINTER && sg_pointer(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_ABOUT && sg_about(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_SECURITY && sg_security(sg_page[k]) != 0) { return 1; }
         let copy: u32 = tk_add_key(&sg_ui, sg_page[k], TK_BUTTON, "settings-copy");
@@ -344,6 +356,294 @@ fn sg_look_change(id: u32, v: i32) -> void {
         let l: u32 = sg_look & (0 - 1 - WIN_LOOK_CONTRAST);
         if (v != 0) { l = l | WIN_LOOK_CONTRAST; }
         sg_ask(sg_q, l);
+    }
+}
+
+// ---- Keyboard and Pointer (c5d1): keys held down, and the pointer ----
+//
+// As the look is, these are the display server's: it repeats keys and
+// moves the pointer for every program, and Settings asks it for a change
+// (win_input_ask), which it saves and applies at once; the controls then
+// show what it says. Revert goes back to what Settings found when its
+// window opened, Defaults to settings_input_default's; both are buttons
+// only, as Appearance's are, each on its own page and undoing that page's
+// part alone. Before the window opens there is no server to ask: an option
+// run then waits for it (sg_pending), as Appearance's does.
+
+const SG_DELAYS: u32 = 4;       // the repeat's delays, ms
+const SG_RATES: u32 = 4;        // its rates, a second
+const SG_SPEEDS: u32 = 5;       // the pointer's speeds, quarters
+global sg_rep: u32;             // Keyboard: the switch, the radios, the field to try it in
+global sg_delay_r: [4]u32;      // SG_DELAYS
+global sg_rate_r: [4]u32;       // SG_RATES
+global sg_try: u32;
+global sg_kb_revert: u32;
+global sg_kb_defaults: u32;
+global sg_speed_r: [5]u32;      // SG_SPEEDS; Pointer
+global sg_left: u32;
+global sg_pt_revert: u32;
+global sg_pt_defaults: u32;
+global sg_in: win_input;        // as the server last said it
+global sg_was_in: win_input;    // as Settings found it, for Revert
+global sg_in_known: u32;        // the server has said
+
+// settings_input_default's, as WIN_IN_ (an xtest holds them equal).
+fn sg_in_default(v: *win_input) -> void {
+    v.flags = WIN_IN_REPEAT;
+    v.delay = 500;
+    v.rate = 25;
+    v.speed = 4;
+}
+
+fn sg_in_copy(dst: *win_input, src: *win_input) -> void {
+    dst.flags = src.flags; dst.delay = src.delay; dst.rate = src.rate; dst.speed = src.speed;
+}
+
+fn sg_delay_ms(k: u32) -> u32 { return 250 * (k + 1); }
+fn sg_rate_of(k: u32) -> u32 {
+    if (k == 0) { return 10; }
+    if (k == 1) { return 15; }
+    if (k == 2) { return 25; }
+    return 40;
+}
+fn sg_speed_of(k: u32) -> u32 {
+    if (k == 0) { return 2; }
+    if (k == 1) { return 3; }
+    if (k == 2) { return 4; }
+    if (k == 3) { return 6; }
+    return 8;
+}
+fn sg_delay_key(k: u32) -> *u8 {
+    if (k == 0) { return "settings-keyboard-delay-short"; }
+    if (k == 1) { return "settings-keyboard-delay-medium"; }
+    if (k == 2) { return "settings-keyboard-delay-long"; }
+    return "settings-keyboard-delay-longest";
+}
+fn sg_rate_key(k: u32) -> *u8 {
+    if (k == 0) { return "settings-keyboard-rate-slow"; }
+    if (k == 1) { return "settings-keyboard-rate-medium"; }
+    if (k == 2) { return "settings-keyboard-rate-fast"; }
+    return "settings-keyboard-rate-fastest";
+}
+fn sg_speed_key(k: u32) -> *u8 {
+    if (k == 0) { return "settings-pointer-50"; }
+    if (k == 1) { return "settings-pointer-75"; }
+    if (k == 2) { return "settings-pointer-100"; }
+    if (k == 3) { return "settings-pointer-150"; }
+    return "settings-pointer-200";
+}
+
+// A row of n radios in group g under parent, their ids into ids: 0, or 1
+// if one could not be made.
+fn sg_radios(parent: u32, n: u32, g: u32, ids: *u32, kind: u32) -> u32 {
+    let row: u32 = tk_add(&sg_ui, parent, TK_ROW, 0 as *u8);
+    if (row == 0) { return 1; }
+    tk_set_spacing(&sg_ui, row, 4, 0);
+    let k: u32 = 0;
+    while (k < n) {
+        let key: *u8 = sg_speed_key(k);
+        if (kind == 0) { key = sg_delay_key(k); }
+        if (kind == 1) { key = sg_rate_key(k); }
+        ids[k] = tk_add_key(&sg_ui, row, TK_RADIO, key);
+        if (ids[k] == 0) { return 1; }
+        tk_set_group(&sg_ui, ids[k], g);
+        k = k + 1;
+    }
+    return 0;
+}
+
+// Revert and Defaults, in a row under page: 0, or 1.
+fn sg_two_buttons(page: u32, revert: *u32, defaults: *u32) -> u32 {
+    let btns: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (btns == 0) { return 1; }
+    tk_set_spacing(&sg_ui, btns, 4, 0);
+    *revert = tk_add_key(&sg_ui, btns, TK_BUTTON, "settings-revert");
+    *defaults = tk_add_key(&sg_ui, btns, TK_BUTTON, "settings-defaults");
+    if (*revert == 0 || *defaults == 0) { return 1; }
+    return 0;
+}
+
+fn sg_note(page: u32, key: *u8) -> u32 {
+    let note: u32 = tk_add_key(&sg_ui, page, TK_LABEL, key);
+    if (note == 0) { return 1; }
+    tk_set_flags(&sg_ui, note, TK_F_MUTED, 0);
+    return 0;
+}
+
+fn sg_keyboard(page: u32) -> u32 {
+    sg_rep = tk_add_key(&sg_ui, page, TK_SWITCH, "settings-keyboard-repeat");
+    if (sg_rep == 0) { return 1; }
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-keyboard-delay") == 0) { return 1; }
+    if (sg_radios(page, SG_DELAYS, 3, &sg_delay_r[0], 0) != 0) { return 1; }
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-keyboard-rate") == 0) { return 1; }
+    if (sg_radios(page, SG_RATES, 4, &sg_rate_r[0], 1) != 0) { return 1; }
+    sg_try = tk_add_key(&sg_ui, page, TK_TEXTFIELD, "settings-keyboard-try");
+    if (sg_try == 0) { return 1; }
+    if (sg_note(page, "settings-input-note") != 0) { return 1; }
+    if (sg_two_buttons(page, &sg_kb_revert, &sg_kb_defaults) != 0) { return 1; }
+    if (tk_command(&sg_ui, "keyboard.repeat", 0, 0) <= 0) { return 1; }
+    if (tk_command(&sg_ui, "keyboard.faster", 0, 0) <= 0) { return 1; }
+    if (tk_command(&sg_ui, "keyboard.slower", 0, 0) <= 0) { return 1; }
+    sg_in_default(&sg_in);
+    sg_in_show();
+    return 0;
+}
+
+fn sg_pointer(page: u32) -> u32 {
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-pointer-speed") == 0) { return 1; }
+    if (sg_radios(page, SG_SPEEDS, 5, &sg_speed_r[0], 2) != 0) { return 1; }
+    sg_left = tk_add_key(&sg_ui, page, TK_SWITCH, "settings-pointer-left");
+    if (sg_left == 0) { return 1; }
+    if (sg_note(page, "settings-input-note") != 0) { return 1; }
+    if (sg_two_buttons(page, &sg_pt_revert, &sg_pt_defaults) != 0) { return 1; }
+    if (tk_command(&sg_ui, "pointer.faster", 0, 0) <= 0) { return 1; }
+    if (tk_command(&sg_ui, "pointer.slower", 0, 0) <= 0) { return 1; }
+    if (tk_command(&sg_ui, "pointer.left-handed", 0, 0) <= 0) { return 1; }
+    return 0;
+}
+
+fn sg_check(id: u32, on: u32) -> void {
+    if (on == 1) { tk_set_flags(&sg_ui, id, TK_F_CHECKED, 0); }
+    else { tk_set_flags(&sg_ui, id, 0, TK_F_CHECKED); }
+}
+
+// Both pages' controls made to say sg_in (no events).
+fn sg_in_show() -> void {
+    let on: u32 = 0;
+    if ((sg_in.flags & WIN_IN_REPEAT) != 0) { on = 1; }
+    sg_check(sg_rep, on);
+    let k: u32 = 0;
+    while (k < SG_DELAYS) {
+        let is: u32 = 0;
+        if (sg_in.delay == sg_delay_ms(k)) { is = 1; }
+        sg_check(sg_delay_r[k], is);
+        sg_enabled(sg_delay_r[k], on);
+        k = k + 1;
+    }
+    k = 0;
+    while (k < SG_RATES) {
+        let is: u32 = 0;
+        if (sg_in.rate == sg_rate_of(k)) { is = 1; }
+        sg_check(sg_rate_r[k], is);
+        sg_enabled(sg_rate_r[k], on);
+        k = k + 1;
+    }
+    k = 0;
+    while (k < SG_SPEEDS) {
+        let is: u32 = 0;
+        if (sg_in.speed == sg_speed_of(k)) { is = 1; }
+        sg_check(sg_speed_r[k], is);
+        k = k + 1;
+    }
+    let left: u32 = 0;
+    if ((sg_in.flags & WIN_IN_LEFT) != 0) { left = 1; }
+    sg_check(sg_left, left);
+}
+
+// The window is open: what the server has, kept for Revert.
+fn sg_in_start() -> void {
+    if (win_input_ask(&sg_win.w, 0, &sg_in) == 0) { sg_in_known = 1; }
+    sg_in_copy(&sg_was_in, &sg_in);
+    sg_in_show();
+}
+
+// v asked of the server; the controls then say what it has, whether it
+// took v or not (a refusal: a build whose Settings is not the platform's).
+fn sg_in_ask(v: *win_input) -> void {
+    let t: win_input;
+    sg_in_copy(&t, v);
+    if (win_input_ask(&sg_win.w, 1, &t) == 0) { sg_in_copy(&sg_in, &t); }
+    else if (win_input_ask(&sg_win.w, 0, &t) == 0) { sg_in_copy(&sg_in, &t); }
+    sg_in_show();
+}
+
+// The next choice up (up 1) or down from v among n choices of(k): v's own
+// if there is none that way.
+fn sg_step(v: u32, up: u32, n: u32, kind: u32) -> u32 {
+    let k: u32 = 0;
+    let best: u32 = v;
+    while (k < n) {
+        let c: u32 = sg_speed_of(k);
+        if (kind == 1) { c = sg_rate_of(k); }
+        if (up == 1 && c > v && (best == v || c < best)) { best = c; }
+        if (up == 0 && c < v && (best == v || c > best)) { best = c; }
+        k = k + 1;
+    }
+    return best;
+}
+
+// A Keyboard or Pointer option, by its command: 1 if it is one.
+fn sg_in_option(name: *u8) -> u32 {
+    let v: win_input;
+    sg_in_copy(&v, &sg_in);
+    let page: u32 = SG_P_KEYBOARD;
+    if (streq(name, "keyboard.repeat") == 1) { v.flags = v.flags ^ WIN_IN_REPEAT; }
+    else if (streq(name, "keyboard.faster") == 1) { v.rate = sg_step(v.rate, 1, SG_RATES, 1); }
+    else if (streq(name, "keyboard.slower") == 1) { v.rate = sg_step(v.rate, 0, SG_RATES, 1); }
+    else {
+        page = SG_P_POINTER;
+        if (streq(name, "pointer.faster") == 1) { v.speed = sg_step(v.speed, 1, SG_SPEEDS, 0); }
+        else if (streq(name, "pointer.slower") == 1) { v.speed = sg_step(v.speed, 0, SG_SPEEDS, 0); }
+        else if (streq(name, "pointer.left-handed") == 1) { v.flags = v.flags ^ WIN_IN_LEFT; }
+        else { return 0; }
+    }
+    sg_show(page);
+    if (sg_win.open == 0) { strcopy(&sg_pending[0], name, 32); return 1; }
+    sg_in_ask(&v);
+    return 1;
+}
+
+// Revert or Defaults pressed, on either page: that page's part of it.
+fn sg_in_button(id: u32) -> void {
+    let d: win_input;
+    sg_in_default(&d);
+    let v: win_input;
+    sg_in_copy(&v, &sg_in);
+    if (id == sg_kb_revert || id == sg_kb_defaults) {
+        let from: *win_input = &sg_was_in;
+        if (id == sg_kb_defaults) { from = &d; }
+        v.flags = (v.flags & WIN_IN_LEFT) | (from.flags & WIN_IN_REPEAT);
+        v.delay = from.delay;
+        v.rate = from.rate;
+        sg_in_ask(&v);
+    }
+    if (id == sg_pt_revert || id == sg_pt_defaults) {
+        let from: *win_input = &sg_was_in;
+        if (id == sg_pt_defaults) { from = &d; }
+        v.flags = (v.flags & WIN_IN_REPEAT) | (from.flags & WIN_IN_LEFT);
+        v.speed = from.speed;
+        sg_in_ask(&v);
+    }
+}
+
+// A Keyboard or Pointer control changed by the user.
+fn sg_in_change(id: u32, val: i32) -> void {
+    let v: win_input;
+    sg_in_copy(&v, &sg_in);
+    let k: u32 = 0;
+    while (k < SG_DELAYS) {
+        if (id == sg_delay_r[k] && val != 0) { v.delay = sg_delay_ms(k); sg_in_ask(&v); return; }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < SG_RATES) {
+        if (id == sg_rate_r[k] && val != 0) { v.rate = sg_rate_of(k); sg_in_ask(&v); return; }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < SG_SPEEDS) {
+        if (id == sg_speed_r[k] && val != 0) { v.speed = sg_speed_of(k); sg_in_ask(&v); return; }
+        k = k + 1;
+    }
+    if (id == sg_rep) {
+        v.flags = v.flags & (0 - 1 - WIN_IN_REPEAT);
+        if (val != 0) { v.flags = v.flags | WIN_IN_REPEAT; }
+        sg_in_ask(&v);
+    }
+    if (id == sg_left) {
+        v.flags = v.flags & (0 - 1 - WIN_IN_LEFT);
+        if (val != 0) { v.flags = v.flags | WIN_IN_LEFT; }
+        sg_in_ask(&v);
     }
 }
 
@@ -813,7 +1113,8 @@ fn _start() -> void {
     // resizable by the user too (a new scale resizes it either way: tk_win_relook)
     if (tk_win_open(&sg_win, &sg_ui, ep, "Settings", WM_F_RESIZE) != 0) { exit(4); }
     sg_show(sg_cur);    // the title, now there is a window to give it to
-    if (sg_pending[0] != 0) { sg_option(&sg_pending[0]); sg_pending[0] = 0; }
+    sg_in_start();      // the keyboard and the pointer as the server has them
+    if (sg_pending[0] != 0) { sg_run(&sg_pending[0]); sg_pending[0] = 0; }
     let ev: tk_event;
     while (1 == 1) {
         tk_win_next(&sg_win, &ev);
@@ -829,10 +1130,11 @@ fn _start() -> void {
             else if (name != (0 as *u8)) { sg_run(name); }
         }
         if (ev.kind == TK_EV_LOOK) { sg_look_show(); }
-        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); }
+        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); sg_in_button(ev.id); }
         if (ev.kind == TK_EV_CHANGE && ev.id != sg_side) {
             sg_look_change(ev.id, ev.value);
             sg_display_change(ev.id, ev.value);
+            sg_in_change(ev.id, ev.value);
         }
         if (ev.kind == TK_EV_CHANGE && ev.id == sg_side && ev.value >= 0) {
             // a row chosen in the sidebar runs its page's command

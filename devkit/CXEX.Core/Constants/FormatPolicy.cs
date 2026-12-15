@@ -74,7 +74,7 @@ public static class FormatPolicy
     private static readonly Dictionary<CXFormat, Support> Table = new()
     {
         [CXFormat.Cxex] = new(Min: 2, Max: 2, Writes: 2),
-        [CXFormat.Abi]  = new(Min: 44, Max: 44, Writes: 44),
+        [CXFormat.Abi]  = new(Min: 45, Max: 45, Writes: 45),
         [CXFormat.Cxbi] = new(Min: 3, Max: 3, Writes: 3),
         [CXFormat.Cxfs] = new(Min: 2, Max: 2, Writes: 2),
         [CXFormat.Xbpt] = new(Min: 2, Max: 2, Writes: 2),

@@ -15,7 +15,7 @@
  * hash it was built against and the loader refuses one that differs, so a
  * program never runs against numbers or layouts it was not compiled for.
  */
-#define CXK_ABI_HASH { 0x1b, 0x2e, 0xc2, 0x01, 0x9c, 0x00, 0x11, 0xbe, 0x09, 0xbc, 0x8e, 0xe8, 0xdb, 0x42, 0xdf, 0x60, 0xed, 0x3e, 0x3c, 0x70, 0x39, 0x7a, 0xb7, 0x8d, 0xcf, 0x3d, 0xd0, 0xc5, 0x1c, 0x7e, 0x27, 0xf7 }
+#define CXK_ABI_HASH { 0xac, 0x97, 0xeb, 0x81, 0x60, 0x16, 0x20, 0xca, 0x91, 0x8e, 0x86, 0xce, 0xf4, 0x52, 0x14, 0xde, 0x56, 0xc5, 0xab, 0x62, 0x14, 0x1c, 0x7a, 0x43, 0x63, 0x1c, 0x10, 0xac, 0xbf, 0x3d, 0x42, 0x23 }
 
 /*
  * CXK ABI v1 - the PUBLIC contract shared by the kernel, the .xoex executive,
@@ -44,7 +44,7 @@
  * line; bump both, and the DevKit's stamp, in the one commit that changes the
  * contract.
  */
-#define CXK_ABI_VERSION          44
+#define CXK_ABI_VERSION          45
 
 /*
  * ---- syscall numbers ----
@@ -1670,7 +1670,12 @@ struct screen_info {
  */
 #define INPUT_EVENT_KEY          1
 
-/* x, y: where the pointer is now; buttons: bit 0 left, 1 right, 2 middle */
+/*
+ * x, y: where the pointer is now, held to the screen; dx, dy: how far the
+ * mouse moved since the last pointer event, held to nothing, so that the
+ * display server can move its own pointer at the user's speed (2.8c5d1);
+ * buttons: bit 0 left, 1 right, 2 middle
+ */
 #define INPUT_EVENT_POINTER      2
 
 /*
@@ -1686,6 +1691,8 @@ struct input_event {
     uint32_t code;                              /* KEY: KC_* */
     int32_t x;
     int32_t y;
+    int32_t dx;                                 /* POINTER: the movement since the last pointer event */
+    int32_t dy;
     uint32_t buttons;
     uint32_t mods;                              /* KEY: KEYMOD_* | KEYEV_* */
     uint32_t ch;                                /* KEY: the character, or 0 */
@@ -2115,7 +2122,7 @@ CXK_ABI_STATIC_ASSERT(sizeof(struct stop_notice) == 16, "ABI layout: stop_notice
 CXK_ABI_STATIC_ASSERT(sizeof(struct ipc_reply_args) == 32, "ABI layout: ipc_reply_args");
 CXK_ABI_STATIC_ASSERT(sizeof(struct fb_geometry) == 16, "ABI layout: fb_geometry");
 CXK_ABI_STATIC_ASSERT(sizeof(struct screen_info) == 24, "ABI layout: screen_info");
-CXK_ABI_STATIC_ASSERT(sizeof(struct input_event) == 32, "ABI layout: input_event");
+CXK_ABI_STATIC_ASSERT(sizeof(struct input_event) == 40, "ABI layout: input_event");
 CXK_ABI_STATIC_ASSERT(sizeof(struct net_ip_config) == 16, "ABI layout: net_ip_config");
 CXK_ABI_STATIC_ASSERT(sizeof(struct vm_map_args) == 48, "ABI layout: vm_map_args");
 CXK_ABI_STATIC_ASSERT(sizeof(struct vm_usage) == 16, "ABI layout: vm_usage");

@@ -78,7 +78,15 @@ struct dsv {
     top: settings_top,
     top_name: [16]u8,
     top_seen: u32,
-    app: [16]settings_app   // WM_CLIENT_MAX
+    app: [16]settings_app,  // WM_CLIENT_MAX
+    // 2.8c5d1: how keys repeat and the pointer moves, as the settings
+    // domain in_name holds them ("input"; a virtual screen's: none until a
+    // test names one), and the pointer's movement not yet a whole pixel
+    // (quarters of one)
+    inp: settings_input,
+    in_name: [16]u8,
+    acc_x: i32,
+    acc_y: i32
 }
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
@@ -127,6 +135,12 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     // a virtual screen remembers nothing until a test names its own domain
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_top_load(s, "apps"); }
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_ui_domain(s, "ui"); }
+    settings_input_default(&s.inp);
+    if (width == 0 || width == DSV_VIRTIO_GPU) {
+        settings_input_read("input", &s.inp);
+        strcopy(&s.in_name[0], "input", 16);
+    }
+    dsv_input_apply(s);
     return 0;
 }
 
@@ -280,6 +294,66 @@ fn dsv_appearance(s: *dsv, c: u32, req: *ds_req) -> i32 {
     return 0;
 }
 
+
+// ---- the keyboard and the pointer (2.8c5d1) ----
+
+// The window manager made to repeat keys as s.inp says.
+fn dsv_input_apply(s: *dsv) -> void {
+    if ((s.inp.flags & SETTINGS_IN_REPEAT) != 0) { wm_repeat_set(&s.w, s.inp.delay, s.inp.rate); }
+    else { wm_repeat_set(&s.w, 0, s.inp.rate); }
+}
+
+// The mouse moved (dx, dy) with these buttons: the pointer moves s.inp.speed
+// quarters of that, a part of a pixel kept for the next, and for the left
+// hand the first two buttons are swapped.
+fn dsv_pointer_in(s: *dsv, dx: i32, dy: i32, buttons: u32) -> void {
+    let q: i32 = s.inp.speed as i32;
+    s.acc_x = s.acc_x + dx * q;
+    s.acc_y = s.acc_y + dy * q;
+    let mx: i32 = s.acc_x / 4;
+    let my: i32 = s.acc_y / 4;
+    s.acc_x = s.acc_x - mx * 4;
+    s.acc_y = s.acc_y - my * 4;
+    let b: u32 = buttons;
+    if ((s.inp.flags & SETTINGS_IN_LEFT) != 0) { b = (buttons & (0 - 1 - 3)) | ((buttons & 1) << 1) | ((buttons >> 1) & 1); }
+    wm_pointer(&s.w, (s.w.px as i32) + mx, (s.w.py as i32) + my, b);
+}
+
+// The settings domain the keyboard and the pointer are saved in from now
+// on ("" none).
+fn dsv_input_domain(s: *dsv, name: *u8) -> void { strcopy(&s.in_name[0], name, 16); }
+
+// DS_OP_INPUT from client c: what the server has, after changing it if
+// req.flags is 1, a platform-signed app's alone (Settings): 0,
+// E_ACCESS_DENIED, E_INVALID_ARGS (one the store does not take:
+// settings_input_ok), or the error saving it, which changes nothing, as
+// the look's (dsv_appearance). rep.ev says what the server has.
+fn dsv_input(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
+    if (req.flags > 1) { return E_INVALID_ARGS; }
+    if (req.flags == 1) {
+        if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+        let v: settings_input;
+        v.flags = req.w;
+        v.delay = req.h;
+        v.rate = req.buffer;
+        v.speed = req.layer;
+        if (settings_input_ok(&v) == 0) { return E_INVALID_ARGS; }
+        if (s.in_name[0] != 0) {
+            let rc: i32 = settings_input_save(&s.in_name[0], &v);
+            if (rc != 0) { return rc; }
+        }
+        s.inp.flags = v.flags;
+        s.inp.delay = v.delay;
+        s.inp.rate = v.rate;
+        s.inp.speed = v.speed;
+        dsv_input_apply(s);
+    }
+    rep.ev.a = s.inp.flags as i32;
+    rep.ev.b = s.inp.delay as i32;
+    rep.ev.c = s.inp.rate as i32;
+    rep.ev.win = s.inp.speed;
+    return 0;
+}
 
 // The locale the server's clients are started in (a tag, at most 15 bytes
 // of letters, digits and '-'; "" or "en": English alone). 0 or E_INVALID_ARGS.
@@ -886,6 +960,7 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_ACTIVATE && count == 0) { rep.status = dsv_activate(s, c, req); }
         if (req.op == DS_OP_ON_TOP && count == 0) { rep.status = dsv_on_top(s, c, req); }
         if (req.op == DS_OP_APPEARANCE && count == 0) { rep.status = dsv_appearance(s, c, req); }
+        if (req.op == DS_OP_INPUT && count == 0) { rep.status = dsv_input(s, c, req, &rep); }
         if (req.op == DS_OP_TITLE && count == 0 && wm_owns(&s.w, c, req.win) == 1) {
             req.title[WM_TITLE_LEN - 1] = 0;
             rep.status = wm_title_set(&s.w, req.win, &req.title[0]);
@@ -909,8 +984,8 @@ fn dsv_read_input(s: *dsv) -> void {
     let n: i32 = input_events(s.input, &ev[0], INPUT_EVENTS_MAX);
     let i: i32 = 0;
     while (i < n) {
-        if (ev[i].kind == INPUT_EVENT_KEY) { wm_key(&s.w, ev[i].code, ev[i].ch, ev[i].mods); }
-        if (ev[i].kind == INPUT_EVENT_POINTER) { wm_pointer(&s.w, ev[i].x, ev[i].y, ev[i].buttons); }
+        if (ev[i].kind == INPUT_EVENT_KEY) { wm_key_in(&s.w, ev[i].code, ev[i].ch, ev[i].mods, time_now_ms()); }
+        if (ev[i].kind == INPUT_EVENT_POINTER) { dsv_pointer_in(s, ev[i].dx, ev[i].dy, ev[i].buttons); }
         if (ev[i].kind == INPUT_EVENT_ATTENTION) { wm_attention(&s.w); }
         i = i + 1;
     }
@@ -993,6 +1068,9 @@ fn dsv_step(s: *dsv) -> void {
     if (s.comp.damage.n != 0) {
         if (s.next_frame > now) { ms = s.next_frame - now; } else { ms = 0; }
     }
+    // a key held down: wake when it next repeats
+    let due: u32 = wm_repeat_due(&s.w, now);
+    if ((due as u64) < ms) { ms = due as u64; }
     let n: i32 = queue_wait(s.queue, &evs[0], 16, time_deadline_ms(ms));
     let i: i32 = 0;
     while (i < n) {

@@ -436,7 +436,30 @@ contrast keeps its own yellow whatever the accent. Not yet: the server's own fra
 bars in the look, and the face from Settings (the shell's `ui` alone, from
 the server's next start).
 
+Keyboard and Pointer (2.8c5d1) are the server's too, as the look is: it
+repeats keys and moves the pointer for every client. A key held down
+types again after a delay and then at a rate (`wm_key_in`,
+`wm_repeat_tick`; the keyboard's own repeats are dropped, so a USB
+keyboard, which repeats nothing, and a PS/2 one, at its own pace, both
+follow the user), as Haiku's input_server does
+(`KeyboardInputDevice::_ControlThread`); another key pressed, or a
+modifier, stops it; modifiers and the locks never repeat; a server that
+falls behind sends one repeat a tick, not a burst. The pointer moves by
+the mouse's movement (`input_event.dx`, `dy`) at a speed of 50 to 200 %,
+the part of a pixel left over kept for the next movement
+(`dsv_pointer_in`); left-handed, the first two buttons are swapped.
+Settings asks for a change (`DS_OP_INPUT`, `win_input_ask`; asking what
+the server has is anybody's, changing it a platform-signed app's alone),
+which the server saves first (`/Shared/Config/input.xuco`: `repeat`,
+`repeat_delay`, `repeat_rate`, `pointer_speed`, `buttons`) and applies at
+once. The pages offer four delays (250 to 1000 ms), four rates (10 to 40
+a second) and five speeds, each with Revert and Defaults for its own
+part; the commands are `keyboard.repeat`, `.faster`, `.slower` and
+`pointer.faster`, `.slower`, `.left-handed`. Keybinds (c5d2) and a second
+layout (c5d3) join Keyboard later.
+
 ## 7. Input and trusted UI
+
 
 - Input goes only to the focused window. Global hotkeys need a capability.
 - A key combination no app can intercept opens a screen only the system draws;

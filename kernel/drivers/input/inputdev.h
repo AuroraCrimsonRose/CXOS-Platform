@@ -18,10 +18,11 @@ void input_sys_init(void);
    holder and the caller keeps it. Interrupts may be off. */
 int  input_post_key(uint32_t code, uint32_t mods, uint32_t ch);
 
-/* The pointer is at (x, y) with these buttons. Nothing if there is no holder.
-   A movement replaces one still unread with the same buttons, so a slow
-   reader sees where the pointer is rather than everywhere it went. */
-void input_post_pointer(int32_t x, int32_t y, uint32_t buttons);
+/* The pointer is at (x, y), having moved (dx, dy), with these buttons.
+   Nothing if there is no holder. A movement replaces one still unread with
+   the same buttons, its movement added, so a slow reader sees where the
+   pointer is rather than everywhere it went, and loses none of the way. */
+void input_post_pointer(int32_t x, int32_t y, int32_t dx, int32_t dy, uint32_t buttons);
 
 /* The secure attention combination. Goes to the holder if there is one, and
    otherwise nowhere; it is never a key. */

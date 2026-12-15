@@ -236,7 +236,11 @@ Core timers).
   `get_char_from_character_map`, Kernel/Devices/Input/Management.cpp). Num
   Lock starts on; off, the keypad keys are the navigation keys' codes. A
   held modifier's typematic repeats give no event. One keymap state serves
-  every keyboard (PS/2 and USB alike); USB has no typematic yet.
+  every keyboard (PS/2 and USB alike). The display server repeats keys
+  itself (2.8c5d1, `wm_key_in`): the keyboard's own repeats are dropped,
+  and the key last pressed types again, `KEYEV_REPEAT`, at the delay and
+  rate Settings' Keyboard page sets, USB and PS/2 alike (`CX_DISPLAY.md`
+  §6).
 - **The system's keys** are the window server's (`wm_system_key`) or the
   kernel's, and never reach a client, pressed, held or let go: **Super**
   alone or with anything (the launcher's from 2.8c; Super+B minimise, W
