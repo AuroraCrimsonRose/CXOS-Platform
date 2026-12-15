@@ -1,0 +1,191 @@
+# 2.8c5d2b: apps' own commands' keys, the user's to move from Settings'
+# Keyboard page. An index's commands say their keys; an app's set (its
+# indexed commands and the toolkit's six) kept by the display server in
+# /Shared/Config/commands-<program>.xuco (DS_OP_COMMANDS), taken or refused
+# whole, a bad file left aside; handed to the app as it starts
+# (WIN_CMDS_SLOT) and taken by its toolkit (tk_keys_take); the next key
+# captured whole (tk_grab). Tests: xtest's "keys: an app's set, stored and
+# taken" (ck_store), "keys: an app's set, from the server to the app"
+# (ck_server), "launcher: an index's keys, the gallery's" (ck_index) and
+# "settings: apps' keys, moved and taken" (st_appkeys).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[store-takes-super]
+# the store lets an app's command have a Super key, the system's
+expect = x: keys: an app's set, stored and taken @ step 9172
+group = a1
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if ((held & KEYMOD_SUPER) != 0) { return E_ACCESS_DENIED; }
+    let w: [16]u8;
+===
+    let w: [16]u8;
+>>>
+
+[server-sets-for-anybody]
+# any client may set an app's keys, not only Settings
+expect = x: keys: an app's set, from the server to the app @ step 9183
+group = a1
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (req.flags == WIN_CMDS_SET && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+===
+>>>
+
+[index-takes-any-key]
+# an index's key is read but never checked
+expect = x: launcher: an index's keys, the gallery's @ step 9197
+group = a1
+narrow = yes
+edit = os/std/launch.xfxn
+<<<
+            if (a.key == 0 || settings_cmd_bind_ok(a.key) != 0) { rc = E_INVALID_ARGS; break; }
+===
+            if (a.key == 0) { rc = E_INVALID_ARGS; break; }
+>>>
+
+[settings-sends-part]
+# Settings sends the set up to the changed row, not the whole of it
+expect = x: settings: apps' keys, moved and taken @ step 9189
+group = a1
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    let set: win_cmds;
+    set.n = sg_cn;
+    let i: u32 = 0;
+    while (i < sg_cn) {
+===
+    let set: win_cmds;
+    set.n = r + 1;
+    let i: u32 = 0;
+    while (i < r + 1) {
+>>>
+
+[store-takes-two-on-one]
+# a set with two commands on one key is taken: by the store, and so by
+# the server for Settings
+expect = x: keys: an app's set, stored and taken @ step 9174
+expect = x: settings: apps' keys, moved and taken @ step 9190
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+            if (k.bind[i] != 0 && k.bind[i] == k.bind[j]) { return E_ALREADY_EXISTS; }
+===
+>>>
+
+[gallery-index-drifts]
+# the gallery's index says keys the gallery does not give its command
+expect = x: launcher: an index's keys, the gallery's @ step 9198
+group = a2
+narrow = yes
+edit = os/config/apps/gallery.xoin
+<<<
+    { command = "dark", name = "Dark mode", key = "Ctrl+D",
+===
+    { command = "dark", name = "Dark mode", key = "Ctrl+E",
+>>>
+
+[settings-esc-binds]
+# Esc is taken as the row's keys rather than keeping the old ones
+expect = x: settings: apps' keys, moved and taken @ step 9192
+group = a2
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (code == KC_ESC && held == 0) { sg_cmds_say(""); sg_cmds_show(); return; }
+===
+>>>
+
+[store-reads-bad-file]
+# a file holding a set the store does not take is read anyway
+expect = x: keys: an app's set, stored and taken @ step 9176
+group = a3
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if (settings_cmds_ok(k) != 0) { k.n = 0; }
+}
+===
+}
+>>>
+
+[launch-hands-nothing]
+# the server starts an app without its set
+expect = x: settings: apps' keys, moved and taken @ step 9195
+group = a3
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (cm > 0) {
+        sh[nh].handle = cm; sh[nh].op = IPC_HANDLE_COPY;
+===
+    if (cm > 0 && cm < 0) {
+        sh[nh].handle = cm; sh[nh].op = IPC_HANDLE_COPY;
+>>>
+
+[toolkit-takes-part]
+# a refused set still moves the commands' keys
+expect = x: keys: an app's set, stored and taken @ step 9180
+group = a4
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (rc != 0) { ui.key_n = 0; return rc; }
+    k = 0;
+===
+    k = 0;
+>>>
+
+[settings-never-grabs]
+# Settings waits for a row's keys without wanting the next key whole: its
+# own Ctrl+C copies
+expect = x: settings: apps' keys, moved and taken @ step 9190
+group = a4
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    sg_cwait = r;
+    tk_grab(&sg_ui, 1);
+===
+    sg_cwait = r;
+>>>
+
+[later-command-own-keys]
+# a command made after the set is taken keeps the app's own keys
+expect = x: keys: an app's set, stored and taken @ step 9178
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (mine != TK_NONE) {
+        key = mine & 0xFF;
+        mods = mine >> 8;
+===
+    if (mine != TK_NONE) {
+>>>
+
+[grab-ignored]
+# the toolkit never takes the next key whole
+expect = x: keys: an app's set, stored and taken @ step 9181
+expect = x: settings: apps' keys, moved and taken @ step 9190
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (ui.grab == 1) {
+        if (code >= KC_LCTRL && code <= KC_RSUPER) { return 1; }
+===
+    if (ui.grab == 2) {
+        if (code >= KC_LCTRL && code <= KC_RSUPER) { return 1; }
+>>>
+
+[store-takes-alt-f4]
+# the store lets an app's command have Alt+F4, the window manager's
+expect = x: keys: an app's set, stored and taken @ step 9172
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if (held == KEYMOD_ALT && code == KC_F4) { return E_ACCESS_DENIED; }
+===
+>>>

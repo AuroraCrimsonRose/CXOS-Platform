@@ -91,7 +91,11 @@ struct dsv {
     // a virtual screen's: none until a test names one), and the system's
     // screen's resets of them saved so far
     keys_name: [16]u8,
-    keys_seen: u32
+    keys_seen: u32,
+    // 2.8c5d2b: the settings domain apps' own commands are kept in
+    // ("commands", each app's "commands-<program>"; a virtual screen's: none
+    // until a test names one)
+    cmds_name: [16]u8
 }
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
@@ -147,6 +151,7 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     }
     dsv_input_apply(s);
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_keys_load(s, "keys"); }
+    if (width == 0 || width == DSV_VIRTIO_GPU) { strcopy(&s.cmds_name[0], "commands", 16); }
     return 0;
 }
 
@@ -418,6 +423,74 @@ fn dsv_keys(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
     return 0;
 }
 
+// ---- an app's own commands (2.8c5d2b) ----
+
+// The last name of path without its extension, the app's program, into out
+// (room for 32): 1, or 0 if it has none or it is too long.
+fn dsv_program_of(path: *u8, out: *u8) -> u32 {
+    let n: u32 = strlen(path);
+    let b: u32 = 0;
+    let e: u32 = n;
+    let i: u32 = 0;
+    while (i < n) {
+        if (path[i] == 47) { b = i + 1; e = n; }
+        if (path[i] == 46) { e = i; }
+        i += 1;
+    }
+    if (e <= b || e - b > 31) { return 0; }
+    memcpy(out, &path[b], e - b);
+    out[e - b] = 0;
+    return 1;
+}
+
+// The memory object of the set the user gave the program at path
+// (window.xfxn WIN_CMDS_SLOT), or 0 if there is none to give: no domain,
+// nothing held, or a set the store does not take. The server keeps no
+// mapping of it.
+fn dsv_cmds_mem(s: *dsv, path: *u8) -> i32 {
+    if (s.cmds_name[0] == 0) { return 0; }
+    let prog: [32]u8;
+    if (dsv_program_of(path, &prog[0]) == 0) { return 0; }
+    let k: settings_cmds;
+    settings_cmds_read(&s.cmds_name[0], &prog[0], &k);
+    if (k.n == 0) { return 0; }
+    let addr: u64 = 0;
+    let m: i32 = ds_mem(sizeof(win_cmds) as u64, &addr);
+    if (m <= 0) { return 0; }
+    memcpy(addr as *u8, (&k) as *u8, sizeof k);
+    vm_unmap(addr, 0);
+    return m;
+}
+
+// DS_OP_COMMANDS from client c, for the program req.title names, with the
+// client's win_cmds in its one handle: what the server holds for it,
+// after req.flags asks (WIN_CMDS_*). A new set is taken whole or not at
+// all, as the store takes it (settings_cmds_ok), and saved: it is the
+// app's from its next start. Setting one is a platform-signed app's alone
+// (Settings): E_ACCESS_DENIED. E_NOT_FOUND with no domain to keep it in.
+fn dsv_commands(s: *dsv, c: u32, req: *ds_req, handles: u32) -> i32 {
+    if (handles != 1 || req.flags > WIN_CMDS_SET) { return E_INVALID_ARGS; }
+    if (req.flags == WIN_CMDS_SET && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+    req.title[WM_TITLE_LEN - 1] = 0;
+    if (settings_cmd_name_ok(&req.title[0]) == 0) { return E_INVALID_ARGS; }
+    if (s.cmds_name[0] == 0) { return E_NOT_FOUND; }
+    let page: ds_surface;
+    let words: u32 = ((sizeof(win_cmds) + 3) / 4) as u32;
+    let rc: i32 = dsv_map_for(dsv_inhandles[0], words, 1, MPROT_READ | MPROT_WRITE, &page);
+    if (rc != 0) { return rc; }
+    let k: settings_cmds;
+    if (req.flags == WIN_CMDS_SET) {
+        memcpy((&k) as *u8, page.px as *u8, sizeof k);
+        rc = settings_cmds_save(&s.cmds_name[0], &req.title[0], &k);
+    }
+    if (rc == 0) {
+        settings_cmds_read(&s.cmds_name[0], &req.title[0], &k);
+        memcpy(page.px as *u8, (&k) as *u8, sizeof k);
+    }
+    vm_unmap(page.px, 0);
+    return rc;
+}
+
 // The locale the server's clients are started in (a tag, at most 15 bytes
 // of letters, digits and '-'; "" or "en": English alone). 0 or E_INVALID_ARGS.
 fn dsv_set_locale(s: *dsv, tag: *u8) -> i32 {
@@ -631,7 +704,7 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
     if (send <= 0) { s.w.client[c].used = 0; return send; }
     // the connection, and the server's font, shared read-only: a client
     // draws its own text (system/CX_TOOLKIT.md §2) and needs no GRANT_DISK
-    let sh: [7]spawn_handle;
+    let sh: [8]spawn_handle;
     sh[0].handle = send; sh[0].op = IPC_HANDLE_MOVE; sh[0].rights = IPC_RIGHTS_SAME; sh[0].slot = WIN_SLOT;
     let nh: u32 = 1;
     if (s.font.bits != (0 as *u8) && s.font.mem > 0) {
@@ -667,6 +740,13 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
         sh[nh].rights = HRIGHT_MAP | HRIGHT_INSPECT; sh[nh].slot = WIN_ICONS_SLOT;
         nh += 1;
     }
+    // the keys the user gave its commands (2.8c5d2b), the app's alone
+    let cm: i32 = dsv_cmds_mem(s, path);
+    if (cm > 0) {
+        sh[nh].handle = cm; sh[nh].op = IPC_HANDLE_COPY;
+        sh[nh].rights = HRIGHT_MAP | HRIGHT_INSPECT; sh[nh].slot = WIN_CMDS_SLOT;
+        nh += 1;
+    }
     let a: spawn_args;
     memzero((&a) as *u8, sizeof a);
     a.name = path as u64;
@@ -686,6 +766,7 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
     a.handle_count = nh;
     let ph: i32 = exec_path(path, &a);
     if (lm > 0) { handle_close(lm); }
+    if (cm > 0) { handle_close(cm); }
     if (ph <= 0) { handle_close(send); s.w.client[c].used = 0; return ph; }
     let rc: i32 = queue_register(s.queue, ph, SIGNAL_PROCESS_ENDED, DSV_KEY_PROC + (c as u64));
     if (rc != 0) { process_kill(ph); handle_close(ph); s.w.client[c].used = 0; return rc; }
@@ -1025,6 +1106,7 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_APPEARANCE && count == 0) { rep.status = dsv_appearance(s, c, req); }
         if (req.op == DS_OP_INPUT && count == 0) { rep.status = dsv_input(s, c, req, &rep); }
         if (req.op == DS_OP_KEYS && count == 0) { rep.status = dsv_keys(s, c, req, &rep); }
+        if (req.op == DS_OP_COMMANDS) { rep.status = dsv_commands(s, c, req, count); }
         if (req.op == DS_OP_TITLE && count == 0 && wm_owns(&s.w, c, req.win) == 1) {
             req.title[WM_TITLE_LEN - 1] = 0;
             rep.status = wm_title_set(&s.w, req.win, &req.title[0]);

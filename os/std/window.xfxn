@@ -70,6 +70,7 @@ const DS_OP_OPENED: u32 = 19;      // after WM_EV_OPEN: the command asked of thi
 const DS_OP_APPEARANCE: u32 = 20;  // w: the scale in quarters (4-16); flags: WIN_LOOK_* (win_look_ok); a platform-signed app's alone (Settings, 2.8c5b1) -> status: 0 or an error
 const DS_OP_INPUT: u32 = 21;       // flags: 1 to change it, 0 to ask; w: WIN_IN_*; h: the repeat's delay (ms); buffer: its rate (a second); layer: the pointer's speed (quarters); changing it a platform-signed app's alone (Settings, 2.8c5d1) -> status: 0 or an error; ev.a, b, c, win: what the server has, as w, h, buffer, layer
 const DS_OP_KEYS: u32 = 22;        // flags: WIN_KEYS_ASK, _SET, _CAPTURE, _STOP; w, h, buffer: the combinations, two in each (WIN_KEYS_*); all but asking a platform-signed app's alone (Settings, 2.8c5d2a) -> status: 0 or an error; ev.a, b, c: what the server has, as w, h, buffer
+const DS_OP_COMMANDS: u32 = 23;    // flags: WIN_CMDS_ASK or _SET; title: the app's program; handle: a win_cmds, mappable writable; setting a platform-signed app's alone (Settings, 2.8c5d2b) -> status: 0 or an error; the memory: what the server has
 
 // The window list the taskbar is shown (2.8c2b): the ordinary windows on
 // the screen's workspace, the launcher's left out, oldest first. A window
@@ -360,6 +361,50 @@ fn win_keys_ask(w: *win, how: u32, k: *win_keys) -> i32 {
     k.bind[2] = b & 0xFFFF; k.bind[3] = b >> 16;
     k.bind[4] = c & 0xFFFF; k.bind[5] = c >> 16;
     return 0;
+}
+
+// ---- an app's own commands (2.8c5d2b) ----
+// The keys the user gave an app's commands, as settings.xfxn's
+// settings_cmds holds them and in its layout (an xtest holds the two
+// equal): n commands, command i's combination (as the system's keys', 0
+// for none) and its name, NUL-ended, at name[i x 32]. The server gives an
+// app it starts its set in a memory object in WIN_CMDS_SLOT, to map
+// read-only (none: the app keeps its own keys); Settings asks for an
+// app's set and changes it with DS_OP_COMMANDS.
+const WIN_CMDS_SLOT: u32 = 10;
+const WIN_CMDS: u32 = 40;           // SETTINGS_CMDS
+const WIN_CMDS_ASK: u32 = 0;        // what the server holds for the app: anybody's
+const WIN_CMDS_SET: u32 = 1;        // the whole set at once, or none of it; a set of none: the app's own keys
+
+struct win_cmds {
+    n: u32,
+    bind: [40]u32,      // WIN_CMDS
+    name: [1280]u8      // WIN_CMDS x 32
+}
+
+// DS_OP_COMMANDS for program, how (WIN_CMDS_*), k the set for WIN_CMDS_SET:
+// 0 or an error (E_ACCESS_DENIED for a client not platform-signed setting
+// one; settings_cmds_ok's refusals; or the error saving it: each changes
+// nothing). On 0, k is what the server holds for program.
+fn win_cmds_ask(w: *win, how: u32, program: *u8, k: *win_cmds) -> i32 {
+    let addr: u64 = 0;
+    let m: i32 = ds_mem(sizeof(win_cmds) as u64, &addr);
+    if (m <= 0) { return m; }
+    memcpy(addr as *u8, k as *u8, sizeof *k);
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    memzero((&rep) as *u8, sizeof rep);
+    req.op = DS_OP_COMMANDS;
+    req.flags = how;
+    strcopy(&req.title[0], program, WM_TITLE_LEN);
+    let h: ipc_handle;
+    h.handle = m; h.op = IPC_HANDLE_COPY; h.rights = HRIGHT_MAP | HRIGHT_MAP_WRITE | HRIGHT_INSPECT; h.reserved = 0;
+    let rc: i32 = win_call(w, &req, &rep, &h, 1);
+    if (rc == 0) { memcpy(k as *u8, addr as *u8, sizeof *k); }
+    vm_unmap(addr, 0);
+    handle_close(m);
+    return rc;
 }
 
 // The window list (2.8c2b) into memory the caller made (at least sizeof

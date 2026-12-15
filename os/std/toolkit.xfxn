@@ -170,6 +170,10 @@ const TK_CMD_PASTE: u32 = 3;
 const TK_CMD_SELECT_ALL: u32 = 4;
 const TK_CMD_UNDO: u32 = 5;
 const TK_CMD_REDO: u32 = 6;
+const TK_CMD_STD: u32 = 6;          // the last of the toolkit's own
+// the keys the user gave the app's commands (2.8c5d2b), as the display
+// server gives them (window.xfxn WIN_CMDS_SLOT, settings.xfxn settings_cmds)
+const TK_KEYS_MAX: u32 = 40;        // WIN_CMDS
 
 // ---- text fields, the clipboard, input methods ----
 
@@ -408,6 +412,13 @@ struct tk_ui {
     ev_n: u32,
     cmd: [64]tk_cmd,        // TK_CMDS_MAX; command n is cmd[n - 1]
     cmd_n: u32,
+    // 2.8c5d2b: the user's keys for the app's commands, each a name
+    // (at key_name[i x 32]) and a combination (code | held << 8; 0 none),
+    // taken by tk_keys_take; and the next key pressed wanted whole (tk_grab)
+    key_n: u32,
+    key_bind: [40]u32,      // TK_KEYS_MAX
+    key_name: [1280]u8,     // TK_KEYS_MAX x 32
+    grab: u32,
     field: [8]tk_field,     // TK_FIELDS_MAX
     field_n: u32,
     im: u32,                // TK_IM_*
@@ -552,14 +563,16 @@ fn tk_reset(ui: *tk_ui) -> void {
     ui.cell_n = 0;
     ui.root = tk_node_new(ui, TK_COLUMN);
     ui.relayout = 1;
-    // the standard commands, numbered TK_CMD_*, on the keys every app has
+    // the standard commands, numbered TK_CMD_*, on the keys every app has,
+    // or the user's for them (tk_keys_take, kept: tk_init starts with none)
     ui.cmd_n = 0;
-    tk_command(ui, "copy", KC_C, KEYMOD_CTRL);
-    tk_command(ui, "cut", KC_X, KEYMOD_CTRL);
-    tk_command(ui, "paste", KC_V, KEYMOD_CTRL);
-    tk_command(ui, "select-all", KC_A, KEYMOD_CTRL);
-    tk_command(ui, "undo", KC_Z, KEYMOD_CTRL);
-    tk_command(ui, "redo", KC_Z, KEYMOD_CTRL | KEYMOD_SHIFT);
+    ui.grab = 0;
+    let k: u32 = 1;
+    while (k <= TK_CMD_STD) {
+        let b: u32 = tk_std_bind(k);
+        tk_command(ui, tk_std_name(k), b & 0xFF, b >> 8);
+        k = k + 1;
+    }
 }
 
 // A ui at `scale` quarters with this font (0 for none). No canvas yet: give
@@ -3386,6 +3399,17 @@ fn tk_mn_acts(ui: *tk_ui, i: u32) -> u32 {
 
 fn tk_key(ui: *tk_ui, code: u32, ch: u32, mods: u32) -> u32 {
     if ((mods & KEYEV_RELEASE) != 0) { return 0; }
+    // wanted whole (tk_grab): the first key that is not a modifier, as it is
+    if (ui.grab == 1) {
+        if (code >= KC_LCTRL && code <= KC_RSUPER) { return 1; }
+        ui.grab = 0;
+        let at: u32 = (ui.ev_head + ui.ev_n) % TK_EVENTS_MAX;
+        let room: u32 = 0;
+        if (ui.ev_n < TK_EVENTS_MAX) { room = 1; }
+        tk_push(ui, TK_EV_KEY, TK_NONE, 0, code);
+        if (room == 1) { ui.ev[at].ch = ch; ui.ev[at].mods = mods; }
+        return 1;
+    }
     // a mirrored ui is mirrored for the arrows too, but in a text field,
     // whose caret goes through the text in its own order (2.8a4), and in a
     // text grid, whose program edits its line in that order (2.8b3b)
@@ -3482,14 +3506,141 @@ fn tk_bind_check(ui: *tk_ui, cmd: u32, key: u32, mods: u32) -> i32 {
     return 0;
 }
 
+// The toolkit's own command cmd (1 to TK_CMD_STD): its name, and the keys
+// it has unless the user gave it others (code | held << 8). Settings shows
+// them as every app's (2.8c5d2b).
+fn tk_std_name(cmd: u32) -> *u8 {
+    if (cmd == TK_CMD_COPY) { return "copy"; }
+    if (cmd == TK_CMD_CUT) { return "cut"; }
+    if (cmd == TK_CMD_PASTE) { return "paste"; }
+    if (cmd == TK_CMD_SELECT_ALL) { return "select-all"; }
+    if (cmd == TK_CMD_UNDO) { return "undo"; }
+    if (cmd == TK_CMD_REDO) { return "redo"; }
+    return "";
+}
+
+fn tk_std_bind(cmd: u32) -> u32 {
+    if (cmd == TK_CMD_COPY) { return KC_C | (KEYMOD_CTRL << 8); }
+    if (cmd == TK_CMD_CUT) { return KC_X | (KEYMOD_CTRL << 8); }
+    if (cmd == TK_CMD_PASTE) { return KC_V | (KEYMOD_CTRL << 8); }
+    if (cmd == TK_CMD_SELECT_ALL) { return KC_A | (KEYMOD_CTRL << 8); }
+    if (cmd == TK_CMD_UNDO) { return KC_Z | (KEYMOD_CTRL << 8); }
+    if (cmd == TK_CMD_REDO) { return KC_Z | ((KEYMOD_CTRL | KEYMOD_SHIFT) << 8); }
+    return 0;
+}
+
+// The user's keys for command name (tk_keys_take), or TK_NONE if the user
+// gave it none of its own.
+fn tk_keys_for(ui: *tk_ui, name: *u8) -> u32 {
+    let i: u32 = 0;
+    while (i < ui.key_n) {
+        if (streq(&ui.key_name[i * 32], name) == 1) { return ui.key_bind[i]; }
+        i = i + 1;
+    }
+    return TK_NONE;
+}
+
+// The keys the user gave the app's commands (2.8c5d2b): n of them, command
+// i named at names[i x 32] (NUL-ended) and given bind[i] (code | held <<
+// 8, 0 for none), as the display server hands them over (window.xfxn
+// WIN_CMDS_SLOT). The commands made already take theirs at once, all or
+// none: if any would be refused (tk_bind_check, or two on one key), none
+// does and the set is dropped, so every command keeps its own. A command
+// made later takes the user's keys for it (tk_command). 0, or
+// E_INVALID_ARGS (too many, a name too long or twice), or the refusal.
+fn tk_keys_take(ui: *tk_ui, n: u32, bind: *u32, names: *u8) -> i32 {
+    if (n > TK_KEYS_MAX) { return E_INVALID_ARGS; }
+    let i: u32 = 0;
+    while (i < n) {
+        let l: u32 = 0;
+        while (l < 32 && names[i * 32 + l] != 0) { l = l + 1; }
+        if (l == 0 || l == 32) { return E_INVALID_ARGS; }
+        let j: u32 = 0;
+        while (j < i) {
+            if (streq(&names[i * 32], &names[j * 32]) == 1) { return E_INVALID_ARGS; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    // each command made already, as it would be
+    let key: [64]u32;       // TK_CMDS_MAX
+    let mods: [64]u32;
+    let k: u32 = 0;
+    while (k < ui.cmd_n) {
+        key[k] = ui.cmd[k].key;
+        mods[k] = ui.cmd[k].mods;
+        i = 0;
+        while (i < n) {
+            if (streq(&names[i * 32], &ui.arena[ui.cmd[k].name]) == 1) { key[k] = bind[i] & 0xFF; mods[k] = bind[i] >> 8; }
+            i = i + 1;
+        }
+        if (key[k] == 0) { mods[k] = 0; }
+        k = k + 1;
+    }
+    // each taken alone, then no two on one
+    let rc: i32 = 0;
+    k = 0;
+    while (k < ui.cmd_n && rc == 0) {
+        if (key[k] != 0) {
+            if ((mods[k] & ~KEYMOD_HELD) != 0 || key[k] > KC_RSUPER) { rc = E_INVALID_ARGS; }
+            else if (tk_key_reserved(key[k], mods[k]) == 1) { rc = E_ACCESS_DENIED; }
+            else if (key[k] >= KC_LCTRL) { rc = E_INVALID_ARGS; }
+            else if ((key[k] < KC_F1 || key[k] > KC_F12) && (mods[k] & (KEYMOD_CTRL | KEYMOD_ALT)) == 0) { rc = E_INVALID_ARGS; }
+            let o: u32 = 0;
+            while (o < k && rc == 0) {
+                if (key[o] == key[k] && mods[o] == mods[k]) { rc = E_ALREADY_EXISTS; }
+                o = o + 1;
+            }
+        }
+        k = k + 1;
+    }
+    if (rc != 0) { ui.key_n = 0; return rc; }
+    k = 0;
+    while (k < ui.cmd_n) { ui.cmd[k].key = key[k]; ui.cmd[k].mods = mods[k]; k = k + 1; }
+    i = 0;
+    while (i < n) {
+        memcpy(&ui.key_name[i * 32], &names[i * 32], 32);
+        ui.key_bind[i] = bind[i];
+        i = i + 1;
+    }
+    ui.key_n = n;
+    return 0;
+}
+
+// The next key pressed (not a modifier alone), wanted whole: on (1), it
+// comes as TK_EV_KEY whatever it is, no widget, command or menu taking it,
+// once; off (0), not any longer. Settings' Keyboard page asks for the
+// combination the user gives a command so (2.8c5d2b).
+fn tk_grab(ui: *tk_ui, on: u32) -> void {
+    ui.grab = 0;
+    if (on == 1) { ui.grab = 1; }
+}
+
 // A new command, named, run by key with exactly mods held (key 0: by no
-// key). Its number (from 1), or E_INVALID_ARGS, E_ACCESS_DENIED,
-// E_ALREADY_EXISTS (as tk_bind_check, or the name is taken), E_NO_RESOURCES.
+// key), or by the keys the user gave it (tk_keys_take), if any. Its number
+// (from 1), or E_INVALID_ARGS, E_ACCESS_DENIED, E_ALREADY_EXISTS (as
+// tk_bind_check, or the name is taken), E_NO_RESOURCES. The user's keys
+// are never refused: keys another command has already leave it with none.
 fn tk_command(ui: *tk_ui, name: *u8, key: u32, mods: u32) -> i32 {
     if (name == (0 as *u8) || name[0] == 0) { return E_INVALID_ARGS; }
     if (tk_command_find(ui, name) != 0) { return E_ALREADY_EXISTS; }
+    let mine: u32 = tk_keys_for(ui, name);
     let rc: i32 = tk_bind_check(ui, 0, key, mods);
+    if (rc == E_ALREADY_EXISTS) {
+        // the app's own keys are another's: refused, unless the user put
+        // that one there, or gave this one others
+        let other: u32 = tk_command_for(ui, key, mods);
+        if (mine != TK_NONE || (other != 0 && tk_keys_for(ui, &ui.arena[ui.cmd[other - 1].name]) != TK_NONE)) {
+            rc = 0;
+            if (mine == TK_NONE) { key = 0; mods = 0; }
+        }
+    }
     if (rc != 0) { return rc; }
+    if (mine != TK_NONE) {
+        key = mine & 0xFF;
+        mods = mine >> 8;
+        if (key == 0 || tk_bind_check(ui, 0, key, mods) != 0) { key = 0; mods = 0; }
+    }
     if (ui.cmd_n >= TK_CMDS_MAX) { return E_NO_RESOURCES; }
     let at: u32 = tk_store(ui, name);
     if (at == TK_NONE) { return E_NO_RESOURCES; }

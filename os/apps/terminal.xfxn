@@ -233,6 +233,7 @@ fn _start() -> void {
     if (tk_win_font(&te_win) == 1) { font = &te_win.font; }
     tk_init(&te_ui, tk_win_scale(), font);
     tk_win_fonts(&te_win, &te_ui);
+    tk_win_keys(&te_ui);           // the keys the user gave its commands (2.8c5d2b)
     te_grid = tk_add(&te_ui, tk_root(&te_ui), TK_TEXTGRID, 0 as *u8);
     if (te_grid == TK_NONE) { exit(3); }
     if (tm_init(&te_tm, &te_ui, te_grid, TE_COLS, TE_ROWS, TE_HIST) != 0) { exit(3); }

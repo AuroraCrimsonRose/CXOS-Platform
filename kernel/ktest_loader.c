@@ -1322,7 +1322,7 @@ done:
  * own, kept by the runner, well inside it.
  */
 
-#define XT_MAX     160                /* tests one run may name */
+#define XT_MAX     200                /* tests one run may name (160 until 2.8c5d2b) */
 #define XT_NAME    47                 /* bytes of a name kept (test.xfxn's TEST_NAME_MAX) */
 #define XT_LINE    160
 

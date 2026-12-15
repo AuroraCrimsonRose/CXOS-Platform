@@ -862,7 +862,8 @@ set(APP_XOMF
     ${SRC_DIR}/os/config/apps/settings.xomf)
 # Their indexes (2.8c5a1): std/launch.xfxn's ln_parse_index keys.
 set(APP_XOIN
-    ${SRC_DIR}/os/config/apps/settings.xoin)
+    ${SRC_DIR}/os/config/apps/settings.xoin
+    ${SRC_DIR}/os/config/apps/gallery.xoin)
 execute_process(COMMAND ${CXK} check-xdata --help
                 RESULT_VARIABLE CXK_HAS_XDATA OUTPUT_QUIET ERROR_QUIET)
 if(CXK_HAS_XDATA EQUAL 0)
@@ -938,6 +939,7 @@ set(CXK_STAGED_SHARED
     --stage System/Apps/wdemo.xomf=${SRC_DIR}/os/config/apps/wdemo.xomf
     --stage System/Apps/settings.xomf=${SRC_DIR}/os/config/apps/settings.xomf
     --stage System/Apps/settings.xoin=${SRC_DIR}/os/config/apps/settings.xoin
+    --stage System/Apps/gallery.xoin=${SRC_DIR}/os/config/apps/gallery.xoin
     --stage System/Locale/settings-en.xstr=${SETTINGS_EN}
     ${BACKGROUND_STAGE}
     --stage Shared/Source/xc.xfxn=${SRC_DIR}/os/xc/xc.xfxn

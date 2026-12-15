@@ -116,6 +116,7 @@ fn _start() -> void {
     tk_win_fonts(&tb_win, &tb_ui);
     tk_win_icons(&tb_win, &tb_ui);
     tk_win_locale(&tb_win, &tb_ui);     // before any text is kept: it rebuilds the arena
+    tk_win_keys(&tb_ui);           // the keys the user gave its commands (2.8c5d2b)
     if (tb_build() != 0) { exit(3); }
     let rc: i32 = tk_win_open(&tb_win, &tb_ui, ep, "Taskbar", WM_F_PANEL | WM_F_RESIZE);
     if (rc != 0) { exit(10 - rc); }

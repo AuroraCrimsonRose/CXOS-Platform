@@ -31,7 +31,11 @@
 //
 // A command is lowercase letters, digits, '-' and '.', not starting with
 // '-' (the server's dsv_command_ok); the app is started `--open <command>`
-// (DS_OP_LAUNCH's arg). An index is refused whole as a manifest is.
+// (DS_OP_LAUNCH's arg). A command may say the keys the app gives it,
+// key = "Ctrl+D", as the settings store writes them and as it takes an
+// app's (settings_cmd_bind_ok; 2.8c5d2b): Settings' Keyboard page shows
+// them, and the user moves them there. An index is refused whole as a
+// manifest is.
 //
 // A search is the query against each app's name, its program and its
 // keywords, and each command's name and keywords, ASCII letters folded. A
@@ -45,6 +49,7 @@
 import "file.xfxn";
 import "xdata.xfxn";
 import "string.xfxn";
+import "settings.xfxn";     // 2.8c5d2b: a command's keys, as the store writes them
 
 const LN_MAX: u32 = 64;         // apps and commands
 const LN_NAME: u32 = 32;        // a name, program, icon or command with its NUL (WM_TITLE_LEN)
@@ -59,7 +64,8 @@ struct ln_app {
     icon: [32]u8,
     words: [96]u8,
     cmd: [32]u8,
-    of: u32
+    of: u32,
+    key: u32            // a command's keys (code | held << 8), 0 for none
 }
 
 struct ln_list {
@@ -194,7 +200,7 @@ fn ln_parse_index(l: *ln_list, s: *u8, len: u32) -> i32 {
     while (rc == 0 && xd_item(s, &list, j, &rec) == 1) {
         j = j + 1;
         if (l.n >= LN_MAX) { rc = E_NO_RESOURCES; break; }
-        if (rec.kind != XD_REC || ln_keys_known(s, &rec, "command,name,keywords") == 0) { rc = E_INVALID_ARGS; break; }
+        if (rec.kind != XD_REC || ln_keys_known(s, &rec, "command,name,keywords,key") == 0) { rc = E_INVALID_ARGS; break; }
         let a: *ln_app = &l.app[l.n];
         memzero(a as *u8, sizeof *a);
         a.of = of;
@@ -203,9 +209,22 @@ fn ln_parse_index(l: *ln_list, s: *u8, len: u32) -> i32 {
         if (ln_str(s, &rec, "name", &a.name[0], LN_NAME) != 1 || a.name[0] == 0) { rc = E_INVALID_ARGS; break; }
         let v: xd_val;
         if (xd_get(s, &rec, "keywords", &v) == 1 && ln_words(s, &v, a) != 0) { rc = E_INVALID_ARGS; break; }
-        // a command named twice is a slip, not two commands
+        let ks: [48]u8;
+        let got: i32 = ln_str(s, &rec, "key", &ks[0], 48);
+        if (got < 0) { rc = E_INVALID_ARGS; break; }
+        if (got == 1) {
+            a.key = settings_key_parse(&ks[0]);
+            if (a.key == 0 || settings_cmd_bind_ok(a.key) != 0) { rc = E_INVALID_ARGS; break; }
+        }
+        // a command named twice is a slip, not two commands; so are two
+        // commands on one key (one on a toolkit's own, copy's or paste's, is
+        // the app's tk_command's to refuse: an xtest holds the two lists equal)
         let d: u32 = was;
-        while (d < l.n) { if (streq(&l.app[d].cmd[0], &a.cmd[0]) == 1) { rc = E_INVALID_ARGS; } d = d + 1; }
+        while (d < l.n) {
+            if (streq(&l.app[d].cmd[0], &a.cmd[0]) == 1) { rc = E_INVALID_ARGS; }
+            if (a.key != 0 && l.app[d].key == a.key) { rc = E_INVALID_ARGS; }
+            d = d + 1;
+        }
         if (rc == 0) { l.n = l.n + 1; }
     }
     if (rc == 0 && l.n == was) { rc = E_INVALID_ARGS; }    // an index of nothing

@@ -277,6 +277,22 @@ Core timers).
   six: copy, cut, paste, select-all, undo, redo on Ctrl+C X V A Z and
   Ctrl+Shift+Z; a focused text field does them itself, otherwise they come
   to the app as `TK_EV_COMMAND` like the app's own.
+- **The user's keys** (2.8c5d2b). The display server gives an app it
+  starts the keys the user gave its commands (`WIN_CMDS_SLOT`,
+  `system/CX_DISPLAY.md` §6), and `tk_win_keys` hands them to the
+  toolkit (`tk_keys_take`) after `tk_init`, before the app makes its
+  own. The commands made already take theirs at once, all or none: if any
+  would be refused (the rules above, or two on one key) none does and the
+  set is dropped, so a swap works and a broken set leaves the app its own
+  keys. A command made later takes the user's keys for it, and is never
+  refused for them: keys another command has already leave it none, and
+  so does an app's own key where the user put another command (an app's
+  own clash, with no user's keys in it, is still refused). The standard
+  six are named once (`tk_std_name`, `tk_std_bind`) for the toolkit and
+  for Settings, which lists them as every app's. `tk_grab` asks for the
+  next key pressed whole: it comes as `TK_EV_KEY`, no widget, command or
+  menu taking it, once (a modifier alone is not it); Settings captures a
+  command's new keys so, its own Ctrl+C among them.
 
 ## 8. The theme and the design system
 

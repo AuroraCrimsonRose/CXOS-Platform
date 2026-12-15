@@ -587,13 +587,14 @@ fn settings_keys_ok(k: *settings_keys) -> i32 {
     return 0;
 }
 
-// Combination b as the file writes it ("Super+Ctrl+T"), into out (room for
-// 48): its length.
+// Combination b as the file writes it ("Super+Ctrl+T", "Ctrl+Shift+Z",
+// "F5"; 0, no key: ""), into out (room for 48): its length.
 fn settings_key_text(b: u32, out: *u8) -> u32 {
     let held: u32 = b >> 8;
     let n: u32 = 0;
     out[0] = 0;
-    n = settings_cat(out, 48, n, "Super+");
+    if (b == 0) { return 0; }
+    if ((held & KEYMOD_SUPER) != 0) { n = settings_cat(out, 48, n, "Super+"); }
     if ((held & KEYMOD_CTRL) != 0) { n = settings_cat(out, 48, n, "Ctrl+"); }
     if ((held & KEYMOD_ALT) != 0) { n = settings_cat(out, 48, n, "Alt+"); }
     if ((held & KEYMOD_SHIFT) != 0) { n = settings_cat(out, 48, n, "Shift+"); }
@@ -602,8 +603,8 @@ fn settings_key_text(b: u32, out: *u8) -> u32 {
     return settings_cat(out, 48, n, &w[0]);
 }
 
-// s as a combination settings_key_text writes: it, or 0 if it is not one.
-// Super comes first, the others in any order, each once.
+// s as a combination settings_key_text writes: it, or 0 if it is not one
+// (or ""). Super, if held, comes first, the others in any order, each once.
 fn settings_key_parse(s: *u8) -> u32 {
     let held: u32 = 0;
     let at: u32 = 0;
@@ -623,8 +624,10 @@ fn settings_key_parse(s: *u8) -> u32 {
             return 0;
         }
         let m: u32 = 0;
-        if (streq(&part[0], "Super") == 1) { m = KEYMOD_SUPER; }
-        else if (held == 0) { return 0; }       // Super first
+        if (streq(&part[0], "Super") == 1) {
+            if (at != 0) { return 0; }          // Super first
+            m = KEYMOD_SUPER;
+        }
         if (streq(&part[0], "Ctrl") == 1) { m = KEYMOD_CTRL; }
         if (streq(&part[0], "Alt") == 1) { m = KEYMOD_ALT; }
         if (streq(&part[0], "Shift") == 1) { m = KEYMOD_SHIFT; }
@@ -678,6 +681,183 @@ fn settings_keys_save(name: *u8, k: *settings_keys) -> i32 {
         a = a + 1;
     }
     return settings_store("/Shared/Config", name, "xuco", &body[0]);
+}
+
+// ---- an app's own commands (roadmap 2.8c5d2b) ----
+//
+// /Shared/Config/<name>-<program>.<slot>.xuco, name "commands" (a test's
+// own otherwise), program the app's (its program's last name without the
+// extension, as the display server started it): `commands`, a list of
+// [command, keys] pairs, ["dark", "Ctrl+D"], keys "" for none. The set is
+// all the app's commands, the toolkit's own (copy, paste...) among them,
+// each with the keys the user chose, so a set the store takes has no two
+// commands on one combination however the app's defaults lie. Super is
+// the system's (roadmap 2.8, Keybinds), and so are Alt+Tab, Alt+F4,
+// Ctrl+Alt+F2 and Ctrl+Alt+Delete (the toolkit's tk_key_reserved: an
+// xtest holds the two equal); a combination needs Ctrl or Alt, or is F1
+// to F12. A set the store does not take is left aside whole when read:
+// the app keeps its own keys. The display server reads it as it starts the
+// app and gives it to the app's toolkit (window.xfxn WIN_CMDS_SLOT), and
+// writes it when Settings' Keyboard page changes it (DS_OP_COMMANDS).
+
+const SETTINGS_CMDS: u32 = 40;          // commands in one set (window.xfxn WIN_CMDS; an xtest holds them equal)
+const SETTINGS_CMD_NAME: u32 = 32;      // a command's name with its NUL (tk_command's, the launcher's LN_NAME)
+const SETTINGS_CMDS_BODY: u32 = 1920;   // the most a set's text may be, in a SETTINGS_MAX document
+
+struct settings_cmds {
+    n: u32,
+    bind: [40]u32,      // SETTINGS_CMDS: as settings_keys', 0 for no key
+    name: [1280]u8      // SETTINGS_CMDS x SETTINGS_CMD_NAME: command i's at i x 32, NUL-ended
+}
+
+fn settings_cmd_name(k: *settings_cmds, i: u32) -> *u8 { return &k.name[i * SETTINGS_CMD_NAME]; }
+
+// Is name a command's name, as the server takes one (dsv_command_ok): a to
+// z, digits, '-' and '.', not starting with '-', not empty, at most 31
+// bytes? 1 if so.
+fn settings_cmd_name_ok(name: *u8) -> u32 {
+    let n: u32 = 0;
+    while (n < SETTINGS_CMD_NAME && name[n] != 0) {
+        let c: u8 = name[n];
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45 || c == 46)) { return 0; }
+        n = n + 1;
+    }
+    if (n == 0 || n == SETTINGS_CMD_NAME || name[0] == 45) { return 0; }
+    return 1;
+}
+
+// May an app's command have combination b (0: none)? 0, or E_ACCESS_DENIED
+// (the system's: Super held, Alt+Tab, Alt+Shift+Tab, Alt+F4, Ctrl+Alt+F2,
+// Ctrl+Alt+Delete), or E_INVALID_ARGS (a bit past the four modifiers, a key
+// no combination may end in, or one that types: neither Ctrl nor Alt held,
+// and not F1 to F12). tk_bind_check's rules, for the keys a file can name.
+fn settings_cmd_bind_ok(b: u32) -> i32 {
+    if (b == 0) { return 0; }
+    let code: u32 = b & 0xFF;
+    let held: u32 = b >> 8;
+    if ((held & (0 - 1 - KEYMOD_HELD)) != 0) { return E_INVALID_ARGS; }
+    if ((held & KEYMOD_SUPER) != 0) { return E_ACCESS_DENIED; }
+    let w: [16]u8;
+    if (settings_key_word(code, &w[0]) == 0) { return E_INVALID_ARGS; }
+    if ((held & (KEYMOD_CTRL | KEYMOD_ALT)) == KEYMOD_ALT && code == KC_TAB) { return E_ACCESS_DENIED; }
+    if (held == KEYMOD_ALT && code == KC_F4) { return E_ACCESS_DENIED; }
+    if (held == (KEYMOD_CTRL | KEYMOD_ALT) && code == KC_F2) { return E_ACCESS_DENIED; }
+    if ((held & (KEYMOD_CTRL | KEYMOD_ALT)) == (KEYMOD_CTRL | KEYMOD_ALT) && code == KC_DELETE) { return E_ACCESS_DENIED; }
+    if ((code < KC_F1 || code > KC_F12) && (held & (KEYMOD_CTRL | KEYMOD_ALT)) == 0) { return E_INVALID_ARGS; }
+    return 0;
+}
+
+// Is k a set the store takes? 0, or E_INVALID_ARGS (too many, a name that
+// is not one or named twice, or settings_cmd_bind_ok's), E_ACCESS_DENIED
+// (settings_cmd_bind_ok's), or E_ALREADY_EXISTS (two commands on one
+// combination).
+fn settings_cmds_ok(k: *settings_cmds) -> i32 {
+    if (k.n > SETTINGS_CMDS) { return E_INVALID_ARGS; }
+    let i: u32 = 0;
+    while (i < k.n) {
+        if (settings_cmd_name_ok(settings_cmd_name(k, i)) == 0) { return E_INVALID_ARGS; }
+        let rc: i32 = settings_cmd_bind_ok(k.bind[i]);
+        if (rc != 0) { return rc; }
+        i = i + 1;
+    }
+    i = 0;
+    while (i < k.n) {
+        let j: u32 = i + 1;
+        while (j < k.n) {
+            if (streq(settings_cmd_name(k, i), settings_cmd_name(k, j)) == 1) { return E_INVALID_ARGS; }
+            if (k.bind[i] != 0 && k.bind[i] == k.bind[j]) { return E_ALREADY_EXISTS; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The command of k named so, or SETTINGS_CMDS for none.
+fn settings_cmds_find(k: *settings_cmds, name: *u8) -> u32 {
+    let i: u32 = 0;
+    while (i < k.n && i < SETTINGS_CMDS) {
+        if (streq(settings_cmd_name(k, i), name) == 1) { return i; }
+        i = i + 1;
+    }
+    return SETTINGS_CMDS;
+}
+
+// The domain of program's set, "<name>-<program>", into out (room for 64):
+// 1, or 0 for a name or program it cannot be (empty, or too long).
+fn settings_cmds_domain(name: *u8, program: *u8, out: *u8) -> u32 {
+    if (name[0] == 0 || program[0] == 0 || strlen(name) > 15 || strlen(program) > 31) { return 0; }
+    let n: u32 = 0;
+    out[0] = 0;
+    n = settings_cat(out, 64, n, name);
+    n = settings_cat(out, 64, n, "-");
+    settings_cat(out, 64, n, program);
+    return 1;
+}
+
+// What domain name holds for program, into k: none (k.n 0) if it holds
+// nothing, or a set the store does not take.
+fn settings_cmds_read(name: *u8, program: *u8, k: *settings_cmds) -> void {
+    k.n = 0;
+    let dom: [64]u8;
+    if (settings_cmds_domain(name, program, &dom[0]) == 0) { return; }
+    let text: [2048]u8;     // SETTINGS_MAX
+    let seq: u32 = 0;
+    let len: i32 = settings_load("/Shared/Config", &dom[0], "xuco", &text[0], sizeof text, &seq);
+    if (len <= 0) { return; }
+    let root: xd_val;
+    let list: xd_val;
+    xd_root(&text[0], len as u32, &root);
+    if (xd_get(&text[0], &root, "commands", &list) != 1 || list.kind != XD_LIST) { return; }
+    let it: xd_val;
+    let j: u32 = 0;
+    while (xd_item(&text[0], &list, j, &it) == 1) {
+        let c: xd_val;
+        if (j >= SETTINGS_CMDS || it.kind != XD_LIST || xd_item(&text[0], &it, 2, &c) == 1) { k.n = 0; return; }
+        let a: xd_val;
+        let b: xd_val;
+        let s: [48]u8;
+        if (xd_item(&text[0], &it, 0, &a) != 1 || xd_item(&text[0], &it, 1, &b) != 1
+            || xd_str(&text[0], &a, settings_cmd_name(k, j), SETTINGS_CMD_NAME) < 0
+            || xd_str(&text[0], &b, &s[0], sizeof s) < 0) { k.n = 0; return; }
+        k.bind[j] = 0;
+        if (s[0] != 0) {
+            k.bind[j] = settings_key_parse(&s[0]);
+            if (k.bind[j] == 0) { k.n = 0; return; }
+        }
+        j = j + 1;
+        k.n = j;
+    }
+    if (settings_cmds_ok(k) != 0) { k.n = 0; }
+}
+
+// k saved as program's set in domain name: 0, settings_cmds_ok's refusal,
+// E_INVALID_ARGS (no domain for them), E_NO_RESOURCES (too long for a
+// document), or the store's error.
+fn settings_cmds_save(name: *u8, program: *u8, k: *settings_cmds) -> i32 {
+    let rc: i32 = settings_cmds_ok(k);
+    if (rc != 0) { return rc; }
+    let dom: [64]u8;
+    if (settings_cmds_domain(name, program, &dom[0]) == 0) { return E_INVALID_ARGS; }
+    let body: [1920]u8;     // SETTINGS_CMDS_BODY
+    let s: [48]u8;
+    let n: u32 = 0;
+    body[0] = 0;
+    n = settings_cat(&body[0], sizeof body, n, "commands = [");
+    let i: u32 = 0;
+    while (i < k.n) {
+        if (i != 0) { n = settings_cat(&body[0], sizeof body, n, ","); }
+        n = settings_cat(&body[0], sizeof body, n, "\n    [\"");
+        n = settings_cat(&body[0], sizeof body, n, settings_cmd_name(k, i));
+        n = settings_cat(&body[0], sizeof body, n, "\", \"");
+        settings_key_text(k.bind[i], &s[0]);
+        n = settings_cat(&body[0], sizeof body, n, &s[0]);
+        n = settings_cat(&body[0], sizeof body, n, "\"]");
+        i = i + 1;
+    }
+    n = settings_cat(&body[0], sizeof body, n, "\n]\n");
+    if (n + 1 >= SETTINGS_CMDS_BODY) { return E_NO_RESOURCES; }    // cut short: settings_cat stops there
+    return settings_store("/Shared/Config", &dom[0], "xuco", &body[0]);
 }
 
 // ---- the apps (roadmap 2.8c3b) ----

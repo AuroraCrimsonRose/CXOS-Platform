@@ -21,6 +21,7 @@ commands = [
     { command = "keyboard.repeat", name = "Repeat keys held down", keywords = ["keyboard", "repeat", "typematic", "hold", "keys"] },
     { command = "keyboard.faster", name = "Repeat keys faster", keywords = ["keyboard", "repeat", "rate", "speed", "keys"] },
     { command = "keyboard.slower", name = "Repeat keys slower", keywords = ["keyboard", "repeat", "rate", "speed", "keys"] },
+    { command = "page.shortcuts", name = "Shortcuts", keywords = ["keys", "keyboard", "shortcuts", "commands", "bindings"] },
     { command = "page.pointer", name = "Pointer", keywords = ["mouse", "cursor", "speed", "buttons", "touchpad"] },
     { command = "pointer.faster", name = "Faster pointer", keywords = ["mouse", "cursor", "speed", "sensitivity"] },
     { command = "pointer.slower", name = "Slower pointer", keywords = ["mouse", "cursor", "speed", "sensitivity"] },

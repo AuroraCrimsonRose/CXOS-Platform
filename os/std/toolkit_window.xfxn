@@ -177,6 +177,26 @@ fn tk_win_icons(tw: *tk_win, ui: *tk_ui) -> u32 {
     return 1;
 }
 
+// The keys the user gave the app's commands (2.8c5d2b), from slot
+// WIN_CMDS_SLOT (the server's, window.xfxn), mapped read-only and given to
+// ui (tk_keys_take): after tk_init, before the app makes its own commands.
+// 1 if they were taken, else 0 (none given, or refused: the app's own).
+fn tk_win_keys(ui: *tk_ui) -> u32 {
+    let h: i32 = args_handle(WIN_CMDS_SLOT);
+    if (h <= 0) { return 0; }
+    let a: vm_map_args;
+    memzero((&a) as *u8, sizeof a);
+    a.object = h as u32;
+    a.length = sizeof(win_cmds) as u64;
+    a.prot = MPROT_READ;
+    if (vm_map(&a) != E_OK) { return 0; }
+    let k: win_cmds;
+    memcpy((&k) as *u8, a.addr as *u8, sizeof k);
+    vm_unmap(a.addr, 0);
+    if (tk_keys_take(ui, k.n, &k.bind[0], &k.name[0]) != 0) { return 0; }
+    return 1;
+}
+
 // The program's string tables, from slot WIN_LOCALE_SLOT (the server's,
 // window.xfxn), mapped read-only, copied and checked (lc_parse) and given
 // to ui (tk_set_locale): the locale's, then English to fall back on. A

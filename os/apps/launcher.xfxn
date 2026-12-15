@@ -152,6 +152,7 @@ fn _start() -> void {
     tk_win_fonts(&la_win, &la_ui);
     tk_win_icons(&la_win, &la_ui);
     tk_win_locale(&la_win, &la_ui);     // before any text is kept: it rebuilds the arena
+    tk_win_keys(&la_ui);           // the keys the user gave its commands (2.8c5d2b)
     if (la_build() != 0) { exit(3); }
     if (tk_win_open(&la_win, &la_ui, ep, "Launcher", 0) != 0) { exit(4); }
     let ev: tk_event;

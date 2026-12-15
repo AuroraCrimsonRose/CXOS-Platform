@@ -35,21 +35,23 @@ import "keyvault.xfxn";
 import "licences.xfxn";
 import "fmt.xfxn";
 import "bootmode.xfxn";
+import "launch.xfxn";       // 2.8c5d2b: the apps with an index, for their keys
 
-const SG_PAGES: u32 = 6;
+const SG_PAGES: u32 = 7;
 const SG_P_APPEARANCE: u32 = 0;     // the pages, in the sidebar's order
 const SG_P_DISPLAY: u32 = 1;
 const SG_P_KEYBOARD: u32 = 2;
-const SG_P_POINTER: u32 = 3;
-const SG_P_ABOUT: u32 = 4;
-const SG_P_SECURITY: u32 = 5;
+const SG_P_SHORTCUTS: u32 = 3;   // apps' own commands' keys (2.8c5d2b)
+const SG_P_POINTER: u32 = 4;
+const SG_P_ABOUT: u32 = 5;
+const SG_P_SECURITY: u32 = 6;
 
 global sg_ui: tk_ui;
 global sg_win: tk_win;
 global sg_side: u32;            // the sidebar, a list
-global sg_item: [6]u32;         // SG_PAGES: its rows
-global sg_page: [6]u32;         // SG_PAGES: the pages, in a stack
-global sg_cmd: [6]u32;          // SG_PAGES: each page's command
+global sg_item: [7]u32;         // SG_PAGES: its rows
+global sg_page: [7]u32;         // SG_PAGES: the pages, in a stack
+global sg_cmd: [7]u32;          // SG_PAGES: each page's command
 global sg_cur: u32;             // the page shown
 
 // The pages: each one's command, its sidebar text's key, its heading's and
@@ -58,6 +60,7 @@ fn sg_page_cmd(k: u32) -> *u8 {
     if (k == SG_P_APPEARANCE) { return "page.appearance"; }
     if (k == SG_P_DISPLAY) { return "page.display"; }
     if (k == SG_P_KEYBOARD) { return "page.keyboard"; }
+    if (k == SG_P_SHORTCUTS) { return "page.shortcuts"; }
     if (k == SG_P_POINTER) { return "page.pointer"; }
     if (k == SG_P_ABOUT) { return "page.about"; }
     return "page.security";
@@ -66,6 +69,7 @@ fn sg_page_key(k: u32) -> *u8 {
     if (k == SG_P_APPEARANCE) { return "settings-appearance"; }
     if (k == SG_P_DISPLAY) { return "settings-display"; }
     if (k == SG_P_KEYBOARD) { return "settings-keyboard"; }
+    if (k == SG_P_SHORTCUTS) { return "settings-shortcuts"; }
     if (k == SG_P_POINTER) { return "settings-pointer"; }
     if (k == SG_P_ABOUT) { return "settings-about"; }
     return "settings-security";
@@ -74,6 +78,7 @@ fn sg_page_line(k: u32) -> *u8 {
     if (k == SG_P_APPEARANCE) { return "settings-appearance-line"; }
     if (k == SG_P_DISPLAY) { return "settings-display-line"; }
     if (k == SG_P_KEYBOARD) { return "settings-keyboard-line"; }
+    if (k == SG_P_SHORTCUTS) { return "settings-shortcuts-line"; }
     if (k == SG_P_POINTER) { return "settings-pointer-line"; }
     if (k == SG_P_ABOUT) { return "settings-about-line"; }
     return "settings-security-line";
@@ -158,6 +163,7 @@ fn sg_build() -> u32 {
         if (k == SG_P_APPEARANCE && sg_appearance(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_DISPLAY && sg_display(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_KEYBOARD && sg_keyboard(sg_page[k]) != 0) { return 1; }
+        if (k == SG_P_SHORTCUTS && sg_shortcuts(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_POINTER && sg_pointer(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_ABOUT && sg_about(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_SECURITY && sg_security(sg_page[k]) != 0) { return 1; }
@@ -814,6 +820,7 @@ fn sg_keys_button(id: u32) -> void {
     let a: u32 = 0;
     while (a < SG_ACTS) {
         if (id == sg_key_b[a]) {
+            sg_cmds_stop();
             let k: win_keys;
             sg_keys_copy(&k, &sg_binds);
             if (win_keys_ask(&sg_win.w, WIN_KEYS_CAPTURE, &k) == 0) {
@@ -846,6 +853,335 @@ fn sg_keys_key(code: u32, mods: u32) -> void {
     k.bind[sg_key_wait] = code | ((mods & KEYMOD_HELD) << 8);
     sg_key_wait = SG_ACTS;      // the server's capture took that one and ended
     sg_keys_ask(&k);
+}
+
+// ---- Shortcuts (c5d2b): each app's own commands, the user's to move ----
+//
+// The apps with an index (/System/Apps/<name>.xoin, read as the launcher
+// reads it) are listed; the one chosen has a row for each command its index
+// names, then the toolkit's own (copy, paste...), each showing its keys:
+// the user's if the server holds a set for the app (DS_OP_COMMANDS), else
+// the app's own. A row chosen and Change keys pressed, the next key pressed
+// is taken whole (tk_grab), so none of Settings' own commands runs on it:
+// Esc keeps the old keys, Backspace leaves the command none, anything else
+// is its. The whole set, a row each, is asked of the server, which keeps it
+// or refuses it whole as the store takes it (settings_cmds_ok); the rows
+// then show what it holds, the line why it refused. An app takes its keys
+// the next time it starts. Revert puts back each app's set as Settings
+// found it, Defaults leaves every app its own keys (an empty set).
+
+const SG_CROWS: u32 = 32;        // the table's rows: the most commands one app shows
+const SG_CAPPS: u32 = 8;         // apps listed
+const SG_CTEXT_CAP: u32 = 32;    // a cell's text, kept (tk_key_name's room, a command's name)
+global sg_ln: ln_list;           // /System/Apps
+global sg_capps: u32;            // the list of apps
+global sg_capp: [8]u32;          // SG_CAPPS: each one's manifest in sg_ln
+global sg_capp_n: u32;
+global sg_capp_cur: u32;         // the app shown, or SG_CAPPS
+global sg_ctable: u32;           // the table, its rows, their cells' texts
+global sg_crow: [32]u32;         // SG_CROWS
+global sg_cname_t: [32]u32;
+global sg_ckey_t: [32]u32;
+global sg_ccmd: [1024]u8;        // SG_CROWS x 32: each row's command
+global sg_cbind: [32]u32;        // its keys as shown (0 none)
+global sg_cown: [32]u32;         // the app's own
+global sg_cfrom: [32]u32;        // its index entry in sg_ln, or TK_NONE for the toolkit's own
+global sg_cstd: [32]u32;         // the toolkit's own: its TK_CMD_*
+global sg_cn: u32;
+global sg_cwait: u32;            // the row whose keys are awaited, or SG_CROWS
+global sg_cchange: u32;          // Change keys
+global sg_cm_revert: u32;        // the page's Revert and Defaults
+global sg_cm_defaults: u32;
+global sg_csaid: u32;            // the line, and its text
+global sg_csaid_t: u32;
+global sg_cwas: [8]win_cmds;     // SG_CAPPS: each app's set as Settings found it, for Revert
+global sg_cwas_known: [8]u32;
+
+fn sg_cstd_key(k: u32) -> *u8 {
+    if (k == TK_CMD_COPY) { return "settings-cmds-copy"; }
+    if (k == TK_CMD_CUT) { return "settings-cmds-cut"; }
+    if (k == TK_CMD_PASTE) { return "settings-cmds-paste"; }
+    if (k == TK_CMD_SELECT_ALL) { return "settings-cmds-select-all"; }
+    if (k == TK_CMD_UNDO) { return "settings-cmds-undo"; }
+    return "settings-cmds-redo";
+}
+
+fn sg_capp_program(a: u32) -> *u8 { return &sg_ln.app[sg_capp[a]].program[0]; }
+
+// The line under the table says message key, or goes ("").
+fn sg_cmds_say(key: *u8) -> void {
+    if (key[0] == 0) { tk_set_flags(&sg_ui, sg_csaid, TK_F_HIDDEN, 0); return; }
+    let t: [512]u8;         // TK_MSG_BYTES
+    let mn: u8 = TK_MN_NONE;
+    tk_look(&sg_ui, key, 0 as *u8, 0, &t[0], &mn);
+    tk_rewrite_text(&sg_ui, sg_csaid_t, SG_SAID_CAP, &t[0]);
+    tk_set_flags(&sg_ui, sg_csaid, 0, TK_F_HIDDEN);
+}
+
+// The rows made to say the shown app's commands and their keys, the one
+// awaited saying so; the rest hidden, and empty (Copy reads the cells).
+fn sg_cmds_show() -> void {
+    let r: u32 = 0;
+    while (r < SG_CROWS) {
+        let t: [512]u8;     // TK_MSG_BYTES
+        let mn: u8 = TK_MN_NONE;
+        t[0] = 0;
+        if (r < sg_cn) {
+            if (sg_cfrom[r] == TK_NONE) { tk_look(&sg_ui, sg_cstd_key(sg_cstd[r]), 0 as *u8, 0, &t[0], &mn); }
+            else { strcopy(&t[0], &sg_ln.app[sg_cfrom[r]].name[0], SG_CTEXT_CAP); }
+        }
+        tk_rewrite_text(&sg_ui, sg_cname_t[r], SG_CTEXT_CAP, &t[0]);
+        t[0] = 0;
+        if (r < sg_cn) {
+            if (r == sg_cwait) { tk_look(&sg_ui, "settings-keys-waiting", 0 as *u8, 0, &t[0], &mn); }
+            else if (sg_cbind[r] == 0) { tk_look(&sg_ui, "settings-cmds-none", 0 as *u8, 0, &t[0], &mn); }
+            else { tk_key_name(&sg_ui, sg_cbind[r] & 0xFF, sg_cbind[r] >> 8, &t[0]); }
+        }
+        tk_rewrite_text(&sg_ui, sg_ckey_t[r], SG_CTEXT_CAP, &t[0]);
+        if (r < sg_cn) { tk_set_flags(&sg_ui, sg_crow[r], 0, TK_F_HIDDEN); }
+        else { tk_set_flags(&sg_ui, sg_crow[r], TK_F_HIDDEN, 0); }
+        r = r + 1;
+    }
+}
+
+// The Shortcuts page: the apps, the chosen one's commands, Revert and
+// Defaults.
+fn sg_shortcuts(page: u32) -> u32 {
+    if (sg_cmds_rows(page) != 0) { return 1; }
+    return sg_two_buttons(page, &sg_cm_revert, &sg_cm_defaults);
+}
+
+// The apps, the table, Change keys, the lines: 0, or 1. The apps are the
+// ones with an index.
+fn sg_cmds_rows(page: u32) -> u32 {
+    let blank: [33]u8;      // SG_CTEXT_CAP + 1
+    let i: u32 = 0;
+    while (i < SG_CTEXT_CAP) { blank[i] = 32; i = i + 1; }
+    blank[SG_CTEXT_CAP] = 0;
+    let row: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (row == 0) { return 1; }
+    tk_set_spacing(&sg_ui, row, 8, 0);
+    sg_capps = tk_add_key(&sg_ui, row, TK_LIST, "settings-cmds-apps");
+    if (sg_capps == 0) { return 1; }
+    tk_set_min(&sg_ui, sg_capps, 140, 120);
+    let sc: u32 = tk_add(&sg_ui, row, TK_SCROLL, 0 as *u8);
+    if (sc == 0) { return 1; }
+    tk_set_min(&sg_ui, sc, 340, 120);
+    sg_ctable = tk_add_key(&sg_ui, sc, TK_TABLE, "settings-cmds-table");
+    if (sg_ctable == 0) { return 1; }
+    let h: u32 = tk_add(&sg_ui, sg_ctable, TK_ITEM, 0 as *u8);
+    if (h == 0 || tk_add_key(&sg_ui, h, TK_ITEM, "settings-cmds-command") == 0
+        || tk_add_key(&sg_ui, h, TK_ITEM, "settings-cmds-keys") == 0) { return 1; }
+    let r: u32 = 0;
+    while (r < SG_CROWS) {
+        sg_crow[r] = tk_add(&sg_ui, sg_ctable, TK_ITEM, 0 as *u8);
+        if (sg_crow[r] == 0) { return 1; }
+        let a: u32 = tk_add(&sg_ui, sg_crow[r], TK_ITEM, 0 as *u8);
+        let b: u32 = tk_add(&sg_ui, sg_crow[r], TK_ITEM, 0 as *u8);
+        sg_cname_t[r] = tk_keep_text(&sg_ui, &blank[0]);
+        sg_ckey_t[r] = tk_keep_text(&sg_ui, &blank[0]);
+        if (a == 0 || b == 0 || sg_cname_t[r] == TK_NONE || sg_ckey_t[r] == TK_NONE) { return 1; }
+        if (tk_show_text(&sg_ui, a, sg_cname_t[r]) != 0 || tk_show_text(&sg_ui, b, sg_ckey_t[r]) != 0) { return 1; }
+        r = r + 1;
+    }
+    sg_cchange = tk_add_key(&sg_ui, page, TK_BUTTON, "settings-cmds-change");
+    if (sg_cchange == 0) { return 1; }
+    let said: [161]u8;      // SG_SAID_CAP + 1
+    i = 0;
+    while (i < SG_SAID_CAP) { said[i] = 32; i = i + 1; }
+    said[SG_SAID_CAP] = 0;
+    sg_csaid = tk_add(&sg_ui, page, TK_LABEL, 0 as *u8);
+    sg_csaid_t = tk_keep_text(&sg_ui, &said[0]);
+    if (sg_csaid == 0 || sg_csaid_t == TK_NONE) { return 1; }
+    if (tk_show_text(&sg_ui, sg_csaid, sg_csaid_t) != 0) { return 1; }
+    tk_set_flags(&sg_ui, sg_csaid, TK_F_MUTED | TK_F_HIDDEN, 0);
+    if (sg_note(page, "settings-cmds-later") != 0) { return 1; }
+    // the apps: a manifest with at least one command indexed
+    sg_capp_n = 0;
+    ln_load(&sg_ln, "/System/Apps");
+    let e: u32 = 0;
+    while (e < sg_ln.n && sg_capp_n < SG_CAPPS) {
+        let has: u32 = 0;
+        let j: u32 = 0;
+        while (j < sg_ln.n) {
+            if (sg_ln.app[j].cmd[0] != 0 && sg_ln.app[j].of == e) { has = 1; }
+            j = j + 1;
+        }
+        if (sg_ln.app[e].cmd[0] == 0 && has == 1) {
+            if (tk_add(&sg_ui, sg_capps, TK_ITEM, &sg_ln.app[e].name[0]) == 0) { return 1; }
+            sg_capp[sg_capp_n] = e;
+            sg_cwas_known[sg_capp_n] = 0;
+            sg_capp_n = sg_capp_n + 1;
+        }
+        e = e + 1;
+    }
+    sg_capp_cur = SG_CAPPS;
+    sg_cwait = SG_CROWS;
+    sg_cn = 0;
+    sg_cmds_show();
+    return 0;
+}
+
+// The rows' keys as set holds them: a command it names, its keys there;
+// any other, the app's own.
+fn sg_cmds_apply(set: *win_cmds) -> void {
+    let r: u32 = 0;
+    while (r < sg_cn) {
+        sg_cbind[r] = sg_cown[r];
+        let i: u32 = 0;
+        while (i < set.n && i < WIN_CMDS) {
+            if (streq(&set.name[i * 32], &sg_ccmd[r * 32]) == 1) { sg_cbind[r] = set.bind[i]; }
+            i = i + 1;
+        }
+        r = r + 1;
+    }
+}
+
+// What the server holds for the shown app, into the rows; 0, or its error.
+fn sg_cmds_ask() -> i32 {
+    let set: win_cmds;
+    set.n = 0;
+    let rc: i32 = win_cmds_ask(&sg_win.w, WIN_CMDS_ASK, sg_capp_program(sg_capp_cur), &set);
+    if (rc != 0) { set.n = 0; }
+    sg_cmds_apply(&set);
+    if (sg_cwas_known[sg_capp_cur] == 0 && rc == 0) {
+        memcpy((&sg_cwas[sg_capp_cur]) as *u8, (&set) as *u8, sizeof set);
+        sg_cwas_known[sg_capp_cur] = 1;
+    }
+    return rc;
+}
+
+// App a shown: a row for each of its commands, then the toolkit's own.
+fn sg_cmds_load(a: u32) -> void {
+    if (a >= sg_capp_n) { return; }
+    tk_grab(&sg_ui, 0);
+    sg_cwait = SG_CROWS;
+    sg_capp_cur = a;
+    let e: u32 = sg_capp[a];
+    let n: u32 = 0;
+    let j: u32 = 0;
+    while (j < sg_ln.n && n < SG_CROWS) {
+        if (sg_ln.app[j].cmd[0] != 0 && sg_ln.app[j].of == e) {
+            strcopy(&sg_ccmd[n * 32], &sg_ln.app[j].cmd[0], 32);
+            sg_cown[n] = sg_ln.app[j].key;
+            sg_cfrom[n] = j;
+            n = n + 1;
+        }
+        j = j + 1;
+    }
+    let k: u32 = 1;
+    while (k <= TK_CMD_STD && n < SG_CROWS) {
+        strcopy(&sg_ccmd[n * 32], tk_std_name(k), 32);
+        sg_cown[n] = tk_std_bind(k);
+        sg_cfrom[n] = TK_NONE;
+        sg_cstd[n] = k;
+        n = n + 1;
+        k = k + 1;
+    }
+    sg_cn = n;
+    sg_cmds_ask();
+    sg_cmds_say("");
+    sg_cmds_show();
+}
+
+// The window is open: the first app shown.
+fn sg_cmds_start() -> void {
+    if (sg_capp_n == 0) { return; }
+    let first: u32 = tk_rows_first(&sg_ui, tk_index(&sg_ui, sg_capps));
+    if (first != TK_NONE) { tk_select(&sg_ui, sg_capps, tk_id(&sg_ui, first)); }
+    sg_cmds_load(0);
+}
+
+// set asked of the server for the shown app: the rows then say what it
+// holds, and the line why it refused, if it did.
+fn sg_cmds_set(set: *win_cmds) -> void {
+    let rc: i32 = win_cmds_ask(&sg_win.w, WIN_CMDS_SET, sg_capp_program(sg_capp_cur), set);
+    if (rc == 0) {
+        sg_cmds_apply(set);
+        sg_cmds_say("");
+    } else {
+        if (rc == E_ALREADY_EXISTS) { sg_cmds_say("settings-cmds-taken"); }
+        else if (rc == E_ACCESS_DENIED) { sg_cmds_say("settings-cmds-fixed"); }
+        else if (rc == E_INVALID_ARGS) { sg_cmds_say("settings-cmds-invalid"); }
+        else { sg_cmds_say("settings-cmds-failed"); }
+        sg_cmds_ask();
+    }
+    sg_cmds_show();
+}
+
+// No keys awaited any longer.
+fn sg_cmds_stop() -> void {
+    if (sg_cwait == SG_CROWS) { return; }
+    tk_grab(&sg_ui, 0);
+    sg_cwait = SG_CROWS;
+    sg_cmds_show();
+}
+
+// Change keys pressed, or Enter on a row: the next key pressed is the
+// chosen row's.
+fn sg_cmds_button(id: u32) -> void {
+    if (id == 0) { return; }
+    if (id == sg_cm_revert) { sg_cmds_reset(0); return; }
+    if (id == sg_cm_defaults) { sg_cmds_reset(1); return; }
+    if (id != sg_cchange && id != sg_ctable) { return; }
+    sg_keys_stop();
+    sg_keys_show();
+    let sel: u32 = tk_selected(&sg_ui, sg_ctable);
+    let r: u32 = 0;
+    while (r < sg_cn && sg_crow[r] != sel) { r = r + 1; }
+    if (sel == 0 || r >= sg_cn) { sg_cmds_say("settings-cmds-pick"); return; }
+    sg_cwait = r;
+    tk_grab(&sg_ui, 1);
+    sg_cmds_say("settings-cmds-press");
+    sg_cmds_show();
+}
+
+// The key taken whole while a row's keys are awaited (TK_EV_KEY).
+fn sg_cmds_key(code: u32, mods: u32) -> void {
+    if (sg_cwait == SG_CROWS) { return; }
+    let r: u32 = sg_cwait;
+    sg_cwait = SG_CROWS;
+    let held: u32 = mods & KEYMOD_HELD;
+    if (code == KC_ESC && held == 0) { sg_cmds_say(""); sg_cmds_show(); return; }
+    let b: u32 = code | (held << 8);
+    if (code == KC_BACKSPACE && held == 0) { b = 0; }
+    let set: win_cmds;
+    set.n = sg_cn;
+    let i: u32 = 0;
+    while (i < sg_cn) {
+        strcopy(&set.name[i * 32], &sg_ccmd[i * 32], 32);
+        set.bind[i] = sg_cbind[i];
+        i = i + 1;
+    }
+    set.bind[r] = b;
+    sg_cmds_set(&set);
+}
+
+// The list of apps changed by the user: the app chosen shown.
+fn sg_cmds_change(id: u32, val: i32) -> void {
+    if (id == sg_capps && val >= 0) { sg_cmds_load(val as u32); }
+}
+
+// Revert (defaults 0): each app's set as Settings found it; Defaults: every
+// app its own keys. Then the shown app as the server has it.
+fn sg_cmds_reset(defaults: u32) -> void {
+    sg_cmds_stop();
+    let bad: u32 = 0;
+    let a: u32 = 0;
+    while (a < sg_capp_n) {
+        let set: win_cmds;
+        set.n = 0;
+        let go: u32 = defaults;
+        if (defaults == 0 && sg_cwas_known[a] == 1) {
+            memcpy((&set) as *u8, (&sg_cwas[a]) as *u8, sizeof set);
+            go = 1;
+        }
+        if (go == 1 && win_cmds_ask(&sg_win.w, WIN_CMDS_SET, sg_capp_program(a), &set) != 0) { bad = 1; }
+        a = a + 1;
+    }
+    if (sg_capp_cur < sg_capp_n) { sg_cmds_ask(); }
+    if (bad == 1) { sg_cmds_say("settings-cmds-failed"); } else { sg_cmds_say(""); }
+    sg_cmds_show();
 }
 
 // ---- Display (c5c2): the mode at the next start ----
@@ -1306,6 +1642,7 @@ fn _start() -> void {
         tk_win_fonts(&sg_win, &sg_ui);
         tk_win_icons(&sg_win, &sg_ui);
         tk_win_locale(&sg_win, &sg_ui);     // before any text is kept: it rebuilds the arena
+        tk_win_keys(&sg_ui);           // the keys the user gave its commands (2.8c5d2b)
     }
     let base: u32 = sg_ui.cmd_n;       // the toolkit's own (copy, paste...), not ours
     if (sg_build() != 0) { exit(3); }
@@ -1316,6 +1653,7 @@ fn _start() -> void {
     sg_show(sg_cur);    // the title, now there is a window to give it to
     sg_in_start();      // the keyboard and the pointer as the server has them
     sg_keys_start();    // and the system's keys
+    sg_cmds_start();    // and the first app's own (2.8c5d2b)
     if (sg_pending[0] != 0) { sg_run(&sg_pending[0]); sg_pending[0] = 0; }
     let ev: tk_event;
     while (1 == 1) {
@@ -1332,12 +1670,13 @@ fn _start() -> void {
             else if (name != (0 as *u8)) { sg_run(name); }
         }
         if (ev.kind == TK_EV_LOOK) { sg_look_show(); }
-        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); sg_in_button(ev.id); sg_keys_button(ev.id); }
-        if (ev.kind == TK_EV_KEY) { sg_keys_key(ev.code, ev.mods); }
+        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); sg_in_button(ev.id); sg_keys_button(ev.id); sg_cmds_button(ev.id); }
+        if (ev.kind == TK_EV_KEY) { sg_keys_key(ev.code, ev.mods); sg_cmds_key(ev.code, ev.mods); }
         if (ev.kind == TK_EV_CHANGE && ev.id != sg_side) {
             sg_look_change(ev.id, ev.value);
             sg_display_change(ev.id, ev.value);
             sg_in_change(ev.id, ev.value);
+            sg_cmds_change(ev.id, ev.value);
         }
         if (ev.kind == TK_EV_CHANGE && ev.id == sg_side && ev.value >= 0) {
             // a row chosen in the sidebar runs its page's command

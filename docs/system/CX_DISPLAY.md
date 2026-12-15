@@ -483,8 +483,38 @@ and gone with that client. Esc keeps the old one; Keyboard's Revert and
 Defaults put the keys back with the rest of the page; the line under them
 says why a set was refused. The system's screen puts them back as
 they were made (K, below): a set bound so that the user cannot reach
-Settings is undone where nothing bound can be in the way. Apps' own
-commands, rebindable from the same page, are c5d2b; a second layout c5d3.
+Settings is undone where nothing bound can be in the way.
+
+Apps' own commands (2.8c5d2b) are the user's to move too, from Settings'
+Shortcuts page (its own page: on the Keyboard page the table made that page
+too slow to draw in QEMU; Aurora, 2026-12-15). An app's index (`/System/Apps/<name>.xoin`, std/launch.xfxn) may say
+each command's keys (`key = "Ctrl+D"`); an index with two commands on one
+key, or keys an app's command may not have, is refused whole, and an
+xtest holds the gallery's index to the commands the gallery makes. The
+user's keys for an app are a whole set, every command the index names and
+the toolkit's six, kept by the server in `/Shared/Config/commands-<program>.xuco`
+(`commands = [["dark", "Ctrl+J"], ...]`, keys "" for none;
+`settings_cmds_*`): taken whole or refused whole as the store takes it
+(`settings_cmds_ok`: two on one `E_ALREADY_EXISTS`; Super, Alt+Tab,
+Alt+F4, Ctrl+Alt+F2 or Ctrl+Alt+Delete `E_ACCESS_DENIED`, as
+`tk_key_reserved`, which an xtest holds equal key by key; one that types,
+neither Ctrl nor Alt held and not F1 to F12, `E_INVALID_ARGS`), and a
+file holding a set the store does not take is left aside: the app keeps
+its own. Settings asks for and sets an app's set (`DS_OP_COMMANDS`, the
+set in a memory object, `win_cmds_ask`; asking is anybody's, setting a
+platform-signed app's alone; `E_NOT_FOUND` with no domain, as on a
+virtual screen until a test names one). The server reads the set as it
+starts the app, by its program's last name, and gives it to the app in
+a memory object (`WIN_CMDS_SLOT`, `dsv_cmds_mem`), which the toolkit
+takes (toolkit §7): **an app takes its new keys the next time it
+starts**, as the page says. The page lists the apps with an index; the
+one chosen has a row for each of its commands and the toolkit's own,
+with the keys it has; a row chosen and Change keys (or Enter on the row)
+pressed, the next key pressed is taken whole (`tk_grab`), Settings' own
+Ctrl+C included: Esc keeps the old keys, Backspace leaves the command
+none, anything else is its, the whole set asked of the server. Revert
+puts back each app's set as Settings found it, Defaults gives every app
+its own keys (an empty set). A second layout is c5d3.
 
 ## 7. Input and trusted UI
 

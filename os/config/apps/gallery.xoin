@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// gallery.xoin - the widget gallery's commands, as the launcher finds them
+// and Settings' Keyboard page shows them (std/launch.xfxn, roadmap
+// 2.8c5d2b). Each command is one apps/gallery_pages.xfxn makes by the same
+// name, on the same keys; xtest holds the two lists equal.
+program  = "gallery"
+commands = [
+    { command = "dark", name = "Dark mode", key = "Ctrl+D", keywords = ["dark", "light", "theme"] },
+    { command = "scale-100", name = "Size 100 %", key = "Ctrl+1", keywords = ["scale", "size", "zoom"] },
+    { command = "scale-150", name = "Size 150 %", key = "Ctrl+2", keywords = ["scale", "size", "zoom"] },
+    { command = "scale-200", name = "Size 200 %", key = "Ctrl+3", keywords = ["scale", "size", "zoom"] },
+    { command = "contrast", name = "High contrast", key = "Ctrl+Shift+H", keywords = ["contrast", "accessibility"] },
+    { command = "inspect", name = "Inspector overlay", key = "Ctrl+Shift+I", keywords = ["inspector", "accessibility", "debug"] },
+]
