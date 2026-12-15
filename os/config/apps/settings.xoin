@@ -16,6 +16,7 @@ commands = [
     { command = "appearance.accent.purple", name = "Purple accent", keywords = ["accent", "colour", "color", "highlight", "theme"] },
     { command = "appearance.accent.pink", name = "Pink accent", keywords = ["accent", "colour", "color", "highlight", "theme"] },
     { command = "appearance.accent.orange", name = "Orange accent", keywords = ["accent", "colour", "color", "highlight", "theme"] },
+    { command = "page.display", name = "Display", keywords = ["screen", "resolution", "mode", "monitor", "size"] },
     { command = "page.about", name = "About", keywords = ["version", "system", "licences", "licenses", "credits"] },
     { command = "about.copy-info", name = "Copy system info", keywords = ["about", "version", "processor", "cpu", "memory", "report"] },
     { command = "page.security", name = "Security", keywords = ["keys", "signers", "trust", "certificates"] },

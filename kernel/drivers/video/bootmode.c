@@ -165,7 +165,16 @@ int syscall_boot_mode(uint32_t op, uint32_t width, uint32_t height, uint64_t uin
     if (op == BOOTMODE_STORE) bm_store(&rec, width, height, cw, ch);
     else if (bm_keep(&rec) != 0) rc = E_INVALID_ARGS;
     if (rc == E_OK && write_rec() != DISK_OK) { rec = was; rc = E_IO; }
+    struct cxk_boot_mode now = rec;
     storage_unlock();
+    /* what the next boot will do, said (2.8c5c2: `cxk verify-bootmode` sees
+       a trial kept by the session's Settings by it) */
+    if (rc == E_OK) {
+        if (op == BOOTMODE_KEEP) log_mode("the trial's mode kept:", now.width, now.height);
+        else if (now.state == CXBM_KEPT) log_mode("mode kept for the next boot:", now.width, now.height);
+        else if (now.state == CXBM_TRIAL) log_mode("mode on trial from the next boot:", now.width, now.height);
+        else klog("BOOTMODE", SEV_INFO, "the loader chooses the mode from the next boot");
+    }
     return rc;
 }
 

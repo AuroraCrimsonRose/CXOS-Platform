@@ -1,0 +1,156 @@
+# 2.8c5c2: the display mode chosen and kept in Settings. The Display page
+# (os/apps/settings_app.xfxn), the X tests' run putting the record as a
+# trial's boot leaves it and back (kernel/ktest_loader.c xt_trial_put), and
+# "Copy system info" showing About (its page constant).
+# Tests: xtest's "settings: Display, a mode's trial kept" (st_display) and
+# "settings: About, the system and its licences" (st_about); the runner's
+# own. The session asking (os/apps/displayd.xfxn) and the kernel's keep line
+# are cxk verify-bootmode's, sabotaged by hand: see the commit.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+[keep-not-focused]
+# opened on its command during a trial, Display leaves the focus in the sidebar
+expect = x: settings: Display, a mode's trial kept @ step 9102
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        tk_focus(&sg_ui, sg_keep);
+===
+        tk_focus(&sg_ui, sg_side);
+>>>
+
+[keep-asks-nothing]
+# Keep asks the kernel nothing
+expect = x: settings: Display, a mode's trial kept @ step 9102
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        rc = boot_mode(BOOTMODE_KEEP, 0, 0, &sg_bi);
+===
+        rc = boot_mode(BOOTMODE_QUERY, 0, 0, &sg_bi);
+>>>
+
+[keep-always-on]
+# Keep stays on with nothing on trial, and keeps the focus
+expect = x: settings: Display, a mode's trial kept @ step 9106
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (st == SG_DL_TRYING) { on = 1; }
+===
+    on = 1;
+>>>
+
+[row-not-stored]
+# a row chosen stores nothing
+expect = x: settings: Display, a mode's trial kept @ step 9106
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (id != sg_modes || sg_bi_ok == 0 || v < 0 || (v as u32) >= sg_mode_n) { return; }
+===
+    if (id != sg_modes || sg_bi_ok == 0 || v < 0 || (v as u32) >= sg_mode_n || v >= 0) { return; }
+>>>
+
+[trial-said-kept]
+# a mode on trial for the next start is said to be kept
+expect = x: settings: Display, a mode's trial kept @ step 9107
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    else if (sg_bi.state == BOOTMODE_TRIAL) { st = SG_DL_TRIAL; }
+===
+    else if (sg_bi.state == BOOTMODE_TRIAL) { st = SG_DL_KEPT; }
+>>>
+
+[trying-unsaid]
+# this start's trial is not said
+expect = x: settings: Display, a mode's trial kept @ step 9100
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    else if (sg_bi.state == BOOTMODE_TRYING) { st = SG_DL_TRYING; }
+===
+    else if (sg_bi.state == BOOTMODE_TRYING) { st = SG_DL_LOADER; }
+>>>
+
+[default-stores-now]
+# "Let the computer choose" stores this screen's mode
+expect = x: settings: Display, a mode's trial kept @ step 9108
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        rc = boot_mode(BOOTMODE_STORE, 0, 0, &sg_bi);
+===
+        rc = boot_mode(BOOTMODE_STORE, sg_bi.width, sg_bi.height, &sg_bi);
+>>>
+
+[rows-not-copied]
+# the list's rows are left out of the page's text
+expect = x: settings: Display, a mode's trial kept @ step 9099
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if ((kind == TK_LABEL || kind == TK_ITEM) && (sg_ui.node[i].flags & TK_F_HIDDEN) == 0
+===
+        if ((kind == TK_LABEL || kind == 0xFFFF) && (sg_ui.node[i].flags & TK_F_HIDDEN) == 0
+>>>
+
+[hidden-copied]
+# the lines not shown are copied too
+expect = x: settings: Display, a mode's trial kept @ step 9104
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if ((kind == TK_LABEL || kind == TK_ITEM) && (sg_ui.node[i].flags & TK_F_HIDDEN) == 0
+===
+        if ((kind == TK_LABEL || kind == TK_ITEM) && (sg_ui.node[i].flags & TK_F_HIDDEN) == (sg_ui.node[i].flags & TK_F_HIDDEN)
+>>>
+
+[now-unsaid]
+# this screen's mode is not on the page
+expect = x: settings: Display, a mode's trial kept @ step 9099
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        sg_mode_text(&t[0], sg_bi.width, sg_bi.height);
+        if (sg_data(page, &t[0]) == 0) { return 1; }
+===
+        sg_mode_text(&t[0], sg_bi.width, sg_bi.height);
+>>>
+
+[copy-info-on-appearance]
+# Copy system info shows Appearance, as it did since c5b1
+expect = x: settings: About, the system and its licences @ step 9027
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    tk_win_copy_text(&sg_win, &sg_info[0], n);
+    sg_show(SG_P_ABOUT);
+===
+    tk_win_copy_text(&sg_win, &sg_info[0], n);
+    sg_show(SG_P_APPEARANCE);
+>>>
+
+[runner-no-trial]
+# the X tests' run leaves the record as it found it: no trial to keep
+expect = x: settings: Display, a mode's trial kept @ step 9097
+narrow = yes
+edit = kernel/ktest_loader.c
+<<<
+    if (!b->fb_addr || bootmode_save(saved) != 0) return 0;
+===
+    if (!b->fb_addr || bootmode_save(saved) != 0 || b->fb_addr) return 0;
+>>>
+
+[runner-record-left]
+# the record is not put back after the X tests' run (nor after the session
+# test's, which a gate boot cannot see: its record was blank already)
+expect = x tests: the runner ran cleanly
+narrow = yes
+edit = kernel/ktest_loader.c
+<<<
+    if (bootmode_restore(saved) != 0 || bootmode_save(now) != 0) return 0;
+===
+    if (bootmode_save(now) != 0) return 0;
+>>>

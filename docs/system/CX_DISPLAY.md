@@ -543,10 +543,23 @@ place of Haiku's and Serenity's few seconds to keep a mode set at once
 (`ScreenWindow::_Apply`, `MonitorSettingsWidget::apply_settings`), which
 cannot work when the mode changes only across a reboot. Storing the mode the
 boot is in needs no trial; 0 x 0 hands the choice back to the loader.
-`cxk verify-bootmode` boots a copy three times: a trial set and, unkept,
-undone; one the firmware does not offer, never set and undone.
-*Not built:* Settings' Display page and the trial boot asking to keep the mode
-(2.8c5c2); the UEFI path (GOP modes, the same record).
+**Built (2.8c5c2), choosing and keeping it:** Settings' Display page says
+this screen's mode, lists every mode the firmware offers with the one stored
+chosen, and stores the row the user chooses; "Let the computer choose" stores
+0 x 0. Keep is on only during a trial. A session whose boot is a trial asks:
+the display server, once the session's first ordinary window is up, opens
+Settings on `page.display`, and Settings, opened on that command during a
+trial, gives Keep the focus, so Enter keeps the mode (from the sidebar it
+does not: there the user is going through the pages). Keep and the default
+are buttons only, as Appearance's Revert and Defaults are. The kernel logs
+each store and keep (`BOOTMODE`). In the X tests' run the record is put as a
+trial's boot leaves it, and back after (`ktest_loader.c` `xt_trial_put`), so
+`st_display` reads the page during a trial and keeps it by Enter.
+`cxk verify-bootmode` boots a copy four times: a trial set, asked about and
+kept by Enter on the guest's keyboard (QMP `send-key`); another, asked
+about and unkept, gone back to the kept one; one the firmware does not
+offer, never set and undone.
+*Not built:* the UEFI path (GOP modes, the same record).
 
 **Vulkan is the only GPU API.** OpenGL, if needed, through Zink. Shaders from
 the X Graphics Language compiled to SPIR-V. **Explicit sync from day one:**

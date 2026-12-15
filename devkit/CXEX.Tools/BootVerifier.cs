@@ -282,7 +282,8 @@ public static class BootVerifier
     /// (<c>cxk verify-crashlog</c>). Only ever on a copy.
     /// </summary>
     public static BootVerdict Run(string image, string serialLog, TimeSpan timeout, Func<string, BootVerdict> classify,
-                                  Action<string>? progress, string? cpu, bool snapshot, UsbHost? usb = null, string? foreignDisk = null, QemuArch arch = QemuArch.X86_64, string? smp = null, bool stress = false, string? screendump = null)
+                                  Action<string>? progress, string? cpu, bool snapshot, UsbHost? usb = null, string? foreignDisk = null, QemuArch arch = QemuArch.X86_64, string? smp = null, bool stress = false, string? screendump = null,
+                                  Func<string, string?>? keys = null)
     {
         if (File.Exists(serialLog)) File.Delete(serialLog);
 
@@ -295,7 +296,8 @@ public static class BootVerifier
             CreateNoWindow = true,
         };
         var config = ConfigFor(image, serialLog, cpu, snapshot, usb, foreignDisk, arch, smp, stress);
-        if (screendump is not null) config.QmpPort = Qmp.FreePort();
+        // keys: given the log so far, the key to press now (QEMU's name), or null
+        if (screendump is not null || keys is not null) config.QmpPort = Qmp.FreePort();
         foreach (string a in QemuTool.BuildArguments(config)) psi.ArgumentList.Add(a);
 
         using var qemu = Process.Start(psi)
@@ -313,6 +315,15 @@ public static class BootVerifier
             {
                 Thread.Sleep(500);
                 string log = ReadShared(serialLog);
+                if (keys?.Invoke(log) is string key)
+                {
+                    try { Qmp.SendKey(config.QmpPort!.Value, key, TimeSpan.FromSeconds(30)); }
+                    catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or System.Text.Json.JsonException)
+                    {
+                        verdict = new BootVerdict(BootOutcome.Fail, $"the key {key} could not be pressed: {e.Message}", null);
+                        break;
+                    }
+                }
                 verdict = classify(log);
                 // A pass is read once more a second later: what the prompt
                 // is followed by (a refusal, a panic) lands just after it.

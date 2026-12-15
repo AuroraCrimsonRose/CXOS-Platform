@@ -17,12 +17,11 @@
 // the server runs it once (dsv_open). An option changed is one command run;
 // a keybind, the launcher and a script can run it as well (roadmap 2.8a2).
 //
-// The pages so far: Appearance (c5b1), and About and Security, both
-// read-only (c5a). Each has
+// The pages so far: Appearance (c5b), Display (c5c2), and About and
+// Security, both read-only (c5a). Each has
 // Copy (the toolkit's copy, Ctrl+C anywhere but a field): the page's text
-// onto the clipboard, a line a label. The accent (c5b2), Display,
-// Keyboard, Pointer, Language and input, Time and date and Apps join with
-// their steps (c5b2 to c5f).
+// onto the clipboard, a line a label or a row. Keyboard, Pointer, Language
+// and input, Time and date and Apps join with their steps (c5d to c5f).
 //
 // `settings --commands` ends at once, its exit code how many commands it
 // adds to the toolkit's own (copy, paste and the rest): xtest holds that
@@ -33,32 +32,40 @@ import "toolkit_window.xfxn";
 import "keyvault.xfxn";
 import "licences.xfxn";
 import "fmt.xfxn";
+import "bootmode.xfxn";
 
-const SG_PAGES: u32 = 3;
+const SG_PAGES: u32 = 4;
+const SG_P_APPEARANCE: u32 = 0;     // the pages, in the sidebar's order
+const SG_P_DISPLAY: u32 = 1;
+const SG_P_ABOUT: u32 = 2;
+const SG_P_SECURITY: u32 = 3;
 
 global sg_ui: tk_ui;
 global sg_win: tk_win;
 global sg_side: u32;            // the sidebar, a list
-global sg_item: [3]u32;         // SG_PAGES: its rows
-global sg_page: [3]u32;         // SG_PAGES: the pages, in a stack
-global sg_cmd: [3]u32;          // SG_PAGES: each page's command
+global sg_item: [4]u32;         // SG_PAGES: its rows
+global sg_page: [4]u32;         // SG_PAGES: the pages, in a stack
+global sg_cmd: [4]u32;          // SG_PAGES: each page's command
 global sg_cur: u32;             // the page shown
 
 // The pages: each one's command, its sidebar text's key, its heading's and
 // its first line's.
 fn sg_page_cmd(k: u32) -> *u8 {
-    if (k == 0) { return "page.appearance"; }
-    if (k == 1) { return "page.about"; }
+    if (k == SG_P_APPEARANCE) { return "page.appearance"; }
+    if (k == SG_P_DISPLAY) { return "page.display"; }
+    if (k == SG_P_ABOUT) { return "page.about"; }
     return "page.security";
 }
 fn sg_page_key(k: u32) -> *u8 {
-    if (k == 0) { return "settings-appearance"; }
-    if (k == 1) { return "settings-about"; }
+    if (k == SG_P_APPEARANCE) { return "settings-appearance"; }
+    if (k == SG_P_DISPLAY) { return "settings-display"; }
+    if (k == SG_P_ABOUT) { return "settings-about"; }
     return "settings-security";
 }
 fn sg_page_line(k: u32) -> *u8 {
-    if (k == 0) { return "settings-appearance-line"; }
-    if (k == 1) { return "settings-about-line"; }
+    if (k == SG_P_APPEARANCE) { return "settings-appearance-line"; }
+    if (k == SG_P_DISPLAY) { return "settings-display-line"; }
+    if (k == SG_P_ABOUT) { return "settings-about-line"; }
     return "settings-security-line";
 }
 
@@ -73,6 +80,7 @@ fn sg_show(k: u32) -> void {
     }
     tk_rows_pick(&sg_ui, tk_index(&sg_ui, sg_side), tk_index(&sg_ui, sg_item[k]), 0);
     sg_cur = k;
+    if (k == SG_P_DISPLAY) { sg_display_show(); }    // the shell's `display` may have moved it
     if (sg_win.open == 1) {
         let t: [64]u8;
         let mn: u8 = TK_MN_NONE;
@@ -96,6 +104,18 @@ fn sg_run(name: *u8) -> u32 {
     if (streq(name, "about.copy-info") == 1) { sg_copy_info(); return 1; }
     if (sg_option(name) == 1) { return 1; }
     return 0;
+}
+
+// A command Settings was opened on (`--open`, or WM_EV_OPEN): run; and
+// Display, during a mode's trial, gives Keep the focus, the one thing the
+// page asks then (the display server opens it so as the trial's session
+// starts). Not from the sidebar: there the user is going through the pages.
+fn sg_open_cmd(name: *u8) -> void {
+    sg_run(name);
+    if (streq(name, sg_page_cmd(SG_P_DISPLAY)) == 1 && sg_bi_ok == 1
+        && (tk_flags(&sg_ui, sg_keep) & TK_F_DISABLED) == 0) {
+        tk_focus(&sg_ui, sg_keep);
+    }
 }
 
 fn sg_build() -> u32 {
@@ -124,15 +144,16 @@ fn sg_build() -> u32 {
         let line: u32 = tk_add_key(&sg_ui, sg_page[k], TK_LABEL, sg_page_line(k));
         if (line == 0) { return 1; }
         tk_set_flags(&sg_ui, line, TK_F_MUTED, 0);
-        if (k == 0 && sg_appearance(sg_page[k]) != 0) { return 1; }
-        if (k == 1 && sg_about(sg_page[k]) != 0) { return 1; }
-        if (k == 2 && sg_security(sg_page[k]) != 0) { return 1; }
+        if (k == SG_P_APPEARANCE && sg_appearance(sg_page[k]) != 0) { return 1; }
+        if (k == SG_P_DISPLAY && sg_display(sg_page[k]) != 0) { return 1; }
+        if (k == SG_P_ABOUT && sg_about(sg_page[k]) != 0) { return 1; }
+        if (k == SG_P_SECURITY && sg_security(sg_page[k]) != 0) { return 1; }
         let copy: u32 = tk_add_key(&sg_ui, sg_page[k], TK_BUTTON, "settings-copy");
         if (copy == 0 || tk_set_command(&sg_ui, copy, TK_CMD_COPY) != 0) { return 1; }
         k = k + 1;
     }
     tk_focus(&sg_ui, sg_side);
-    sg_show(0);
+    sg_show(SG_P_APPEARANCE);
     return 0;
 }
 
@@ -290,7 +311,7 @@ fn sg_option(name: *u8) -> u32 {
         if (a == WIN_ACCENTS) { return 0; }
         l = sg_with_accent(l, a);
     }
-    sg_show(0);
+    sg_show(SG_P_APPEARANCE);
     if (sg_win.open == 0) { strcopy(&sg_pending[0], name, 32); return 1; }
     sg_ask(q, l);
     return 1;
@@ -324,6 +345,191 @@ fn sg_look_change(id: u32, v: i32) -> void {
         if (v != 0) { l = l | WIN_LOOK_CONTRAST; }
         sg_ask(sg_q, l);
     }
+}
+
+// ---- Display (c5c2): the mode at the next start ----
+//
+// On the BIOS path the mode is the loader's, set as the computer starts, so
+// a mode chosen here is stored for it (SYS_BOOT_MODE, std/bootmode.xfxn) and
+// shows from the next start. That start is its trial: the mode is kept only
+// if it is kept during it, when the user can see it, or the start after
+// goes back (docs/system/CX_DISPLAY.md section 8). The list is the modes the
+// firmware offers, the one stored chosen; choosing a row stores it. Keep is
+// on only during a trial, and the page opened by its command then gives it
+// the focus (sg_open_cmd): the display server opens it so as the trial's
+// session starts. Keep and "Let the computer choose" are buttons only, as
+// Revert and Defaults are: they mean something only on this page. After
+// each, the page shows what the kernel says, never what was asked: a
+// refusal leaves the list on the mode stored.
+
+const SG_DL: u32 = 9;           // the state lines; none, one or a few shown
+const SG_DL_NOWHERE: u32 = 0;
+const SG_DL_LOADER: u32 = 1;
+const SG_DL_KEPT: u32 = 2;
+const SG_DL_TRIAL: u32 = 3;
+const SG_DL_TRYING: u32 = 4;
+const SG_DL_NOT_KEPT: u32 = 5;
+const SG_DL_NOT_SET: u32 = 6;
+const SG_DL_REFUSED: u32 = 7;
+const SG_DL_FAILED: u32 = 8;
+
+global sg_bi: boot_mode_info;
+global sg_bi_ok: u32;           // 1 once the kernel has answered
+global sg_dl: [9]u32;           // SG_DL: the lines
+global sg_modes: u32;           // the list of modes
+global sg_mode_row: [64]u32;    // BOOT_MODES_MAX: its rows
+global sg_mode_n: u32;
+global sg_keep: u32;            // the buttons
+global sg_default: u32;
+global sg_said: u32;            // the last change's refusal, a line; SG_DL none
+
+fn sg_dl_key(k: u32) -> *u8 {
+    if (k == SG_DL_NOWHERE) { return "settings-display-nowhere"; }
+    if (k == SG_DL_LOADER) { return "settings-display-loader"; }
+    if (k == SG_DL_KEPT) { return "settings-display-kept"; }
+    if (k == SG_DL_TRIAL) { return "settings-display-trial"; }
+    if (k == SG_DL_TRYING) { return "settings-display-trying"; }
+    if (k == SG_DL_NOT_KEPT) { return "settings-display-not-kept"; }
+    if (k == SG_DL_NOT_SET) { return "settings-display-not-set"; }
+    if (k == SG_DL_REFUSED) { return "settings-display-refused"; }
+    return "settings-display-failed";
+}
+
+// "<width> x <height>", into t (24 bytes): data, the same in every language.
+fn sg_mode_text(t: *u8, w: u32, h: u32) -> u32 {
+    let n: u32 = u32_to_dec(t, 24, w);
+    n = n + strcopy(&t[n], " x ", 24 - n);
+    return n + u32_to_dec(&t[n], 24 - n, h);
+}
+
+fn sg_display(page: u32) -> u32 {
+    let t: [24]u8;
+    sg_said = SG_DL;
+    sg_bi_ok = 0;
+    sg_mode_n = 0;
+    memzero((&sg_bi) as *u8, sizeof sg_bi);
+    if (boot_mode(BOOTMODE_QUERY, 0, 0, &sg_bi) == 0) { sg_bi_ok = 1; }
+    if (sg_bi_ok == 0) {
+        if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-display-unknown") == 0) { return 1; }
+        return 0;
+    }
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-display-now") == 0) { return 1; }
+    if (sg_bi.width == 0) {
+        if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-display-no-screen") == 0) { return 1; }
+    } else {
+        sg_mode_text(&t[0], sg_bi.width, sg_bi.height);
+        if (sg_data(page, &t[0]) == 0) { return 1; }
+    }
+    let k: u32 = 0;
+    while (k < SG_DL) {
+        sg_dl[k] = tk_add_key(&sg_ui, page, TK_LABEL, sg_dl_key(k));
+        if (sg_dl[k] == 0) { return 1; }
+        tk_set_flags(&sg_ui, sg_dl[k], TK_F_HIDDEN, 0);
+        k = k + 1;
+    }
+    let krow: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (krow == 0) { return 1; }
+    sg_keep = tk_add_key(&sg_ui, krow, TK_BUTTON, "settings-display-keep");
+    if (sg_keep == 0) { return 1; }
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-display-modes") == 0) { return 1; }
+    let sc: u32 = tk_add(&sg_ui, page, TK_SCROLL, 0 as *u8);
+    if (sc == 0) { return 1; }
+    tk_set_min(&sg_ui, sc, TK_LIST_W + TK_BAR + 2, 120);
+    sg_modes = tk_add_key(&sg_ui, sc, TK_LIST, "settings-display-modes");
+    if (sg_modes == 0) { return 1; }
+    while (sg_mode_n < sg_bi.count && sg_mode_n < BOOT_MODES_MAX) {
+        sg_mode_text(&t[0], sg_bi.mode_width[sg_mode_n] as u32, sg_bi.mode_height[sg_mode_n] as u32);
+        sg_mode_row[sg_mode_n] = tk_add(&sg_ui, sg_modes, TK_ITEM, &t[0]);
+        if (sg_mode_row[sg_mode_n] == 0) { return 1; }
+        sg_mode_n = sg_mode_n + 1;
+    }
+    let drow: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (drow == 0) { return 1; }
+    sg_default = tk_add_key(&sg_ui, drow, TK_BUTTON, "settings-display-default");
+    if (sg_default == 0) { return 1; }
+    let note: u32 = tk_add_key(&sg_ui, page, TK_LABEL, "settings-display-note");
+    if (note == 0) { return 1; }
+    tk_set_flags(&sg_ui, note, TK_F_MUTED, 0);
+    sg_display_show();
+    return 0;
+}
+
+fn sg_shown(id: u32, on: u32) -> void {
+    if (on == 1) { tk_set_flags(&sg_ui, id, 0, TK_F_HIDDEN); }
+    else { tk_set_flags(&sg_ui, id, TK_F_HIDDEN, 0); }
+}
+
+fn sg_enabled(id: u32, on: u32) -> void {
+    if (on == 1) { tk_set_flags(&sg_ui, id, 0, TK_F_DISABLED); }
+    else { tk_set_flags(&sg_ui, id, TK_F_DISABLED, 0); }
+}
+
+// The page made to say what the kernel says now (no events).
+fn sg_display_show() -> void {
+    if (sg_bi_ok == 0 || boot_mode(BOOTMODE_QUERY, 0, 0, &sg_bi) != 0) { return; }
+    let st: u32 = SG_DL_LOADER;
+    if ((sg_bi.flags & BOOTMODE_F_RECORD) == 0) { st = SG_DL_NOWHERE; }
+    else if (sg_bi.state == BOOTMODE_KEPT) { st = SG_DL_KEPT; }
+    else if (sg_bi.state == BOOTMODE_TRIAL) { st = SG_DL_TRIAL; }
+    else if (sg_bi.state == BOOTMODE_TRYING) { st = SG_DL_TRYING; }
+    let k: u32 = 0;
+    while (k < SG_DL) {
+        let on: u32 = 0;
+        if (k == st || k == sg_said) { on = 1; }
+        if (k == SG_DL_NOT_KEPT && sg_bi.boot == BOOTMODE_BOOT_NOT_KEPT) { on = 1; }
+        if (k == SG_DL_NOT_SET && sg_bi.boot == BOOTMODE_BOOT_NOT_SET) { on = 1; }
+        sg_shown(sg_dl[k], on);
+        k = k + 1;
+    }
+    // the mode stored, chosen in the list; none for the loader's choice
+    let r: u32 = TK_NONE;
+    k = 0;
+    while (k < sg_mode_n && st != SG_DL_NOWHERE && sg_bi.state != BOOTMODE_NONE) {
+        if ((sg_bi.mode_width[k] as u32) == sg_bi.stored_width && (sg_bi.mode_height[k] as u32) == sg_bi.stored_height) {
+            r = tk_index(&sg_ui, sg_mode_row[k]);
+        }
+        k = k + 1;
+    }
+    tk_rows_pick(&sg_ui, tk_index(&sg_ui, sg_modes), r, 0);
+    let on: u32 = 0;
+    if (st == SG_DL_TRYING) { on = 1; }
+    sg_enabled(sg_keep, on);
+    on = 0;
+    if (st != SG_DL_NOWHERE && sg_bi.state != BOOTMODE_NONE) { on = 1; }
+    sg_enabled(sg_default, on);
+}
+
+// What a store or a keep answered, as the line that says so.
+fn sg_said_of(rc: i32) -> u32 {
+    if (rc == 0) { return SG_DL; }
+    if (rc == E_ACCESS_DENIED) { return SG_DL_REFUSED; }
+    return SG_DL_FAILED;
+}
+
+// A row chosen by the user: its mode stored for the next start.
+fn sg_display_change(id: u32, v: i32) -> void {
+    if (id != sg_modes || sg_bi_ok == 0 || v < 0 || (v as u32) >= sg_mode_n) { return; }
+    let w: u32 = sg_bi.mode_width[v as u32] as u32;
+    let h: u32 = sg_bi.mode_height[v as u32] as u32;
+    if (sg_bi.state != BOOTMODE_NONE && w == sg_bi.stored_width && h == sg_bi.stored_height) { return; }
+    sg_said = sg_said_of(boot_mode(BOOTMODE_STORE, w, h, &sg_bi));
+    sg_display_show();
+}
+
+// Keep or "Let the computer choose" pressed. A button that goes off with
+// what it did leaves the focus to the list.
+fn sg_display_button(id: u32) -> void {
+    if (sg_bi_ok == 0 || (id != sg_keep && id != sg_default)) { return; }
+    let rc: i32 = 0;
+    if (id == sg_keep) {
+        rc = boot_mode(BOOTMODE_KEEP, 0, 0, &sg_bi);
+        if (rc == E_INVALID_ARGS) { rc = 0; }      // no longer on trial: nothing to say
+    } else {
+        rc = boot_mode(BOOTMODE_STORE, 0, 0, &sg_bi);
+    }
+    sg_said = sg_said_of(rc);
+    sg_display_show();
+    if ((tk_flags(&sg_ui, id) & TK_F_DISABLED) != 0) { tk_focus(&sg_ui, sg_modes); }
 }
 
 // ---- About (c5a2b): this computer, its system, and the licences ----
@@ -476,7 +682,7 @@ fn sg_copy_info() -> void {
     if (system_query(&sg_si) == 0) { sg_si_ok = 1; }     // memory free as it is now
     let n: u32 = sg_info_text();
     tk_win_copy_text(&sg_win, &sg_info[0], n);
-    sg_show(0);
+    sg_show(SG_P_ABOUT);
     tk_focus(&sg_ui, sg_info_btn);
 }
 
@@ -549,16 +755,18 @@ fn sg_security(page: u32) -> u32 {
 
 global sg_text: [4096]u8;       // WM_CLIP_MAX
 
-// The shown page's text, a line for each label in order, those in a
-// scroll view among them, into sg_text -> its length. What Copy puts on
-// the clipboard, and what xtest reads back.
+// The shown page's text, a line for each label and list row in order, those
+// in a scroll view among them, the hidden left out, into sg_text -> its
+// length. What Copy puts on the clipboard, and what xtest reads back.
 fn sg_page_text() -> u32 {
     let n: u32 = 0;
     let top: u32 = tk_index(&sg_ui, sg_page[sg_cur]);
     let i: u32 = tk_after_in(&sg_ui, top, top);
     while (i != TK_NONE) {
         let s: *u8 = tk_text_of(&sg_ui, i);
-        if (sg_ui.node[i].kind == TK_LABEL && s != (0 as *u8) && s[0] != 0) {
+        let kind: u32 = sg_ui.node[i].kind;
+        if ((kind == TK_LABEL || kind == TK_ITEM) && (sg_ui.node[i].flags & TK_F_HIDDEN) == 0
+            && s != (0 as *u8) && s[0] != 0) {
             n = n + strcopy(&sg_text[n], s, 4096 - n);
             n = n + strcopy(&sg_text[n], "\n", 4096 - n);
         }
@@ -601,7 +809,7 @@ fn _start() -> void {
     let base: u32 = sg_ui.cmd_n;       // the toolkit's own (copy, paste...), not ours
     if (sg_build() != 0) { exit(3); }
     if (counting == 1) { exit((sg_ui.cmd_n - base) as i32); }
-    if (open[0] != 0) { sg_run(&open[0]); }
+    if (open[0] != 0) { sg_open_cmd(&open[0]); }
     // resizable by the user too (a new scale resizes it either way: tk_win_relook)
     if (tk_win_open(&sg_win, &sg_ui, ep, "Settings", WM_F_RESIZE) != 0) { exit(4); }
     sg_show(sg_cur);    // the title, now there is a window to give it to
@@ -613,7 +821,7 @@ fn _start() -> void {
         if (ev.kind == TK_EV_GONE) { exit(5); }
         if (ev.kind == TK_EV_OPEN) {
             let cmd: [32]u8;
-            if (win_opened(&sg_win.w, &cmd[0]) > 0) { sg_run(&cmd[0]); }
+            if (win_opened(&sg_win.w, &cmd[0]) > 0) { sg_open_cmd(&cmd[0]); }
         }
         if (ev.kind == TK_EV_COMMAND) {
             let name: *u8 = tk_command_name(&sg_ui, ev.value as u32);
@@ -621,8 +829,11 @@ fn _start() -> void {
             else if (name != (0 as *u8)) { sg_run(name); }
         }
         if (ev.kind == TK_EV_LOOK) { sg_look_show(); }
-        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); }
-        if (ev.kind == TK_EV_CHANGE && ev.id != sg_side) { sg_look_change(ev.id, ev.value); }
+        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); }
+        if (ev.kind == TK_EV_CHANGE && ev.id != sg_side) {
+            sg_look_change(ev.id, ev.value);
+            sg_display_change(ev.id, ev.value);
+        }
         if (ev.kind == TK_EV_CHANGE && ev.id == sg_side && ev.value >= 0) {
             // a row chosen in the sidebar runs its page's command
             tk_run(&sg_ui, sg_cmd[ev.value as u32], TK_NONE);

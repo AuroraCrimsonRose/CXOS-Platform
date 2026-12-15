@@ -54,6 +54,9 @@
 #include "diag/testhook.h"      /* race_arm at RP_SPAWN_TAKE, live_take */
 #include "vcache.h"
 #include "config.h"
+#include "boot/cxbi.h"          /* the modes the loader listed: the x run's trial */
+#include "drivers/video/bootmode.h"
+#include "drivers/video/bootmoderec.h"
 
 extern const struct cxex_load_ops cxex_kernel_load_ops;   /* cxex_loadk.c */
 
@@ -1561,9 +1564,32 @@ done:
     return step == 0;
 }
 
+/* The boot mode record with nothing on trial while a test runs (2.8c5c2):
+ * a session started on a trial's boot opens Settings to ask for the mode
+ * to be kept (displayd), a window the test did not open. The record as it
+ * was in saved: 1, or 0 with nothing changed (no record area). */
+static int kt_no_trial(uint8_t saved[16]) {
+    if (bootmode_save(saved) != 0) return 0;
+    uint8_t blank[16] = { 0 };
+    if (bootmode_restore(blank) != 0) {
+        (void)bootmode_restore(saved);
+        return 0;
+    }
+    return 1;
+}
+
+/* The record put back as saved, and read back so: 1, or 0. */
+static int kt_record_back(const uint8_t saved[16]) {
+    uint8_t now[16];
+    if (bootmode_restore(saved) != 0 || bootmode_save(now) != 0) return 0;
+    for (int i = 0; i < 16; i++) if (now[i] != saved[i]) return 0;
+    return 1;
+}
+
 /* The session goes on with no window open (Aurora, 2026-12-10): displayd
    --session with one wdemo and its taskbar; Alt+F4 closes the wdemo, and
-   the server is still there a while after, until Ctrl+Alt+F2 ends it. */
+   the server is still there a while after, until Ctrl+Alt+F2 ends it. On
+   a trial's boot, with the trial off the record while it runs. */
 int ktest_display_session(void) {
     if (!fb_active()) return 1;
     static const char prog[] = "/Shared/Programs/displayd.xuex";
@@ -1587,6 +1613,8 @@ int ktest_display_session(void) {
     uint32_t live0 = proc_live();
     int32_t ph = -1;
     int step;
+    uint8_t bm_saved[16];
+    int bm_off = kt_no_trial(bm_saved);
 
     a->image = 0; a->image_len = 0; a->name = user_addr(path);
     a->broker_endpoint = -1; a->caps = want; a->job = 0;
@@ -1645,6 +1673,11 @@ done:
         htab_close(tab, ph);
         (void)proc_live_settles(live0);
     }
+    /* 8: the record as it was: a trial's boot is still one */
+    if (bm_off && !kt_record_back(bm_saved)) {
+        klog("KTEST", SEV_ERR, "display session: the boot mode record was not put back");
+        step = 8;
+    }
     thread_set_caps(thread_current_id(), caps);
     paging_unmap(SHP_VA);
     pmm_free(frame);
@@ -1670,6 +1703,32 @@ static int xt_fixture_put(void) {
         return -1;
     }
     return id;
+}
+
+/* The boot mode record as a trial's boot leaves it (2.8c5c2): this boot's
+ * own mode on trial, to go back to another the firmware offers. Settings'
+ * Display page is then seen to ask for the mode to be kept and to keep it
+ * (xtest's st_display), which only a trial's boot can show. The record as
+ * it was is in saved, put back once the run ends: 1, or 0 with nothing
+ * changed (no record area, no framebuffer, or the disk refused). */
+static int xt_trial_put(uint8_t saved[16]) {
+    const struct cxk_boot_info *b = cxbi();
+    if (!b->fb_addr || bootmode_save(saved) != 0) return 0;
+    uint32_t ow = 0, oh = 0;
+    for (uint32_t i = 0; i < cxbi_mode_count() && !ow; i++)
+        if (cxbi_mode(i)->width != b->fb_width || cxbi_mode(i)->height != b->fb_height) {
+            ow = cxbi_mode(i)->width;
+            oh = cxbi_mode(i)->height;
+        }
+    uint8_t s[BM_SECTOR];
+    struct cxk_boot_mode t = { CXBM_MAGIC, CXBM_VERSION, CXBM_TRYING, (uint16_t)b->fb_width,
+                               (uint16_t)b->fb_height, (uint16_t)ow, (uint16_t)oh };
+    bm_seal(s, &t);
+    if (bootmode_restore(s) != 0) {
+        (void)bootmode_restore(saved);
+        return 0;
+    }
+    return 1;
 }
 
 int ktest_xtests(
@@ -1707,6 +1766,8 @@ int (*report)(const char *, int), int *total) {
     thread_set_caps(thread_current_id(), GRANT_SPAWN | GRANT_ENDPOINT | GRANT_DISK);
     int fixture = xt_fixture_put();
     if (fixture < 0) klog("KTEST", SEV_ERR, "x tests: could not put the key vault's fixture");
+    uint8_t bm_saved[16];
+    int trial = xt_trial_put(bm_saved);
     for (uint32_t i = 0; i < sizeof prog; i++) path[i] = prog[i];
     out[0] = out[1] = -1;
     int32_t ph = -1;
@@ -1767,6 +1828,11 @@ done:
     if (cxfs_resolve("/System/KeyVault/" XT_FIXTURE_NAME, 0) >= 0) {
         klog("KTEST", SEV_ERR, "x tests: the key vault's fixture was left behind");
         step = 6;
+    }
+    /* 7: the boot mode record as it was: the next boot is not the run's */
+    if (trial && !kt_record_back(bm_saved)) {
+        klog("KTEST", SEV_ERR, "x tests: the boot mode record was not put back");
+        step = 7;
     }
     thread_set_caps(thread_current_id(), caps);
     paging_unmap(SHP_VA);

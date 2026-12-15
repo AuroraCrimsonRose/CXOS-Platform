@@ -35,6 +35,29 @@ public static class Qmp
         Command(reader, writer, new { execute = "screendump", arguments = new { filename = path } });
     }
 
+    /// <summary>
+    /// Presses and lets go of one key on the guest's keyboard, by QEMU's name
+    /// for it ("ret", "tab"). Throws when QEMU refuses or stops answering.
+    /// </summary>
+    public static void SendKey(int port, string qcode, TimeSpan timeout)
+    {
+        using var tcp = new TcpClient();
+        tcp.Connect(IPAddress.Loopback, port);
+        tcp.ReceiveTimeout = (int)timeout.TotalMilliseconds;
+        tcp.SendTimeout = (int)timeout.TotalMilliseconds;
+        using var stream = tcp.GetStream();
+        using var reader = new StreamReader(stream, new UTF8Encoding(false));
+        using var writer = new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true, NewLine = "\n" };
+
+        _ = reader.ReadLine();     // the greeting
+        Command(reader, writer, new { execute = "qmp_capabilities" });
+        Command(reader, writer, new
+        {
+            execute = "send-key",
+            arguments = new { keys = new[] { new { type = "qcode", data = qcode } } },
+        });
+    }
+
     private static void Command(StreamReader reader, StreamWriter writer, object command)
     {
         writer.WriteLine(JsonSerializer.Serialize(command));

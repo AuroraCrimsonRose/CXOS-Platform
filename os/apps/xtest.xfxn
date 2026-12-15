@@ -4983,6 +4983,132 @@ fn st_security(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- Settings' Display (2.8c5c2) ----
+
+// "<width> x <height>", as Settings writes a mode, into t (24 bytes).
+fn sd_mode_text(t: *u8, w: u32, h: u32) -> void {
+    let n: u32 = u32_to_dec(t, 24, w);
+    n = n + strcopy(&t[n], " x ", 24 - n);
+    u32_to_dec(&t[n], 24 - n, h);
+}
+
+// Lines of s that are a mode and nothing else ("1024 x 768").
+fn sd_mode_lines(s: *u8) -> u32 {
+    let count: u32 = 0;
+    let at: u32 = 0;
+    while (s[at] != 0) {
+        let i: u32 = at;
+        let a: u32 = 0;
+        let b: u32 = 0;
+        while (s[i] >= 48 && s[i] <= 57) { i = i + 1; a = a + 1; }
+        if (a > 0 && s[i] == 32 && s[i + 1] == 120 && s[i + 2] == 32) {     // " x "
+            i = i + 3;
+            while (s[i] >= 48 && s[i] <= 57) { i = i + 1; b = b + 1; }
+            if (b > 0 && (s[i] == 10 || s[i] == 0)) { count = count + 1; }
+        }
+        while (s[at] != 0 && s[at] != 10) { at = at + 1; }
+        if (s[at] == 10) { at = at + 1; }
+    }
+    return count;
+}
+
+// Turn the loop until the kernel says the record is state, storing w x h:
+// 1, or 0 after a long time.
+fn sd_until(state: u32, w: u32, h: u32) -> u32 {
+    let bi: boot_mode_info;
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (boot_mode(BOOTMODE_QUERY, 0, 0, &bi) == 0 && bi.state == state
+            && bi.stored_width == w && bi.stored_height == h) { return 1; }
+    }
+    return 0;
+}
+
+// Ctrl+C on Settings once it has read what it was sent: 0, or why not.
+fn sd_copy() -> i32 {
+    st_settle();
+    return st_clip_by(0);
+}
+
+// 9096: Settings' Display page during a mode's trial (the runner leaves
+// the record as a trial's boot does, this boot's mode on it: ktest_loader.c
+// xt_trial_put). Opened on its command, as the display server opens it
+// when such a session starts, it says this screen's mode and lists every
+// mode the firmware offers, a line each, and that this start is a trial;
+// Keep has the focus, and Enter keeps the mode (the kernel says KEPT). Keep,
+// gone off, leaves the focus to the list: Down
+// stores the next mode, on trial from the next start, the page saying so;
+// Tab past Keep to "Let the computer choose", Enter: nothing stored. On a
+// build whose Settings is not the platform's, Keep is refused and the page
+// says why.
+fn st_display(arg: u64) -> i32 {
+    if (st_up() != 0) { return 9096; }
+    dsv_ui_load(&wx);
+    let rc: i32 = 0;
+    let bi: boot_mode_info;
+    if (boot_mode(BOOTMODE_QUERY, 0, 0, &bi) != 0 || bi.state != BOOTMODE_TRYING || bi.width == 0
+        || bi.stored_width != bi.width || bi.stored_height != bi.height || bi.count < 2) { rc = 9097; }
+    if (rc == 0 && st_open("page.display", "Display - Settings") == 0) { rc = 9098; }
+    if (rc == 0) { rc = sd_copy(); }
+    let t: [24]u8;
+    if (rc == 0) {
+        sd_mode_text(&t[0], bi.width, bi.height);
+        if (st_has_line(&st_clip[0], &t[0]) == 0 || sd_mode_lines(&st_clip[0]) != bi.count + 1) { rc = 9099; }
+    }
+    if (rc == 0 && st_has_prefix(&st_clip[0], "This start is the trial of the mode chosen below.") == 0) { rc = 9100; }
+    // is Settings the platform's? xtest is signed as it is (st_security)
+    let platform: u32 = 0;
+    if (rc == 0) {
+        let h: i32 = process_self();
+        let pi: process_info;
+        let oi: object_info_args;
+        memzero((&oi) as *u8, sizeof oi);
+        oi.handle = h; oi.topic = OBJINFO_PROCESS; oi.buf = (&pi) as u64; oi.cap = sizeof pi;
+        if (h <= 0 || object_info(&oi) < 0) { rc = 9101; }
+        if (h > 0) { handle_close(h); }
+        if (rc == 0 && pi.trust == PROC_TRUST_PLATFORM) { platform = 1; }
+    }
+    // Enter on Keep, which has the focus
+    if (rc == 0) {
+        sa_key(KC_ENTER, 10);
+        if (platform == 1 && sd_until(BOOTMODE_KEPT, bi.width, bi.height) == 0) { rc = 9102; }
+    }
+    if (rc == 0 && platform == 0) {
+        rc = sd_copy();
+        if (rc == 0 && (st_has_line(&st_clip[0], "Not stored: only the system's own Settings may choose the mode.") == 0
+                        || sd_until(BOOTMODE_TRYING, bi.width, bi.height) == 0)) { rc = 9103; }
+        wx_down();
+        return rc;
+    }
+    // (the page is read once the next mode is on trial: each read costs a
+    // repaint and a round trip, and the x runner is near its deadline)
+    // the list has the focus: the next mode (or the one before, at the end)
+    let k: u32 = 0;
+    while (k < bi.count && ((bi.mode_width[k] as u32) != bi.width || (bi.mode_height[k] as u32) != bi.height)) { k = k + 1; }
+    if (rc == 0 && k == bi.count) { rc = 9105; }
+    if (rc == 0) {
+        let nk: u32 = k + 1;
+        if (nk < bi.count) { sa_key(KC_DOWN, 0); }
+        else { nk = k - 1; sa_key(KC_UP, 0); }
+        if (sd_until(BOOTMODE_TRIAL, bi.mode_width[nk] as u32, bi.mode_height[nk] as u32) == 0) { rc = 9106; }
+    }
+    if (rc == 0) { rc = sd_copy(); }
+    if (rc == 0 && st_has_prefix(&st_clip[0], "From the next start: the mode chosen below, on trial.") == 0) { rc = 9107; }
+    // this start's trial is over: no longer said
+    if (rc == 0 && st_has_prefix(&st_clip[0], "This start is the trial") == 1) { rc = 9104; }
+    // Tab (Keep is off) to "Let the computer choose", Enter: nothing stored
+    if (rc == 0) {
+        sa_key(KC_TAB, 9);
+        sa_key(KC_ENTER, 10);
+        if (sd_until(BOOTMODE_NONE, 0, 0) == 0) { rc = 9108; }
+    }
+    if (rc == 0) { rc = sd_copy(); }
+    if (rc == 0 && st_has_line(&st_clip[0], "From the next start, the computer chooses the mode itself.") == 0) { rc = 9109; }
+    wx_down();
+    return rc;
+}
+
 // ---- Settings' About (2.8c5a2b) ----
 
 global st_lic: lc_list;
@@ -5100,7 +5226,9 @@ fn st_about(arg: u64) -> i32 {
     if (rc == 0 && i != st_lic.n + 1) { rc = 9022; }
     // Copy system info, as the launcher runs it: About shown with its
     // button focused (the launcher's press was its own, so nothing is
-    // copied yet), then Enter on it: the facts in their one form, not the page
+    // copied yet), then Enter on it: the facts in their one form, not the page.
+    // From another page, so About is seen to be shown, not left showing.
+    if (rc == 0 && st_open("page.security", "Security - Settings") == 0) { rc = 9027; }
     if (rc == 0 && st_open("about.copy-info", "About - Settings") == 0) { rc = 9027; }
     if (rc == 0) { rc = st_clip_by(1); }
     if (rc == 0 && (st_has_line(&st_clip[0], &os[0]) == 0 || st_has_line(&st_clip[0], &kv[0]) == 0)) { rc = 9023; }
@@ -5753,6 +5881,7 @@ fn all() -> void {
     test_run("launcher: Super, a search, Enter",        ln_window,                  300000);
     test_run("settings: Super+, the launcher, its index", st_window,                300000);
     test_run("settings: Security, the signers trusted", st_security,                 300000);
+    test_run("settings: Display, a mode's trial kept", st_display,                   300000);
     test_run("settings: About, the system and its licences", st_about,             300000);
     test_run("settings: Appearance, the whole way", st_appearance,                 600000);
     test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);

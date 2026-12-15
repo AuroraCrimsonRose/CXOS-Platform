@@ -56,6 +56,33 @@ global dd: dsv;
 global dd_path: [128]u8;
 global dd_session: u32;     // --session: the terminal is told it is the session's
 global dd_args: [144]u8;    // a client's argument blob
+global dd_trial: u32;       // 1: this boot is a display mode's trial, Settings not yet asked
+
+// A session whose boot is a display mode's trial (2.8c5c2): the mode was
+// set by the loader and is kept only if kept during this boot, when the
+// user can see it, or the next boot goes back (SYS_BOOT_MODE). Settings is
+// opened on its Display page, which then gives Keep the focus. Once the
+// session's first ordinary window is up, so that one does not take the
+// focus from Settings. Asked once: closed, the trial is left to run out.
+fn dd_ask_trial() -> void {
+    let i: u32 = 0;
+    let up: u32 = 0;
+    while (i < WM_WIN_MAX && up == 0) {
+        let w: *wm_win = &dd.w.win[i];
+        if (w.used == 1 && w.ghost == 0 && wm_kind(w) == 0) { up = 1; }
+        i = i + 1;
+    }
+    if (up == 0) { return; }
+    dd_trial = 0;
+    let rc: i32 = dsv_open(&dd, "settings", dsv_settings(), "page.display");
+    if (rc != 0) {
+        puts("displayd: the display mode is on trial, and Settings would not start: error -");
+        print_u32((0 - rc) as u32);
+        newline();
+        return;
+    }
+    puts("displayd: the display mode is on trial: Settings asks to keep it\n");
+}
 
 // An arrow: a black outline, white inside, transparent around it.
 fn dd_paint_cursor(s: *ds_surface) -> void {
@@ -161,12 +188,17 @@ fn _start() -> void {
             print_u32((0 - tb) as u32);
             newline();
         }
+        let bi: boot_mode_info;
+        if (boot_mode(BOOTMODE_QUERY, 0, 0, &bi) == 0 && bi.state == BOOTMODE_TRYING) { dd_trial = 1; }
     }
 
     // a session ends only when asked (Ctrl+Alt+F2): its last window closed
     // leaves the desktop, the taskbar and the launcher. Otherwise the
     // taskbar is the session's own: it alone keeps nothing going.
-    while (dd.w.quit == 0 && (empty == 1 || dd_session == 1 || dsv_apps(&dd) > 0)) { dsv_step(&dd); }
+    while (dd.w.quit == 0 && (empty == 1 || dd_session == 1 || dsv_apps(&dd) > 0)) {
+        dsv_step(&dd);
+        if (dd_trial == 1) { dd_ask_trial(); }
+    }
 
     let frames: u32 = dd.frames;
     let pixels: u64 = dd.pixels;
