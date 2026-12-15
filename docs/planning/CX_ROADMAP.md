@@ -1911,7 +1911,7 @@ language work in `language/CX_X_PLAN.md`.
      swapping the buttons; `DS_OP_INPUT` (asking anybody's, changing it
      the platform's), saved in `/Shared/Config/input.xuco`; Settings'
      Keyboard and Pointer pages (`system/CX_DISPLAY.md` §6). The x tests
-     ~1285 s guest of the 1600 s deadline.
+     ~1285 s guest of the 1600 s deadline; ~1598 s after c5d2a, so the deadline raised to 2000 s before c5d2b (Aurora, 2026-12-15).
      **c5d2 goes in two** (Aurora, 2026-12-15): **c5d2a** the system's
      keys (the display server's Super combinations) moved from Settings,
      **c5d2b** apps' own commands rebindable from the same page. Super
