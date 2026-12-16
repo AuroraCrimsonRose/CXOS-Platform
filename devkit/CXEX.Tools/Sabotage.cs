@@ -37,10 +37,23 @@ public sealed record SabotageExpect(string Name, bool Prefix, string? Detail)
 /// checks (the executive's banner, the shell's prompt, a grant refused after
 /// start), so a caught boot fails or stops with every self-test passing and
 /// a reason containing this text; it is booted alone, like a hang.
+/// <paramref name="Judge"/>: what turns red, a boot or a host suite
+/// (<see cref="SabotageJudgeKind"/>). <paramref name="Fast"/>: run by
+/// <c>--fast</c> (<c>speed = fast</c>; a host-judged sabotage is fast
+/// unless it says otherwise).
 /// </summary>
 public sealed record Sabotage(string Name, IReadOnlyList<SabotageEdit> Edits, IReadOnlyList<SabotageExpect> Expects,
                               bool Hangs, string? Group, IReadOnlyList<string> BootArgs, int Line, bool Narrow = false,
-                              string? FullBoot = null);
+                              string? FullBoot = null, SabotageJudgeKind Judge = SabotageJudgeKind.Boot, bool Fast = false);
+
+/// <summary>
+/// What judges a sabotage, from its expects' prefixes: a boot's self-tests
+/// (the default), the kernel's host tests (<c>expect = host: name</c>,
+/// kernel/test/host, built with Ninja and run in about a second), or the
+/// DevKit's tests (<c>expect = dotnet: name</c>, <c>dotnet test</c> on
+/// devkit/CXEX.Tests, read from its TRX file). A sabotage is judged one way.
+/// </summary>
+public enum SabotageJudgeKind { Boot, Host, Dotnet }
 
 /// <summary>A self-test's result as <c>cxk verify-boot --json</c> prints it.</summary>
 public sealed record BootTestResult(int Index, string Name, bool Passed, IReadOnlyList<string> Detail, bool Skipped = false)
@@ -91,6 +104,9 @@ public sealed record BootJson(string Outcome, string Reason, IReadOnlyList<BootT
 /// group = a                (shares one build and boot with the rest of group a)
 /// boot = --cpu max         (more verify-boot arguments)
 /// narrow = yes             (boot only the tests the run expects: see SabotageNarrowing)
+/// expect = host: name      (judged by the kernel's host tests, no boot)
+/// expect = dotnet: CXEX.Tests.Unit.XTests.A_*   (judged by the DevKit's tests, no boot)
+/// speed = fast             (run by --fast; host and dotnet sabotages are fast unless slow)
 /// edit = os/std/sync.xfxn
 /// &lt;&lt;&lt;
 /// the text to replace, exactly, every line
@@ -114,6 +130,7 @@ public static class SabotageFile
         var expects = new List<SabotageExpect>();
         var boot = new List<string>();
         bool hangs = false, narrow = false;
+        bool? fast = null;
         string? group = null, full = null;
 
         void Fail(int line, string msg) => throw new FormatException($"{source}:{line}: {msg}");
@@ -121,6 +138,18 @@ public static class SabotageFile
         void Finish()
         {
             if (name is null) return;
+            var kinds = expects.Select(e => KindOf(e.Name)).Distinct().ToList();
+            if (kinds.Count > 1)
+                Fail(nameLine, $"[{name}] expects reds from a boot, the host tests or the DevKit's tests together; a sabotage is judged one way");
+            var judge = kinds.Count == 1 ? kinds[0] : SabotageJudgeKind.Boot;
+            if (judge != SabotageJudgeKind.Boot)
+            {
+                string by = judge == SabotageJudgeKind.Host ? "the host tests" : "the DevKit's tests";
+                if (hangs || full is not null) Fail(nameLine, $"[{name}] is judged by {by}: it cannot also expect a hang or a full boot");
+                if (boot.Count > 0) Fail(nameLine, $"[{name}] is judged by {by}: it has no boot to give arguments to");
+                if (narrow && judge == SabotageJudgeKind.Host)
+                    Fail(nameLine, $"[{name}] is judged by the host tests, which all run in a second: narrow is for boots and dotnet");
+            }
             if (edits.Count == 0) Fail(nameLine, $"[{name}] has no edit");
             if (expects.Count == 0 && !hangs && full is null)
                 Fail(nameLine, $"[{name}] has no expect: say which self-test must go red");
@@ -131,7 +160,8 @@ public static class SabotageFile
                 Fail(nameLine, $"[{name}] expects a full-boot failure, which has every self-test passing: it can expect nothing else");
             if (full is not null && group is not null) Fail(nameLine, $"[{name}] expects a full-boot failure: it is booted alone, never in a group");
             if (full is not null && narrow) Fail(nameLine, $"[{name}] expects a full-boot failure: it names no test to narrow the boot to");
-            list.Add(new Sabotage(name, edits.ToList(), expects.ToList(), hangs, group, boot.ToList(), nameLine, narrow, full));
+            list.Add(new Sabotage(name, edits.ToList(), expects.ToList(), hangs, group, boot.ToList(), nameLine, narrow, full,
+                                  judge, fast ?? judge != SabotageJudgeKind.Boot));
             name = null;
         }
 
@@ -150,7 +180,7 @@ public static class SabotageFile
                 if (list.Any(s => s.Name == name)) Fail(ln, $"[{name}] is named twice");
                 nameLine = ln;
                 edits.Clear(); expects.Clear(); boot.Clear();
-                hangs = false; group = null; narrow = false; full = null;
+                hangs = false; group = null; narrow = false; full = null; fast = null;
                 continue;
             }
 
@@ -192,6 +222,12 @@ public static class SabotageFile
                 case "narrow":
                     Fail(ln, $"narrow is yes or no, not '{value}'");
                     break;
+                case "speed" when value is "fast" or "slow":
+                    fast = value == "fast";
+                    break;
+                case "speed":
+                    Fail(ln, $"speed is fast or slow, not '{value}'");
+                    break;
                 case "boot":
                     boot.AddRange(value.Split(' ', StringSplitOptions.RemoveEmptyEntries));
                     break;
@@ -216,7 +252,7 @@ public static class SabotageFile
                     break;
                 }
                 default:
-                    Fail(ln, $"unknown key '{key}' (expect, group, boot, narrow, edit)");
+                    Fail(ln, $"unknown key '{key}' (expect, group, boot, narrow, speed, edit)");
                     break;
             }
         }
@@ -224,6 +260,17 @@ public static class SabotageFile
         if (list.Count == 0) throw new FormatException($"{source}: no sabotages");
         return list;
     }
+
+    /// <summary>The prefix of a host test's result name, as <see cref="HostSuite"/> names them.</summary>
+    public const string HostPrefix = "host: ";
+    /// <summary>The prefix of a DevKit test's result name, as <see cref="HostSuite"/> names them.</summary>
+    public const string DotnetPrefix = "dotnet: ";
+
+    /// <summary>What judges a test of this name: its prefix says.</summary>
+    public static SabotageJudgeKind KindOf(string expectName) =>
+        expectName.StartsWith(HostPrefix, StringComparison.Ordinal) ? SabotageJudgeKind.Host
+        : expectName.StartsWith(DotnetPrefix, StringComparison.Ordinal) ? SabotageJudgeKind.Dotnet
+        : SabotageJudgeKind.Boot;
 
     /// <summary>
     /// The runs: a sabotage with no group alone, a group's sabotages together,
@@ -245,6 +292,10 @@ public static class SabotageFile
                 throw new FormatException($"[{s.Name}] and [{g[0].Name}] share group {s.Group} but boot differently");
             else if (g[0].Narrow != s.Narrow)
                 throw new FormatException($"[{s.Name}] and [{g[0].Name}] share group {s.Group} but only one is narrowed");
+            else if (g[0].Judge != s.Judge)
+                throw new FormatException($"[{s.Name}] and [{g[0].Name}] share group {s.Group} but are judged differently ({s.Judge}, {g[0].Judge})");
+            else if (g[0].Fast != s.Fast)
+                throw new FormatException($"[{s.Name}] and [{g[0].Name}] share group {s.Group} but only one is fast");
             g.Add(s);
         }
         return runs;
@@ -381,6 +432,7 @@ public static class SabotageNarrowing
     public static string? Filter(IReadOnlyList<Sabotage> run, bool narrowAll)
     {
         if (!(narrowAll || run.Any(s => s.Narrow))) return null;
+        if (run[0].Judge == SabotageJudgeKind.Host) return null;   // the whole suite runs in a second
         var lines = run.SelectMany(s => s.Expects).Select(e => e.OnlyLine).Distinct(StringComparer.Ordinal).ToList();
         return lines.Count == 0 ? null : string.Join("\n", lines) + "\n";
     }

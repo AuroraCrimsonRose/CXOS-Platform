@@ -65,6 +65,12 @@ public class SabotageTests
     [InlineData("[a]\nexpect = t\nedit = f\n<<<\nx\n", "no '==='")]
     [InlineData("[a]\nexpect = t\nedit = f\n<<<\nx\n===\ny\n>>>\n[a]\n", "named twice")]
     [InlineData("[a]\nexpect = t\nwhat = 1\n", "unknown key")]
+    [InlineData("[a]\nexpect = host: k\nexpect = x: t\nedit = f\n<<<\nx\n===\ny\n>>>\n", "judged one way")]
+    [InlineData("[a]\nexpect = host: k\nexpect = dotnet: T.m\nedit = f\n<<<\nx\n===\ny\n>>>\n", "judged one way")]
+    [InlineData("[a]\nexpect = host: k\nexpect = hang\nedit = f\n<<<\nx\n===\ny\n>>>\n", "cannot also expect a hang")]
+    [InlineData("[a]\nexpect = dotnet: T.m\nboot = --cpu max\nedit = f\n<<<\nx\n===\ny\n>>>\n", "no boot to give arguments to")]
+    [InlineData("[a]\nexpect = host: k\nnarrow = yes\nedit = f\n<<<\nx\n===\ny\n>>>\n", "narrow is for boots and dotnet")]
+    [InlineData("[a]\nexpect = t\nspeed = quick\n", "speed is fast or slow")]
     public void A_malformed_file_is_refused_with_its_line(string text, string message)
     {
         var e = Assert.Throws<FormatException>(() => SabotageFile.Parse(text));
@@ -404,5 +410,210 @@ public class SabotageTests
         Assert.Equal((1, 1, 1), (r.Passed, r.Failed, r.Skipped));
         Assert.Single(r.Where(t => t.Name.Contains("KernelHostTests")).Tests);
         Assert.Null(TrxReport.Parse("<unclosed"));
+    }
+
+    private const string Fast = """
+        [keymap]
+        expect = host: keymap_caps
+        edit = kernel/drivers/input/keymap.c
+        <<<
+        a
+        ===
+        b
+        >>>
+
+        [keymap-slow]
+        expect = host: keymap_ctrl
+        speed = slow
+        edit = kernel/drivers/input/keymap.c
+        <<<
+        c
+        ===
+        d
+        >>>
+
+        [parser]
+        expect = dotnet: CXEX.Tests.Unit.SabotageTests.A_*
+        narrow = yes
+        edit = devkit/CXEX.Tools/Sabotage.cs
+        <<<
+        e
+        ===
+        f
+        >>>
+
+        [boot]
+        expect = x: sync: one
+        edit = os/std/sync.xfxn
+        <<<
+        g
+        ===
+        h
+        >>>
+
+        [boot-fast]
+        expect = k: two
+        speed = fast
+        edit = kernel/a.c
+        <<<
+        i
+        ===
+        j
+        >>>
+        """;
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void An_expects_prefix_names_its_judge_and_host_judges_are_fast_unless_slow()
+    {
+        var all = SabotageFile.Parse(Fast);
+        Assert.Equal([SabotageJudgeKind.Host, SabotageJudgeKind.Host, SabotageJudgeKind.Dotnet, SabotageJudgeKind.Boot, SabotageJudgeKind.Boot],
+                     all.Select(x => x.Judge).ToArray());
+        Assert.Equal([true, false, true, false, true], all.Select(x => x.Fast).ToArray());
+        Assert.Equal("host: keymap_caps", all[0].Expects[0].Name);
+        // a host run is never narrowed: its suite runs whole in a second
+        Assert.Null(SabotageNarrowing.Filter([all[0]], narrowAll: true));
+        Assert.Equal("dotnet: CXEX.Tests.Unit.SabotageTests.A_*\n", SabotageNarrowing.Filter([all[2]], narrowAll: false));
+        Assert.Equal("FullyQualifiedName~CXEX.Tests.Unit.SabotageTests.A_", HostSuite.DotnetFilter("dotnet: CXEX.Tests.Unit.SabotageTests.A_*\n"));
+    }
+
+    [Theory]
+    [Trait(Categories.Key, Categories.Unit)]
+    [InlineData("expect = host: k", "expect = x: t", "judged differently")]
+    [InlineData("expect = host: k", "expect = host: m\nspeed = slow", "only one is fast")]
+    public void A_group_agrees_on_its_judge_and_speed(string first, string second, string message)
+    {
+        string text = $"[a]\n{first}\ngroup = g\nedit = f\n<<<\nx\n===\ny\n>>>\n[b]\n{second}\ngroup = g\nedit = f\n<<<\nz\n===\nw\n>>>\n";
+        var e = Assert.Throws<FormatException>(() => SabotageFile.Runs(SabotageFile.Parse(text)));
+        Assert.Contains(message, e.Message);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void Host_output_reads_as_results_a_test_the_process_died_in_red()
+    {
+        var pass = HostSuite.ParseHost("[run] a\n[ok] a\n[run] b\n[ok] b\nhost tests: all 2 passed\n", "", 0);
+        Assert.Equal("pass", pass.Outcome);
+        Assert.Equal(["host: a", "host: b"], pass.Results.Select(r => r.Name).ToArray());
+
+        var fail = HostSuite.ParseHost("[run] a\n    FAIL x.c:3: caps (got 0x41, want 0x61)\n[FAIL] a\n[run] b\n[ok] b\nhost tests: 1 of 2 failed\n", "", 1);
+        Assert.Equal("fail", fail.Outcome);
+        Assert.True(fail.Results[0].Failed);
+        Assert.Equal("FAIL x.c:3: caps (got 0x41, want 0x61)", fail.Results[0].Detail[0]);
+        Assert.True(fail.Results[1].Passed);
+
+        // the sanitizer ended the process inside b: b is red, with the report
+        var died = HostSuite.ParseHost("[run] a\n[ok] a\n[run] b\n", "==1==ERROR: AddressSanitizer: heap-buffer-overflow\n", -1073740791);
+        Assert.Equal("fail", died.Outcome);
+        Assert.True(died.Results[1].Failed);
+        Assert.Contains(died.Results[1].Detail, d => d.Contains("AddressSanitizer"));
+
+        // every test green and still a failing exit (a leak at exit): red with no test to name
+        var leak = HostSuite.ParseHost("[run] a\n[ok] a\nhost tests: all 1 passed\n", "ERROR: LeakSanitizer: detected memory leaks\n", 1);
+        Assert.Equal("fail", leak.Outcome);
+        Assert.DoesNotContain(leak.Results, r => r.Failed);
+        Assert.Equal(SabotageVerdict.RedElsewhere, SabotageJudge.Judge([S("s", E("host: a"))], leak)[0].Verdict);
+
+        Assert.Equal("inconclusive", HostSuite.ParseHost("", "not found", 2).Outcome);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void A_host_sabotage_is_caught_only_where_it_said()
+    {
+        var res = HostSuite.ParseHost("[run] a\n    FAIL x.c:3: caps\n[FAIL] a\n[run] b\n[ok] b\nhost tests: 1 of 2 failed\n", "", 1);
+        Assert.Equal(SabotageVerdict.Caught, SabotageJudge.Judge([S("s", E("host: a", "caps"))], res)[0].Verdict);
+        Assert.Equal(SabotageVerdict.RedElsewhere, SabotageJudge.Judge([S("s", E("host: b"))], res)[0].Verdict);
+        var green = HostSuite.ParseHost("[run] a\n[ok] a\nhost tests: all 1 passed\n", "", 0);
+        Assert.Equal(SabotageVerdict.Green, SabotageJudge.Judge([S("s", E("host: a"))], green)[0].Verdict);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void Dotnet_results_read_from_trx_with_messages_and_skips()
+    {
+        const string trx = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010"><Results>
+              <UnitTestResult testName="A.one" outcome="Passed" />
+              <UnitTestResult testName="A.two" outcome="Failed"><Output><ErrorInfo><Message>Assert.Equal() Failure
+            more</Message></ErrorInfo></Output></UnitTestResult>
+              <UnitTestResult testName="A.three" outcome="NotExecuted" />
+            </Results></TestRun>
+            """;
+        var r = HostSuite.FromTrx(TrxReport.Parse(trx))!;
+        Assert.Equal("fail", r.Outcome);
+        Assert.Equal(["dotnet: A.one", "dotnet: A.two", "dotnet: A.three"], r.Results.Select(x => x.Name).ToArray());
+        Assert.Equal("Assert.Equal() Failure", r.Results[1].Detail[0]);
+        Assert.True(r.Results[2].Skipped);
+        Assert.False(r.Results[2].Failed);
+        Assert.Equal(SabotageVerdict.Caught, SabotageJudge.Judge([S("s", E("dotnet: A.two", "Equal"))], r)[0].Verdict);
+        Assert.Null(HostSuite.FromTrx(null));   // no report: the build failed, never a verdict
+        Assert.Equal("inconclusive", HostSuite.FromTrx(new TrxReport([]))!.Outcome);
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void A_baseline_is_remembered_only_for_the_same_tree_list_arguments_and_tool()
+    {
+        string k = SabotageBaselines.Key("h", "t", SabotageJudgeKind.Boot, null, ["--key", "test"], "cxk|1|2");
+        Assert.Equal(k, SabotageBaselines.Key("h", "t", SabotageJudgeKind.Boot, null, ["--key", "test"], "cxk|1|2"));
+        Assert.NotEqual(k, SabotageBaselines.Key("h2", "t", SabotageJudgeKind.Boot, null, ["--key", "test"], "cxk|1|2"));
+        Assert.NotEqual(k, SabotageBaselines.Key("h", "t2", SabotageJudgeKind.Boot, null, ["--key", "test"], "cxk|1|2"));
+        Assert.NotEqual(k, SabotageBaselines.Key("h", "t", SabotageJudgeKind.Host, null, ["--key", "test"], "cxk|1|2"));
+        Assert.NotEqual(k, SabotageBaselines.Key("h", "t", SabotageJudgeKind.Boot, "x: a\n", ["--key", "test"], "cxk|1|2"));
+        Assert.NotEqual(k, SabotageBaselines.Key("h", "t", SabotageJudgeKind.Boot, null, ["--dev"], "cxk|1|2"));
+        Assert.NotEqual(k, SabotageBaselines.Key("h", "t", SabotageJudgeKind.Boot, null, ["--key", "test"], "cxk|1|3"));
+        // parts are length-prefixed: moving a boundary is a different key
+        Assert.NotEqual(SabotageBaselines.Key("ab", "c", SabotageJudgeKind.Boot, null, [], ""),
+                        SabotageBaselines.Key("a", "bc", SabotageJudgeKind.Boot, null, [], ""));
+
+        string dir = Scratch();
+        try
+        {
+            var cache = new SabotageBaselines(Path.Combine(dir, "b", "baselines.json"));
+            Assert.Null(cache.Passed(k));
+            var at = new DateTimeOffset(2026, 12, 16, 10, 0, 0, TimeSpan.Zero);
+            cache.Record(k, at);
+            Assert.Equal(at, new SabotageBaselines(Path.Combine(dir, "b", "baselines.json")).Passed(k));
+            Assert.Null(cache.Passed("other"));
+            File.WriteAllText(Path.Combine(dir, "b", "baselines.json"), "{not json");
+            Assert.Null(cache.Passed(k));   // unreadable: every baseline runs again
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void The_trees_fingerprint_leaves_out_what_it_is_told_to()
+    {
+        if (!TestEnv.HasTool("git")) Assert.Skip("git is not on PATH");
+        string repo = Scratch();
+        try
+        {
+            void Git(params string[] a) => Assert.True(ToolProcess.Run("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", .. a]).Ok);
+            Git("init", "-q");
+            File.WriteAllText(Path.Combine(repo, "a.c"), "one\n");
+            Directory.CreateDirectory(Path.Combine(repo, "tests", "sabotage"));
+            File.WriteAllText(Path.Combine(repo, "tests", "sabotage", "s.sab"), "[a]\n");
+            Git("add", ".");
+            Git("commit", "-q", "-m", "c");
+            var g = new TreeGuard(repo, Path.Combine(repo, ".git", "state"));
+            string? all = g.Fingerprint(), outside = g.Fingerprint("tests/sabotage");
+            Assert.NotNull(all);
+
+            File.WriteAllText(Path.Combine(repo, "tests", "sabotage", "s.sab"), "[b]\n");
+            File.WriteAllText(Path.Combine(repo, "tests", "sabotage", "new.sab"), "[c]\n");
+            Assert.NotEqual(all, g.Fingerprint());
+            Assert.Equal(outside, g.Fingerprint("tests/sabotage"));
+
+            File.WriteAllText(Path.Combine(repo, "a.c"), "two\n");
+            Assert.NotEqual(outside, g.Fingerprint("tests/sabotage"));
+        }
+        finally
+        {
+            foreach (var f in Directory.EnumerateFiles(repo, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(repo, true);
+        }
     }
 }

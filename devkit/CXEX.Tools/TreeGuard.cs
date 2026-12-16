@@ -147,12 +147,15 @@ public sealed class TreeGuard
     /// <summary>
     /// Every change git sees in the tree (tracked diffs and untracked files,
     /// not ignored ones, so build output does not count), as one hash. Null
-    /// if git could not say.
+    /// if git could not say. <paramref name="exclude"/>: paths (relative,
+    /// git pathspecs) left out, as the baseline cache leaves out the
+    /// sabotage files, which no build reads.
     /// </summary>
-    public string? Fingerprint()
+    public string? Fingerprint(params string[] exclude)
     {
-        var status = ToolProcess.Run("git", ["-C", _repo, "status", "--porcelain=v1", "--untracked-files=all"]);
-        var diff = ToolProcess.Run("git", ["-C", _repo, "diff", "--binary", "HEAD"]);
+        string[] spec = exclude.Length == 0 ? [] : ["--", ".", .. exclude.Select(e => ":(exclude)" + e)];
+        var status = ToolProcess.Run("git", ["-C", _repo, "status", "--porcelain=v1", "--untracked-files=all", .. spec]);
+        var diff = ToolProcess.Run("git", ["-C", _repo, "diff", "--binary", "HEAD", .. spec]);
         if (!status.Ok || !diff.Ok) return null;
         var sb = new StringBuilder(status.StandardOutput).Append('\0').Append(diff.StandardOutput);
         // untracked files' contents too: a status line says only that one exists

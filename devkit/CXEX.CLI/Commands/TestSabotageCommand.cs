@@ -47,6 +47,14 @@ public class TestSabotageCommand : Command<TestSabotageCommand.Settings>
         [Description("Skip the clean build and boot that must pass first (a red baseline makes every verdict meaningless)")]
         public bool NoBaseline { get; set; }
 
+        [CommandOption("--fast")]
+        [Description("Run only the fast sabotages (speed = fast; host- and dotnet-judged ones are fast unless marked slow)")]
+        public bool Fast { get; set; }
+
+        [CommandOption("--rebaseline")]
+        [Description("Build and boot every baseline even if one already passed on this tree (build/sabotage/baselines.json)")]
+        public bool Rebaseline { get; set; }
+
         [CommandOption("--key")]
         [Description("The signing key os build uses. Default: test")]
         public string? Key { get; set; }
@@ -113,6 +121,11 @@ public class TestSabotageCommand : Command<TestSabotageCommand.Settings>
                 if (unknown.Count > 0) { AnsiConsole.MarkupLine($"[red]error:[/] no sabotage named {Markup.Escape(string.Join(", ", unknown))}"); return 2; }
                 runs = runs.Where(r => r.Any(x => want.Contains(x.Name))).ToList();
             }
+            if (s.Fast)
+            {
+                runs = runs.Where(r => r[0].Fast).ToList();   // a group agrees on its speed (SabotageFile.Runs)
+                if (runs.Count == 0) { AnsiConsole.MarkupLine("[red]error:[/] no fast sabotage to run (speed = fast, or a host or dotnet expect)"); return 2; }
+            }
         }
         catch (FormatException e)
         {
@@ -143,9 +156,28 @@ public class TestSabotageCommand : Command<TestSabotageCommand.Settings>
             string[] build = s.Dev ? ["--dev"] : ["--key", s.Key ?? "test"];
             Directory.CreateDirectory(outDir);
 
-            // the full baseline only if some run boots every test: a narrowed
-            // run has a baseline of its own, booted with its list
-            if (!s.DryRun && !s.NoBaseline && runs.Any(r => SabotageNarrowing.Filter(r, s.Narrow) is null))
+            // A baseline that passed on this very tree (same commit, same
+            // changes, same list, arguments and tool) is not run again.
+            var cache = new SabotageBaselines(Path.Combine(state, "baselines.json"));
+            string? head = ToolProcess.Run("git", ["-C", root, "rev-parse", "HEAD"]) is { Ok: true } hr ? hr.StandardOutput.Trim() : null;
+            string? tree = guard.Fingerprint("tests/sabotage");
+            string tool = ToolIdentity();
+            string? CacheKey(SabotageJudgeKind judge, string? filter, IEnumerable<string> args) =>
+                head is null || tree is null ? null
+                : SabotageBaselines.Key(head, tree, judge, filter, [.. args, .. (judge == SabotageJudgeKind.Boot ? build : [])], tool);
+            bool Known(string? key, string what)
+            {
+                if (s.Rebaseline || key is null || cache.Passed(key) is not DateTimeOffset at) return false;
+                AnsiConsole.MarkupLine($"[grey]{Markup.Escape(what)}: passed on this tree at {at.ToLocalTime():yyyy-MM-dd HH:mm}, not run again (--rebaseline runs it)[/]");
+                return true;
+            }
+            void Remember(string? key) { if (key is not null) cache.Record(key, DateTimeOffset.Now); }
+
+            // the full baseline only if some boot run boots every test: a
+            // narrowed run has a baseline of its own, booted with its list
+            if (!s.DryRun && !s.NoBaseline
+                && runs.Any(r => r[0].Judge == SabotageJudgeKind.Boot && SabotageNarrowing.Filter(r, s.Narrow) is null)
+                && CacheKey(SabotageJudgeKind.Boot, null, []) is var fullKey && !Known(fullKey, "baseline"))
             {
                 AnsiConsole.MarkupLine("[grey]baseline: the tree as it is, built and booted[/]");
                 string dir = Path.Combine(outDir, "baseline");
@@ -156,6 +188,7 @@ public class TestSabotageCommand : Command<TestSabotageCommand.Settings>
                 if (boot is null) return Stop("baseline: " + problem, []);
                 if (boot.Outcome != "pass") return Stop($"the baseline is not green ({boot.Outcome}: {boot.Reason}); nothing can be judged against it", []);
                 if (guard.Fingerprint() != fp0) return Stop("the build itself changed the tree; a restore check cannot work", []);
+                Remember(fullKey);
             }
 
             var outcomes = new List<SabotageOutcome>();
@@ -164,45 +197,54 @@ public class TestSabotageCommand : Command<TestSabotageCommand.Settings>
             {
                 string label = string.Join("+", run.Select(x => x.Name));
                 var edits = run.SelectMany(x => x.Edits).ToList();
+                var judge = run[0].Judge;
                 string? filter = SabotageNarrowing.Filter(run, s.Narrow);
                 var bootArgs = filter is null ? run[0].BootArgs : [.. run[0].BootArgs, "--narrowed"];
-                if (filter is not null && !s.DryRun && !s.NoBaseline && baselined.Add(filter))
+                string baseTag = judge + ":" + (filter ?? "");
+                if (!s.DryRun && !s.NoBaseline && (judge != SabotageJudgeKind.Boot || filter is not null) && baselined.Add(baseTag))
                 {
-                    AnsiConsole.MarkupLine($"[grey]narrowed baseline for {Markup.Escape(label)}: the tree as it is, only {Markup.Escape(filter.Trim().Replace("\n", "; "))}[/]");
-                    string bdir = Path.Combine(outDir, "baseline-" + label.Replace('/', '_'));
-                    Directory.CreateDirectory(bdir);
-                    SetOnly(onlyFile, filter);
-                    string? bbp = TestSupport.Build(root, build, Path.Combine(bdir, "build.log"), kernelChanged: false);
-                    if (bbp is not null) return Stop("narrowed baseline: " + bbp, []);
-                    var (bboot, bproblem) = TestSupport.Boot(root, bootArgs, bdir, s.TimeoutSeconds);
-                    if (bboot is null) return Stop("narrowed baseline: " + bproblem, []);
-                    if (SabotageNarrowing.BaselineProblem(filter, bboot) is string why)
-                        return Stop($"{why}; nothing narrowed to it can be judged", []);
+                    string what = judge switch
+                    {
+                        SabotageJudgeKind.Host => "host baseline",
+                        SabotageJudgeKind.Dotnet => filter is null ? "dotnet baseline" : "narrowed dotnet baseline",
+                        _ => "narrowed baseline",
+                    } + $" for {label}";
+                    string? key = CacheKey(judge, filter, judge == SabotageJudgeKind.Boot ? bootArgs : []);
+                    if (!Known(key, what))
+                    {
+                        AnsiConsole.MarkupLine($"[grey]{Markup.Escape(what)}: the tree as it is" +
+                            (filter is null ? "" : $", only {Markup.Escape(filter.Trim().Replace("\n", "; "))}") + "[/]");
+                        string bdir = Path.Combine(outDir, "baseline-" + label.Replace('/', '_'));
+                        Directory.CreateDirectory(bdir);
+                        var (bres, bproblem) = Judged(root, judge, filter, build, bootArgs, bdir, s.TimeoutSeconds, onlyFile, mustRelink: false);
+                        if (bres is null) return Stop(what + ": " + bproblem!.Text, []);
+                        if (filter is not null && SabotageNarrowing.BaselineProblem(filter, bres) is string why)
+                            return Stop($"{why}; nothing narrowed to it can be judged", []);
+                        if (filter is null && bres.Outcome != "pass")
+                            return Stop($"the {what} is not green ({bres.Outcome}: {bres.Reason}); nothing can be judged against it", []);
+                        if (guard.Fingerprint() != fp0) return Stop("the build itself changed the tree; a restore check cannot work", []);
+                        Remember(key);
+                    }
                 }
-                SetOnly(onlyFile, filter);
+                if (judge == SabotageJudgeKind.Boot) SetOnly(onlyFile, filter);
                 string? problem = guard.Apply(edits);
                 List<SabotageOutcome> got;
                 if (problem is not null)
                     got = run.Select(x => new SabotageOutcome(x.Name, SabotageVerdict.NotApplied, problem)).ToList();
                 else if (s.DryRun)
                     got = run.Select(x => new SabotageOutcome(x.Name, SabotageVerdict.Caught,
-                        $"applied {x.Edits.Count} edit(s) (dry run)" + (filter is null ? "" : $", narrowed to {filter.Trim().Replace("\n", "; ")}"))).ToList();
+                        $"applied {x.Edits.Count} edit(s) (dry run" + (judge == SabotageJudgeKind.Boot ? ")" : $", judged by {judge})")
+                        + (filter is null ? "" : $", narrowed to {filter.Trim().Replace("\n", "; ")}"))).ToList();
                 else
                 {
                     string dir = Path.Combine(outDir, label.Replace('/', '_'));
                     Directory.CreateDirectory(dir);
                     bool kernel = edits.Any(e => e.File.StartsWith("kernel/", StringComparison.Ordinal)
                                               || e.File.StartsWith("abi/", StringComparison.Ordinal));
-                    string? bp = TestSupport.Build(root, build, Path.Combine(dir, "build.log"), kernel);
-                    if (bp is not null)
-                        got = run.Select(x => new SabotageOutcome(x.Name, SabotageVerdict.BuildFailed, bp)).ToList();
-                    else
-                    {
-                        var (boot, bootProblem) = TestSupport.Boot(root, bootArgs, dir, s.TimeoutSeconds);
-                        got = boot is null
-                            ? run.Select(x => new SabotageOutcome(x.Name, SabotageVerdict.Inconclusive, bootProblem!)).ToList()
-                            : SabotageJudge.Judge(run, boot).ToList();
-                    }
+                    var (res, why) = Judged(root, judge, filter, build, bootArgs, dir, s.TimeoutSeconds, onlyFile, mustRelink: kernel);
+                    got = res is null
+                        ? run.Select(x => new SabotageOutcome(x.Name, why!.Built ? SabotageVerdict.Inconclusive : SabotageVerdict.BuildFailed, why.Text)).ToList()
+                        : SabotageJudge.Judge(run, res).ToList();
                 }
 
                 var left = guard.Restore();
@@ -226,6 +268,56 @@ public class TestSabotageCommand : Command<TestSabotageCommand.Settings>
             SetOnly(onlyFile, null);
             Console.CancelKeyPress -= onCancel;
         }
+    }
+
+    /// <summary>Why a run has no results: <see cref="Built"/> when it built and the judge could not run or read.</summary>
+    private sealed record JudgeProblem(bool Built, string Text);
+
+    /// <summary>
+    /// Builds what <paramref name="judge"/> needs and runs it: an OS build and
+    /// a boot (with <paramref name="filter"/> as ktest.only), the host tests,
+    /// or dotnet test (with the filter as its own). The results, or why none.
+    /// </summary>
+    private static (BootJson? Result, JudgeProblem? Problem) Judged(string root, SabotageJudgeKind judge, string? filter,
+        string[] build, IReadOnlyList<string> bootArgs, string dir, int timeoutSeconds, string onlyFile, bool mustRelink)
+    {
+        switch (judge)
+        {
+            case SabotageJudgeKind.Host:
+            {
+                string? bp = TestSupport.HostBuild(root, Path.Combine(dir, "build.log"), mustRelink);
+                if (bp is not null) return (null, new JudgeProblem(false, bp));
+                var (r, p) = TestSupport.HostRun(root, dir);
+                return (r, r is null ? new JudgeProblem(true, p!) : null);
+            }
+            case SabotageJudgeKind.Dotnet:
+            {
+                // no results is the build failing (a sabotage that does not compile)
+                var (r, p) = TestSupport.DotnetRun(root, dir, filter is null ? null : HostSuite.DotnetFilter(filter));
+                return (r, r is null ? new JudgeProblem(false, p!) : null);
+            }
+            default:
+            {
+                SetOnly(onlyFile, filter);
+                string? bp = TestSupport.Build(root, build, Path.Combine(dir, "build.log"), mustRelink);
+                if (bp is not null) return (null, new JudgeProblem(false, bp));
+                var (r, p) = TestSupport.Boot(root, bootArgs, dir, timeoutSeconds);
+                return (r, r is null ? new JudgeProblem(true, p!) : null);
+            }
+        }
+    }
+
+    /// <summary>
+    /// This cxk, for the baseline cache's key: the build is this tool's, so
+    /// a republished one boots its baselines again.
+    /// </summary>
+    private static string ToolIdentity()
+    {
+        string exe = Environment.ProcessPath ?? "cxk";
+        if (Path.GetFileNameWithoutExtension(exe).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+            exe = typeof(TestSabotageCommand).Assembly.Location;
+        var fi = new FileInfo(exe);
+        return fi.Exists ? $"{fi.FullName}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}" : exe;
     }
 
     /// <summary>

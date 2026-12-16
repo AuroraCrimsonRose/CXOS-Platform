@@ -3,12 +3,22 @@
 /* /kernel/test/host/runner.c */
 /* Aurora Tejeda / CATX Systems */
 /*
- * Runs every registered host test, or those whose name contains the first
+ * Runs every registered host test, or those whose name contains the
  * argument. Prints one line per failed check and a summary line that the
  * DevKit's KernelHostTests reads:
  *
  *   host tests: all N passed
  *   host tests: F of N failed
+ *
+ * With -v (first) it also names each test as it starts and as it passes,
+ * flushed, for cxk test sabotage's host judge (CX_CXK_PLAN.md §3.4):
+ *
+ *   [run] name
+ *       FAIL file:line: what
+ *   [FAIL] name      or      [ok] name
+ *
+ * so a sanitizer report that ends the process mid-test leaves "[run] name"
+ * with nothing after it, and the judge reads that test as red.
  *
  * The exit code is 0 only when every selected test passed AND at least one
  * test ran: a filter that matches nothing is a mistake, not a success.
@@ -43,18 +53,23 @@ void kh_fail_eq(const char *file, int line, const char *what,
 }
 
 int main(int argc, char **argv) {
-    const char *filter = argc > 1 ? argv[1] : NULL;
+    int verbose = argc > 1 && strcmp(argv[1], "-v") == 0;
+    const char *filter = argc > 1 + verbose ? argv[1 + verbose] : NULL;
     int ran = 0, failed = 0;
 
     for (struct kh_test *t = head; t; t = t->next) {
         if (filter && !strstr(t->name, filter)) continue;
         current_failed = 0;
+        if (verbose) { printf("[run] %s\n", t->name); fflush(stdout); }
         t->fn();
         ran++;
         if (current_failed) {
             failed++;
             printf("[FAIL] %s\n", t->name);
+        } else if (verbose) {
+            printf("[ok] %s\n", t->name);
         }
+        if (verbose) fflush(stdout);
     }
 
     if (ran == 0) {

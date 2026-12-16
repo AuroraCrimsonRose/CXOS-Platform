@@ -4,8 +4,8 @@ using System.Xml.Linq;
 
 namespace CXEX.Tools;
 
-/// <summary>One test from a TRX file: its full name and outcome (Passed, Failed, NotExecuted...).</summary>
-public sealed record TrxTest(string Name, string Outcome);
+/// <summary>One test from a TRX file: its full name, outcome (Passed, Failed, NotExecuted...) and its error's message, if any.</summary>
+public sealed record TrxTest(string Name, string Outcome, string? Message = null);
 
 /// <summary>
 /// The results <c>dotnet test --logger trx</c> writes, for <c>cxk test all</c>.
@@ -25,7 +25,8 @@ public sealed record TrxReport(IReadOnlyList<TrxTest> Tests)
         {
             var doc = XDocument.Parse(xml);
             var tests = doc.Descendants().Where(e => e.Name.LocalName == "UnitTestResult")
-                .Select(e => new TrxTest((string?)e.Attribute("testName") ?? "", (string?)e.Attribute("outcome") ?? ""))
+                .Select(e => new TrxTest((string?)e.Attribute("testName") ?? "", (string?)e.Attribute("outcome") ?? "",
+                    e.Descendants().FirstOrDefault(m => m.Name.LocalName == "Message")?.Value))
                 .ToList();
             return new TrxReport(tests);
         }

@@ -174,9 +174,40 @@ else": a red at a test it did not run cannot be seen, so a step's own
 sabotages may be narrowed while `--all` stays full. `tests/sabotage/narrow.sab`
 sabotages the mechanism itself.
 
-It judges boots only: a sabotage of the X compiler is judged by the
-container's Differential run, still by hand. This is mutation testing aimed
-at the checks that matter (`safety/CX_SAFETY.md` §4, item 4).
+**Fast sabotages** (2.8c5d3a, Aurora, 2026-12-16: the clean boot before every
+run, and a boot per sabotage of code a host test already covers, were the
+longest waits for the shortest matrices; `SabotageHost.cs`):
+
+- `expect = host: <name>`: judged by the kernel's host tests
+  (`kernel/test/host`), no OS build and no boot: Ninja rebuilds
+  `build/hosttest`, the runner runs every test under `-v` (`[run] name`,
+  then `[ok]` or `[FAIL]`), and the results are judged by the same rules as
+  a boot's. A test the process died in (a sanitizer report) is red; a
+  failing exit with every test green (a leak at exit) is red elsewhere. An
+  edit the host tests do not compile leaves the old executable: BUILD
+  FAILED, never green. The whole suite runs in about a second, so a host
+  run is never narrowed.
+- `expect = dotnet: <full test name>` (a trailing `*` for a theory's
+  cases): judged by `dotnet test` on the solution, read from its TRX file;
+  no file is a failed build. `narrow = yes` passes the expects as
+  `--filter FullyQualifiedName~...`, with a narrowed baseline as a boot's.
+  This is how the DevKit's own checks get their sabotages.
+- A sabotage is judged one way (its expects agree), and a group agrees on
+  its judge. Host and dotnet sabotages take no `boot =`, hang or full.
+- `speed = fast` or `slow`; host and dotnet sabotages are fast unless
+  `slow`, boot ones slow unless `fast`. `--fast` runs only the fast ones
+  (with `--all`, every file's), and refuses a file that has none.
+- **A baseline that passed is not run again** on the same tree: the commit,
+  the tree as git sees it (tracked changes and untracked files, the `.sab`
+  files left out, since no build reads them), the judge, the test list, the
+  boot and build arguments and the `cxk` itself (path, size, time) make the
+  key, kept in `build/sabotage/baselines.json` (the newest 64). Only passes
+  are kept. `--rebaseline` runs every baseline anyway.
+
+Each baseline kind runs once per run, before the first run it judges.
+A sabotage of the X compiler is judged by the container's Differential run,
+still by hand. This is mutation testing aimed at the checks that matter
+(`safety/CX_SAFETY.md` §4, item 4).
 
 ### 3.4.1 `cxk test all`
 

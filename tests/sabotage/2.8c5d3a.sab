@@ -1,0 +1,130 @@
+# 2.8c5d3a: fast sabotages. Host-judged ones (the kernel's host tests, no
+# boot), dotnet-judged ones (the DevKit's tests), the speed tag, and the
+# baseline cache. The dotnet ones sabotage the tool's own new checks.
+# Run: cxk test sabotage tests/sabotage/2.8c5d3a.sab   (all fast: --fast too)
+
+# ---- judged by the kernel's host tests ----
+
+[keymap-caps-turns-everything]
+expect = host: keymap_caps_lock_is_in_mods_and_turns_letters_only
+expect = host: ps2kbd_caps_lock_is_letters_only_and_shift_inverts_it
+edit = kernel/drivers/input/keymap.c
+<<<
+    if (is_letter(code) && (locks & KEYMOD_CAPS)) c = shift ? us_lower[code] : us_upper[code];
+===
+    if ((locks & KEYMOD_CAPS)) c = shift ? us_lower[code] : us_upper[code];
+>>>
+
+[keymap-ctrl-letter-off-by-one]
+expect = host: keymap_ctrl_keeps_the_letter_in_the_event
+expect = host: keymap_every_old_key_has_a_press_that_types_it
+expect = host: ps2kbd_ctrl_letter_is_its_control_code
+edit = kernel/drivers/input/keymap.c
+<<<
+    if ((held & KEYMOD_CTRL) && is_letter(code)) o->legacy = code - KC_A + 1;
+===
+    if ((held & KEYMOD_CTRL) && is_letter(code)) o->legacy = code - KC_A + 2;
+>>>
+
+# ---- judged by the DevKit's tests: the tool's own checks ----
+
+[mixed-judges-taken]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.A_malformed_file_is_refused_with_its_line*
+group = d1
+narrow = yes
+edit = devkit/CXEX.Tools/Sabotage.cs
+<<<
+            if (kinds.Count > 1)
+===
+            if (kinds.Count > 2)
+>>>
+
+[host-judged-slow]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.An_expects_prefix_names_its_judge_and_host_judges_are_fast_unless_slow
+group = d1
+narrow = yes
+edit = devkit/CXEX.Tools/Sabotage.cs
+<<<
+                                  judge, fast ?? judge != SabotageJudgeKind.Boot));
+===
+                                  judge, fast ?? false));
+>>>
+
+[died-in-a-test-unseen]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.Host_output_reads_as_results_a_test_the_process_died_in_red
+group = d1
+narrow = yes
+edit = devkit/CXEX.Tools/SabotageHost.cs
+<<<
+        if (current is not null)
+        {
+===
+        if (current is not null && exitCode == 0)
+        {
+>>>
+
+[trx-skip-is-red]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.Dotnet_results_read_from_trx_with_messages_and_skips
+group = d1
+narrow = yes
+edit = devkit/CXEX.Tools/SabotageHost.cs
+<<<
+passed, detail, Skipped: !passed && !failed);
+===
+passed, detail, Skipped: false);
+>>>
+
+[baseline-key-ignores-tool]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.A_baseline_is_remembered_only_for_the_same_tree_list_arguments_and_tool
+group = d1
+narrow = yes
+edit = devkit/CXEX.Tools/SabotageHost.cs
+<<<
+        foreach (string part in new[] { head, tree, judge.ToString(), filter ?? "", string.Join(" ", args), tool })
+===
+        foreach (string part in new[] { head, tree, judge.ToString(), filter ?? "", string.Join(" ", args) })
+>>>
+
+[fingerprint-excludes-nothing]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.The_trees_fingerprint_leaves_out_what_it_is_told_to
+group = d1
+narrow = yes
+edit = devkit/CXEX.Tools/TreeGuard.cs
+<<<
+        string[] spec = exclude.Length == 0 ? [] : ["--", ".", .. exclude.Select(e => ":(exclude)" + e)];
+===
+        string[] spec = [];
+>>>
+
+[group-mixes-judges]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.A_group_agrees_on_its_judge_and_speed*
+group = d2
+narrow = yes
+edit = devkit/CXEX.Tools/Sabotage.cs
+<<<
+            else if (g[0].Judge != s.Judge)
+===
+            else if (g[0].Judge != s.Judge && false)
+>>>
+
+[leak-at-exit-passes]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.Host_output_reads_as_results_a_test_the_process_died_in_red
+group = d2
+narrow = yes
+edit = devkit/CXEX.Tools/SabotageHost.cs
+<<<
+        if (exitCode == 0 && summary && results.Count > 0)
+===
+        if (summary && results.Count > 0)
+>>>
+
+[host-run-narrowed]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.An_expects_prefix_names_its_judge_and_host_judges_are_fast_unless_slow
+group = d3
+narrow = yes
+edit = devkit/CXEX.Tools/Sabotage.cs
+<<<
+        if (run[0].Judge == SabotageJudgeKind.Host) return null;   // the whole suite runs in a second
+===
+        if (run[0].Judge == SabotageJudgeKind.Boot && false) return null;
+>>>
