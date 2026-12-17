@@ -60,6 +60,9 @@ void platform_poweroff(void);
 /* Read the battery-backed wall clock. Returns 0, or -1 with *out zeroed if
    there is none. */
 int platform_wallclock(struct datetime *out);
+/* Set it to `d`. Returns 0, or -1 if there is none. The kernel reads it at
+   boot only; the wall clock is drivers/char/wallclock.c's. */
+int platform_wallclock_write(const struct datetime *d);
 
 /* The boot text screen: a grid of cells of a character and a colour
    attribute (color.h), drawn before any framebuffer is up. */

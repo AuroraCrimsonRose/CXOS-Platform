@@ -197,6 +197,24 @@ period. A periodic waiter re-arms for the deadline it wants next, so drift
 stays its own decision. `u64` constants are new in the `.xfil` for
 `DEADLINE_NEVER`, held to 2^63-1.
 
+*The wall clock, ABI 48 (2.8c5e1):* `clock_info` carries `wall_ns`,
+nanoseconds since 1970 UTC (0 while the time is not known), where it came
+from (`CLOCK_SRC_NONE`, `_RTC`, `_SET`), the slew not yet applied and the
+hardware clock's offset; its `epoch` seconds are gone. The kernel reads the
+hardware clock once at boot and keeps the wall clock on the monotonic one
+(`lib/time/wall.c`, `drivers/char/wallclock.c`), so a read touches no port.
+`SYS_CLOCK_SET(op, value)` is for platform-signed programs alone, as Haiku's
+`_user_set_real_time_clock` is root's and Serenity's `sys$clock_settime` the
+superuser's: a certificate's dates mean only what the clock says
+(`system/CX_NETWORK.md` §4a item 7). `CLOCK_OP_SET` steps it (2000 to 2099,
+what every PC's clock holds); `CLOCK_OP_SLEW` moves it by up to a second at
+500 ppm, adjtime's rate, for the NTS client to come; `CLOCK_OP_RTC_OFFSET`
+says the hardware clock keeps local time that far ahead of UTC (Haiku's
+`_user_set_real_time_clock_is_gmt`, for a machine shared with Windows). The
+first offset after boot rereads the boot's reading if nothing has set the
+clock since; a later one only rewrites the hardware clock. Every op writes
+the hardware clock, in whole seconds, with the time the clock is going to.
+
 *Deadlines met at their time, ABI 19 (Phase 1.2c):* the clock is the TSC,
 calibrated against the PIT at boot and scaled to nanoseconds by a multiply and
 a shift (`lib/time/clockscale.h`), carried on from the tick count so it never

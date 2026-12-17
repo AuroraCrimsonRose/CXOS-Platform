@@ -44,6 +44,7 @@
 #include "format.h"
 #include "sched.h"
 #include "timer.h"
+#include "drivers/char/wallclock.h"
 #include "random.h"
 #include "power.h"
 #include "netif.h"
@@ -318,6 +319,10 @@ void kmain_late(void) {
              : "the clock is the TSC (not marked invariant)");
     else
         klog("TIMER", SEV_WARN, "no usable TSC: the clock stays the 1 ms tick");
+
+    /* the wall clock, from the hardware clock, kept on the monotonic one
+       from here (2.8c5e1) */
+    wallclock_init();
 
     /* The generator's boot seed: after the TSC, which its jitter reads, and
        with interrupts on, whose timing it samples (random.h). */

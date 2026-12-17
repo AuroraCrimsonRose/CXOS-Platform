@@ -227,6 +227,8 @@ set(KERNEL_C_SRCS
     ${SRC_DIR}/kernel/memman/physmap.c
     ${SRC_DIR}/kernel/memman/dma.c
     ${SRC_DIR}/kernel/lib/time/datetime.c
+    ${SRC_DIR}/kernel/lib/time/wall.c
+    ${SRC_DIR}/kernel/lib/time/rtcfmt.c
     ${SRC_DIR}/kernel/lib/string/string.c
     ${SRC_DIR}/kernel/lib/mem/bitmap.c
     ${SRC_DIR}/kernel/lib/string/format.c
@@ -236,6 +238,7 @@ set(KERNEL_C_SRCS
     ${SRC_DIR}/kernel/cpu/percpu.c
     ${SRC_DIR}/kernel/cpu/uid.c
     ${SRC_DIR}/kernel/drivers/char/timer.c
+    ${SRC_DIR}/kernel/drivers/char/wallclock.c
     ${SRC_DIR}/kernel/drivers/char/random.c
     ${SRC_DIR}/kernel/cpu/usermode.c
     ${SRC_DIR}/kernel/cpu/usercopy.c

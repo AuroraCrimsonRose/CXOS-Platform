@@ -55,6 +55,7 @@ int syscall_queue_wait(int32_t q, uint64_t events, uint32_t count, uint64_t dead
 int syscall_input_read(void);                   /* SYS_INPUT_READ */
 int syscall_mouse_read(uint64_t m);             /* SYS_MOUSE_READ */
 int syscall_input_poll(void);                   /* SYS_INPUT_POLL */
+int syscall_clock_set(uint32_t op, int64_t value); /* SYS_CLOCK_SET */
 int syscall_console_write(uint64_t buf, uint64_t len); /* SYS_CONSOLE_WRITE */
 int syscall_log_read(uint32_t i, uint64_t e);   /* SYS_LOG_READ */
 int syscall_net_status(void);                   /* SYS_NET_STATUS */
@@ -136,7 +137,7 @@ int syscall_device_config(int32_t h, uint32_t offset, uint64_t buf, uint32_t len
  * before looking it up, and one that lands in a hole finds no decoder. */
 #define SYSCALL_ARGS            5
 #define SYSCALL_TABLE_SIZE      248
-#define SYSCALL_COUNT           115
+#define SYSCALL_COUNT           116
 
 /* An argument register is as wide as the machine's: 32 bits on x86-32, where a
  * u64 takes a register pair, and 64 on x86-64, where it takes one. */

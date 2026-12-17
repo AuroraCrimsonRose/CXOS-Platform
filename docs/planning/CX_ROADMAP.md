@@ -1983,6 +1983,34 @@ language work in `language/CX_X_PLAN.md`.
      of `/System/Keyboard`, by its `name` (a list made the page too slow
      to draw in QEMU), Revert and Defaults putting the layout back with
      the rest (`system/CX_DISPLAY.md` §6).
+     **c5e goes in four** (Aurora, 2026-12-17): **c5e1** the kernel's
+     wall clock: nanoseconds as an offset on the monotonic clock, set at
+     once or slewed (for the NTS client later) by a platform-signed
+     program, written back to the hardware clock, which keeps UTC
+     by default or local time as a setting (Haiku's
+     `real_time_clock.cpp` `_user_set_real_time_clock_is_gmt`, for a
+     machine shared with Windows; Serenity `sys$clock_settime`);
+     **c5e2** time zones from the IANA tz database under `vendor/`,
+     compiled by `cxk` into a file per zone in `/System` and checked
+     whole, UTC to local time in the X library, held to the C# one;
+     **c5e3** a Date & Time page (zone by region then city, as Serenity's
+     ClockSettings; 12 or 24 hours, its default from CLDR's per-region
+     time data; the date and time set by hand) and a clock in the
+     taskbar; **c5e4** the session's language chosen in Settings from the
+     languages with string tables. **Time from the network is NTS only**
+     (`system/CX_NETWORK.md` §4a item 7, its order's step 7): no plain
+     NTP before it; c5e1's slew is its way in.
+     **c5e1 done** (2026-12-17): the wall clock kept on the monotonic one
+     (`lib/time/wall.c`, `drivers/char/wallclock.c`), read from the
+     hardware clock once at boot; `clock_info` in nanoseconds with its
+     source, slew and offset, and `SYS_CLOCK_SET` (ABI 48) for
+     platform-signed programs (set, a slew of up to 1 s at 500 ppm, the
+     hardware clock's offset from UTC), each writing the hardware clock
+     back; CXFS stamps files from it; the PC clock's 12-hour reading fixed
+     (12 AM read as 12, 12 PM as 0). Nothing calls `SYS_CLOCK_SET` yet:
+     c5e3 tells the kernel the offset at the session's start and at each
+     summer-time change, from a stored "keeps local time" setting
+     (`kernel/CX_SYSCALLS_IPC.md`, "The wall clock").
 **Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands (**done**: `2.8c5b1-buttons.sab`); the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite (**measured, nothing cheap to cut**, 2026-12-13: 13 s guest at 150 % in `st_appearance`; the server ~20 s of CPU, each frame ~2.7 s to compose with Settings' window greyed as not answering past `WM_HANG_MS` while it draws, the window-size call 1.85 s; Settings ~8 s, its glyphs rasterised again ~3.3 s and its whole window painted ~2.9 s; hidden pages are not measured, layout ~0; the costs are compose and paint speed in general, not the scale's; **the deadline raised to 1300 s**, seen to bite at 900 s, `2.8c5b1-deadline.sab`).
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),

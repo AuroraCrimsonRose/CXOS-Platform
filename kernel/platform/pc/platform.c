@@ -51,6 +51,12 @@ int platform_wallclock(struct datetime *out) {
     return 0;
 }
 
+int platform_wallclock_write(const struct datetime *d) {
+    struct rtc_time t = { d->year, d->month, d->day, d->hour, d->minute, d->second };
+    rtc_write(&t);
+    return 0;
+}
+
 int  platform_text_cols(void)                           { return VGA_WIDTH; }
 int  platform_text_rows(void)                           { return VGA_HEIGHT; }
 void platform_text_put(int x, int y, char c, uint8_t a) { vga_put_cell(x, y, c, a); }

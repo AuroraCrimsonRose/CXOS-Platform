@@ -14,7 +14,7 @@
 
 #include "drivers/storage/hardware/disk.h"
 #include "cpu/uid.h"
-#include "platform/platform.h"
+#include "drivers/char/wallclock.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -181,4 +181,4 @@ void storage_break(void)  { lock_depth = 0; }
 
 uid_t current_uid(void) { return 0; }                       /* SYSTEM */
 
-int platform_wallclock(struct datetime *out) { (void)out; return -1; }
+uint64_t wallclock_now_s(void) { return 0; }             /* no time known */

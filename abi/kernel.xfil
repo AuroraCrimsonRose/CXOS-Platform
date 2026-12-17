@@ -40,7 +40,7 @@ domain kernel
 /// mismatch. Declared in versions.json as `cxex-abi` and checked against this
 /// line; bump both, and the DevKit's stamp, in the one commit that changes the
 /// contract.
-const CXK_ABI_VERSION: u32 = 47
+const CXK_ABI_VERSION: u32 = 48
 
 /// ---- syscall numbers ----
 /// lifecycle 0x00-0x0F (no capability required)
@@ -313,6 +313,20 @@ syscall SYS_QUEUE_WAIT = 0x64 fn queue_wait(q: i32, events: *queue_event, count:
 syscall SYS_INPUT_READ = 0x20 fn input_read() -> i32                   /// block until a key -> char
 syscall SYS_MOUSE_READ = 0x21 fn mouse_read(m: *mouse_state) -> i32     /// ebx = *mouse_state -> 1 if a mouse is present
 syscall SYS_INPUT_POLL = 0x22 fn input_poll() -> i32                   /// -> char, 0 if none waiting
+/// ebx = CLOCK_OP_*, ecx = its value -> 0. Platform-signed programs only
+/// (E_ACCESS_DENIED): a clock anyone could set would make every certificate's
+/// dates mean nothing. CLOCK_OP_SET: the wall clock at once, in nanoseconds
+/// since 1970 UTC, from CLOCK_SET_MIN to CLOCK_SET_MAX (E_OUT_OF_RANGE), any
+/// slew dropped. CLOCK_OP_SLEW: moves it by ecx nanoseconds, at most
+/// CLOCK_SLEW_MAX either way, at CLOCK_SLEW_PPM so it never jumps, in place
+/// of any slew not yet done; E_NOT_FOUND while the time is not known.
+/// CLOCK_OP_RTC_OFFSET: the seconds the hardware clock is ahead of UTC, 0
+/// for one that keeps UTC, at most CLOCK_RTC_OFFSET_MAX either way. The
+/// first since boot says what the boot's reading meant, and moves the wall
+/// clock if it is still as read; any later one rewrites the hardware clock.
+/// Each op writes the hardware clock with the time the wall clock is going
+/// to: whole seconds, so it may be up to a second behind.
+syscall SYS_CLOCK_SET = 0x23 fn clock_set(op: u32, value: i64) -> i32
 /// console 0x30-0x3F (privileged: GRANT_CONSOLE)
 /// buf, len (0 = a NUL-scan of at most 4096 bytes); a len of 2^32 or more is
 /// E_OUT_OF_RANGE -> bytes written
@@ -850,12 +864,14 @@ struct spawn_handle {
 ///   ticks    milliseconds since boot, from the 1000 Hz timer. Monotonic. Use
 ///            it to measure an interval - it cannot jump, and it does not care
 ///            whether the machine knows what year it is.
-///   epoch    seconds since 1970, from the RTC. Use it to stamp a file or to
-///            decide that it is 3am. 0 means the RTC could not be read, so a
-///            caller that needs a real date must check rather than assume.
+///   wall_ns  nanoseconds since 1970 UTC: the wall clock. Use it to stamp a
+///            file or to decide that it is 3am. It starts from the hardware
+///            clock and may be set or slewed (SYS_CLOCK_SET), so it can go
+///            back. 0 means the machine does not know the time, so a caller
+///            that needs a real date must check rather than assume.
 ///
 /// A scheduler wants both: `ticks` to decide that 30 seconds have passed, and
-/// `epoch` to record when something ran.
+/// `wall_ns` to record when something ran.
 ///
 /// SYS_CLOCK_MONOTONIC reads the clock `ticks` comes from in nanoseconds and
 /// 64 bits, which never wrap; every deadline (SYS_OBJECT_WAIT, SYS_TIMER_SET)
@@ -863,8 +879,23 @@ struct spawn_handle {
 /// the first tick at or after it.
 struct clock_info {
     ticks: u32      /// ms since boot, monotonic; wraps after ~49 days
-    epoch: u32      /// seconds since 1970 from the RTC, or 0 if unavailable
+    source: u32     /// CLOCK_SRC_*: where wall_ns came from
+    wall_ns: u64    /// ns since 1970 UTC, or 0 if the time is not known
+    slew_ns: i64    /// the part of a CLOCK_OP_SLEW not yet applied
+    rtc_offset: i32 /// seconds the hardware clock is ahead of UTC (CLOCK_OP_RTC_OFFSET)
+    reserved: u32   /// 0
 }
+const CLOCK_SRC_NONE: u32 = 0     /// no hardware clock could be read, and none set
+const CLOCK_SRC_RTC: u32 = 1      /// as the hardware clock read at boot
+const CLOCK_SRC_SET: u32 = 2      /// set since (CLOCK_OP_SET)
+const CLOCK_OP_SET: u32 = 0
+const CLOCK_OP_SLEW: u32 = 1
+const CLOCK_OP_RTC_OFFSET: u32 = 2
+const CLOCK_SET_MIN: u64 = 946684800000000000u    /// 2000-01-01T00:00:00Z
+const CLOCK_SET_MAX: u64 = 4102444799000000000u   /// 2099-12-31T23:59:59Z: what every PC's clock holds
+const CLOCK_SLEW_MAX: u32 = 1000000000u           /// 1 s; further is a CLOCK_OP_SET
+const CLOCK_SLEW_PPM: u32 = 500                   /// adjtime's rate, and NTP's limit
+const CLOCK_RTC_OFFSET_MAX: u32 = 50400           /// 14 hours: UTC+14 is the furthest
 
 /// SYS_SLEEP bounds. A sleep is a promise to come back, so it is capped: an
 /// unbounded one is indistinguishable from a hang, and nothing in the system

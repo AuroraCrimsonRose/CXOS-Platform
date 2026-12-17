@@ -113,11 +113,6 @@ static int offered(uint32_t w, uint32_t h) {
     return 0;
 }
 
-static int platform_caller(void) {
-    struct proc *p = thread_proc(thread_current_id());
-    return p && p->trust == PROC_TRUST_PLATFORM;
-}
-
 static void info_fill(struct boot_mode_info *bi) {
     for (unsigned i = 0; i < sizeof *bi; i++) ((uint8_t *)bi)[i] = 0;
     boot_size(&bi->width, &bi->height);
@@ -150,7 +145,7 @@ int syscall_boot_mode(uint32_t op, uint32_t width, uint32_t height, uint64_t uin
         return user_copy_out(uinfo, &bi, sizeof bi) == 0 ? E_OK : E_BAD_ADDRESS;
     }
     if (op != BOOTMODE_STORE && op != BOOTMODE_KEEP) return E_INVALID_ARGS;
-    if (!platform_caller()) {
+    if (!proc_current_platform()) {
         klog_u32("GRANT", SEV_WARN, "boot mode DENIED for pid ", (uint32_t)thread_current_pid(),
                  LOG_COLOR_VALUE, " (not platform-signed)");
         return E_ACCESS_DENIED;

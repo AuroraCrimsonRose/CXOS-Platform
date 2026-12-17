@@ -2,11 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
 /* /kernel/platform/pc/rtc.c */
 /* Aurora Tejeda */
-/* CMOS RTC reader - ports 0x70 (register select) / 0x71 (data). */
+/* CMOS RTC - ports 0x70 (register select) / 0x71 (data); read at boot,
+   written when the wall clock is set (2.8c5e1). */
 
 #include "rtc.h"
 #include "drivers/iowin.h"
 #include "sync/spinlock.h"
+#include "lib/time/rtcfmt.h"
 
 /* CMOS: write a register number to +0, then read it at +1 */
 static struct iowin cmos = IOWIN_PORTS(0x70, 2);
@@ -15,8 +17,9 @@ static struct iowin cmos = IOWIN_PORTS(0x70, 2);
 
 /* The index and the data port are one register read in two steps: a CPU that
    selects between another's select and read hands it the wrong register. One
-   reader at a time (1.9e3): a syscall's clock read on any CPU, CXFS's times
-   under the storage lock. Nothing is taken under it. */
+   user at a time (1.9e3): the boot's read, and a write when the wall clock
+   is set (drivers/char/wallclock.c, outside its own lock). Nothing is taken
+   under it. */
 static spinlock_t cmos_lock = SPINLOCK_INIT(LR_CMOS);
 
 /* CMOS register numbers */
@@ -38,11 +41,6 @@ static uint8_t cmos_read(uint8_t reg) {
 /* is an RTC update in progress? (status A, bit 7) - don't read during one */
 static int rtc_updating(void) {
     return cmos_read(RTC_STATUS_A) & 0x80;
-}
-
-/* convert BCD (e.g. 0x59 = 59) to binary */
-static uint8_t bcd_to_bin(uint8_t v) {
-    return (uint8_t)((v & 0x0F) + ((v >> 4) * 10));
 }
 
 void rtc_read(struct rtc_time *out) {
@@ -86,29 +84,42 @@ void rtc_read(struct rtc_time *out) {
     int binary   = status_b & 0x04;
     int hour24   = status_b & 0x02;
 
-    if (!binary) {
-        sec  = bcd_to_bin(sec);
-        min  = bcd_to_bin(min);
-        /* hour: preserve the high bit (PM flag in 12-hour BCD) during convert */
-        hour = (uint8_t)(((hour & 0x0F) + (((hour & 0x70) >> 4) * 10)) | (hour & 0x80));
-        day  = bcd_to_bin(day);
-        mon  = bcd_to_bin(mon);
-        yr   = bcd_to_bin(yr);
-        cent = bcd_to_bin(cent);
-    }
-
-    /* 12-hour -> 24-hour if needed (bit 0x80 of hour = PM) */
-    if (!hour24 && (hour & 0x80)) {
-        hour = (uint8_t)(((hour & 0x7F) + 12) % 24);
-    }
-
-    out->second = sec;
-    out->minute = min;
-    out->hour   = hour;
-    out->day    = day;
-    out->month  = mon;
+    out->second = rtcfmt_field_in(sec, binary);
+    out->minute = rtcfmt_field_in(min, binary);
+    out->hour   = rtcfmt_hour_in(hour, binary, hour24);
+    out->day    = rtcfmt_field_in(day, binary);
+    out->month  = rtcfmt_field_in(mon, binary);
+    yr   = rtcfmt_field_in(yr, binary);
+    cent = rtcfmt_field_in(cent, binary);
 
     /* year: use century register if it looks valid, else assume 20xx */
     if (cent >= 19 && cent <= 21) out->year = (uint16_t)(cent * 100 + yr);
     else                          out->year = (uint16_t)(2000 + yr);
+}
+
+static void cmos_write(uint8_t reg, uint8_t v) {
+    iowin_write8(&cmos, CMOS_SELECT, reg);
+    iowin_write8(&cmos, CMOS_DATA, v);
+}
+
+void rtc_write(const struct rtc_time *t) {
+    uint32_t f = spin_lock(&cmos_lock);
+    uint8_t status_b = cmos_read(RTC_STATUS_B);
+    int binary = status_b & 0x04;
+    int hour24 = status_b & 0x02;
+    /* the century register only where one reads as a century */
+    uint8_t cent = rtcfmt_field_in(cmos_read(RTC_CENTURY), binary);
+    /* SET (status B bit 7) holds the clock still while its fields change,
+       so it never carries from a half-written time */
+    cmos_write(RTC_STATUS_B, (uint8_t)(status_b | 0x80));
+    cmos_write(RTC_SECONDS, rtcfmt_field_out(t->second, binary));
+    cmos_write(RTC_MINUTES, rtcfmt_field_out(t->minute, binary));
+    cmos_write(RTC_HOURS,   rtcfmt_hour_out(t->hour, binary, hour24));
+    cmos_write(RTC_DAY,     rtcfmt_field_out(t->day, binary));
+    cmos_write(RTC_MONTH,   rtcfmt_field_out(t->month, binary));
+    cmos_write(RTC_YEAR,    rtcfmt_field_out((uint8_t)(t->year % 100), binary));
+    if (cent >= 19 && cent <= 21)
+        cmos_write(RTC_CENTURY, rtcfmt_field_out((uint8_t)(t->year / 100), binary));
+    cmos_write(RTC_STATUS_B, (uint8_t)(status_b & 0x7F));
+    spin_unlock(&cmos_lock, f);
 }

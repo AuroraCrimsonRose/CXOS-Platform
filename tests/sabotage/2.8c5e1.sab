@@ -1,0 +1,218 @@
+# 2.8c5e1: the kernel's wall clock: nanoseconds kept on the monotonic clock
+# (lib/time/wall.c, pure), started from the hardware clock at boot and
+# written back to it (drivers/char/wallclock.c, platform/pc/rtc.c, whose
+# 12-hour reading was wrong at 12 AM and 12 PM: lib/time/rtcfmt.c);
+# SYS_CLOCK's clock_info in nanoseconds and SYS_CLOCK_SET (ABI 48), for
+# platform-signed programs only (proc_current_platform, now shared with
+# the keyboard layout and the boot mode); CXFS stamps files from it.
+# Tests: the kernel's host tests wall_* and rtcfmt_*; the boot's "clock:
+# read by anyone, set and slewed by the platform"; for the shared platform
+# check, "keyboard: the layout in force, set by the platform" and
+# "display: the mode at the next boot, stored and kept".
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the arithmetic, judged by the host tests ----
+
+[slew-all-at-once]
+expect = host: wall_slew_at_500_ppm_then_stops
+expect = host: wall_a_new_slew_replaces_what_is_left
+edit = kernel/lib/time/wall.c
+<<<
+    uint64_t done = room < mag ? room : mag;
+===
+    uint64_t done = room < mag ? mag : mag;
+>>>
+
+[slew-never-stops]
+expect = host: wall_slew_at_500_ppm_then_stops
+expect = host: wall_a_new_slew_replaces_what_is_left
+edit = kernel/lib/time/wall.c
+<<<
+    uint64_t done = room < mag ? room : mag;
+===
+    uint64_t done = room < mag ? room : room;
+>>>
+
+[rebase-drops-what-was-applied]
+expect = host: wall_a_new_slew_replaces_what_is_left
+edit = kernel/lib/time/wall.c
+<<<
+    w->base += (int64_t)since(w, mono) + s;
+===
+    w->base += (int64_t)since(w, mono);
+>>>
+
+[set-keeps-the-slew]
+expect = host: wall_set_steps_and_drops_the_slew
+edit = kernel/lib/time/wall.c
+<<<
+    w->base = ns; w->at = mono; w->slew = 0;
+===
+    w->base = ns; w->at = mono;
+>>>
+
+[every-offset-rereads]
+# summer time moves the clock by the hour
+expect = host: wall_the_first_offset_rereads_the_boot
+edit = kernel/lib/time/wall.c
+<<<
+    int reread = !w->offset_told && w->source == CLOCK_SRC_RTC;
+===
+    int reread = w->source == CLOCK_SRC_RTC;
+>>>
+
+[a-set-clock-reread]
+expect = host: wall_an_offset_after_a_set_moves_nothing
+edit = kernel/lib/time/wall.c
+<<<
+    int reread = !w->offset_told && w->source == CLOCK_SRC_RTC;
+===
+    int reread = !w->offset_told;
+>>>
+
+[rtc-written-as-utc]
+expect = host: wall_the_first_offset_rereads_the_boot
+expect = host: wall_an_offset_after_a_set_moves_nothing
+edit = kernel/lib/time/wall.c
+<<<
+    return ns / WALL_NS + w->rtc_offset;
+===
+    return ns / WALL_NS;
+>>>
+
+[rtc-written-without-the-slew]
+expect = host: wall_the_rtc_target_includes_the_slew
+edit = kernel/lib/time/wall.c
+<<<
+    int64_t ns = wall_at(w, mono) + wall_slew_left(w, mono);
+===
+    int64_t ns = wall_at(w, mono);
+>>>
+
+[unknown-reads-as-a-time]
+expect = host: wall_unknown_then_as_the_monotonic_clock
+expect = host: wall_an_offset_after_a_set_moves_nothing
+edit = kernel/lib/time/wall.c
+<<<
+    if (w->source == CLOCK_SRC_NONE) return 0;
+===
+    if (0) return 0;
+>>>
+
+[twelve-am-read-as-twelve]
+expect = host: rtcfmt_twelve_hours_and_bcd
+edit = kernel/lib/time/rtcfmt.c
+<<<
+    return (uint8_t)(h % 12 + ((raw & 0x80) ? 12 : 0));
+===
+    return (uint8_t)(h + ((raw & 0x80) ? 12 : 0));
+>>>
+
+[midnight-written-as-zero]
+expect = host: rtcfmt_twelve_hours_and_bcd
+edit = kernel/lib/time/rtcfmt.c
+<<<
+    uint8_t h = (uint8_t)(hour % 12 == 0 ? 12 : hour % 12);
+===
+    uint8_t h = (uint8_t)(hour % 12);
+>>>
+
+# ---- the kernel's clock and its call, judged by a boot ----
+
+[anyone-sets-the-clock]
+expect = clock: read by anyone, set and slewed by the platform
+narrow = yes
+edit = kernel/cpu/usermode.c
+<<<
+    if (!proc_current_platform()) {
+        klog_u32("GRANT", SEV_WARN, "clock set DENIED for pid ", (uint32_t)thread_current_pid(),
+===
+    if (0) {
+        klog_u32("GRANT", SEV_WARN, "clock set DENIED for pid ", (uint32_t)thread_current_pid(),
+>>>
+
+[platform-check-anyone]
+# the shared check, so each of its callers must go red
+expect = clock: read by anyone, set and slewed by the platform
+expect = keyboard: the layout in force, set by the platform
+expect = display: the mode at the next boot, stored and kept
+narrow = yes
+edit = kernel/cpu/proc.c
+<<<
+    return p && p->trust == PROC_TRUST_PLATFORM;
+===
+    return p != 0;
+>>>
+
+[set-unbounded]
+expect = clock: read by anyone, set and slewed by the platform
+narrow = yes
+edit = kernel/drivers/char/wallclock.c
+<<<
+        if (value < (int64_t)CLOCK_SET_MIN || value > (int64_t)CLOCK_SET_MAX) return E_OUT_OF_RANGE;
+===
+        if (0) return E_OUT_OF_RANGE;
+>>>
+
+[slew-while-unknown]
+expect = clock: read by anyone, set and slewed by the platform
+narrow = yes
+edit = kernel/drivers/char/wallclock.c
+<<<
+        if (clock.source == CLOCK_SRC_NONE) rc = E_NOT_FOUND;
+        else wall_slew(&clock, mono, value);
+===
+        wall_slew(&clock, mono, value);
+>>>
+
+[hardware-clock-never-written]
+expect = clock: read by anyone, set and slewed by the platform
+narrow = yes
+edit = kernel/drivers/char/wallclock.c
+<<<
+    datetime_from_epoch((uint64_t)s, &d);
+    platform_wallclock_write(&d);
+===
+    datetime_from_epoch((uint64_t)s, &d);
+>>>
+
+[offset-not-written]
+expect = clock: read by anyone, set and slewed by the platform
+narrow = yes
+edit = kernel/drivers/char/wallclock.c
+<<<
+        write = wall_rtc_offset(&clock, mono, (int32_t)value);
+===
+        wall_rtc_offset(&clock, mono, (int32_t)value); write = 0;
+>>>
+
+[boot-ignores-the-hardware-clock]
+expect = clock: read by anyone, set and slewed by the platform
+narrow = yes
+edit = kernel/drivers/char/wallclock.c
+<<<
+    if (have) wall_start(&clock, mono, (int64_t)datetime_to_epoch(&d) * WALL_NS);
+===
+    (void)mono;
+>>>
+
+[year-written-binary]
+# the clock keeps BCD under QEMU: 31 written as 0x1F reads back as 25
+expect = clock: read by anyone, set and slewed by the platform
+narrow = yes
+edit = kernel/platform/pc/rtc.c
+<<<
+    cmos_write(RTC_YEAR,    rtcfmt_field_out((uint8_t)(t->year % 100), binary));
+===
+    cmos_write(RTC_YEAR,    rtcfmt_field_out((uint8_t)(t->year % 100), 1));
+>>>
+
+[files-stamped-with-no-time]
+expect = clock: read by anyone, set and slewed by the platform
+narrow = yes
+edit = kernel/drivers/storage/filesys/cxfs.c
+<<<
+static uint64_t cxfs_now(void) { return wallclock_now_s(); }
+===
+static uint64_t cxfs_now(void) { return 0; }
+>>>

@@ -160,6 +160,7 @@ int  usermode_process_self_test(void);   /* a process's own process_info, with n
 int  usermode_system_query_test(void);   /* what the system is, to anyone (2.8c5a2b) */
 int  usermode_boot_mode_test(void);      /* the display mode at the next boot (2.8c5c1) */
 int  usermode_keyboard_layout_test(void); /* the keyboard layout in force (2.8c5d3b) */
+int  usermode_clock_test(void);           /* the wall clock: read by anyone, set by the platform (2.8c5e1) */
 int  usermode_ipc_test(void);       /* queued calls, reply tokens, badges */
 int  usermode_ipc_handles_test(void);   /* handles in messages: moved, copied, refused */
 int  usermode_prio_test(void);          /* priorities, and priority through calls */

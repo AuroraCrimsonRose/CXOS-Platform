@@ -15,7 +15,7 @@
  * hash it was built against and the loader refuses one that differs, so a
  * program never runs against numbers or layouts it was not compiled for.
  */
-#define CXK_ABI_HASH { 0x9d, 0x71, 0x6c, 0xcf, 0xd9, 0xf6, 0x72, 0x98, 0x03, 0xa5, 0xad, 0xe3, 0x5b, 0xbb, 0x7e, 0xfb, 0x60, 0x72, 0xd7, 0x2f, 0x9c, 0x0b, 0xaa, 0x86, 0x11, 0x3b, 0x67, 0x39, 0x67, 0x38, 0x9d, 0x47 }
+#define CXK_ABI_HASH { 0xaf, 0x10, 0x5f, 0x83, 0x36, 0x4a, 0xf2, 0x71, 0x58, 0x13, 0x8a, 0xba, 0x27, 0xa1, 0x2a, 0xf5, 0x13, 0x5b, 0x0f, 0x7e, 0x6b, 0x7f, 0xc2, 0x1b, 0x9d, 0x14, 0xaa, 0xe1, 0x32, 0x4b, 0x7c, 0xf1 }
 
 /*
  * CXK ABI v1 - the PUBLIC contract shared by the kernel, the .xoex executive,
@@ -44,7 +44,7 @@
  * line; bump both, and the DevKit's stamp, in the one commit that changes the
  * contract.
  */
-#define CXK_ABI_VERSION          47
+#define CXK_ABI_VERSION          48
 
 /*
  * ---- syscall numbers ----
@@ -461,6 +461,23 @@
 #define SYS_INPUT_READ           0x20           /* block until a key -> char */
 #define SYS_MOUSE_READ           0x21           /* ebx = *mouse_state -> 1 if a mouse is present */
 #define SYS_INPUT_POLL           0x22           /* -> char, 0 if none waiting */
+
+/*
+ * ebx = CLOCK_OP_*, ecx = its value -> 0. Platform-signed programs only
+ * (E_ACCESS_DENIED): a clock anyone could set would make every certificate's
+ * dates mean nothing. CLOCK_OP_SET: the wall clock at once, in nanoseconds
+ * since 1970 UTC, from CLOCK_SET_MIN to CLOCK_SET_MAX (E_OUT_OF_RANGE), any
+ * slew dropped. CLOCK_OP_SLEW: moves it by ecx nanoseconds, at most
+ * CLOCK_SLEW_MAX either way, at CLOCK_SLEW_PPM so it never jumps, in place
+ * of any slew not yet done; E_NOT_FOUND while the time is not known.
+ * CLOCK_OP_RTC_OFFSET: the seconds the hardware clock is ahead of UTC, 0
+ * for one that keeps UTC, at most CLOCK_RTC_OFFSET_MAX either way. The
+ * first since boot says what the boot's reading meant, and moves the wall
+ * clock if it is still as read; any later one rewrites the hardware clock.
+ * Each op writes the hardware clock with the time the wall clock is going
+ * to: whole seconds, so it may be up to a second behind.
+ */
+#define SYS_CLOCK_SET            0x23
 
 /*
  * console 0x30-0x3F (privileged: GRANT_CONSOLE)
@@ -1159,12 +1176,14 @@ struct spawn_handle {
  *   ticks    milliseconds since boot, from the 1000 Hz timer. Monotonic. Use
  *            it to measure an interval - it cannot jump, and it does not care
  *            whether the machine knows what year it is.
- *   epoch    seconds since 1970, from the RTC. Use it to stamp a file or to
- *            decide that it is 3am. 0 means the RTC could not be read, so a
- *            caller that needs a real date must check rather than assume.
+ *   wall_ns  nanoseconds since 1970 UTC: the wall clock. Use it to stamp a
+ *            file or to decide that it is 3am. It starts from the hardware
+ *            clock and may be set or slewed (SYS_CLOCK_SET), so it can go
+ *            back. 0 means the machine does not know the time, so a caller
+ *            that needs a real date must check rather than assume.
  *
  * A scheduler wants both: `ticks` to decide that 30 seconds have passed, and
- * `epoch` to record when something ran.
+ * `wall_ns` to record when something ran.
  *
  * SYS_CLOCK_MONOTONIC reads the clock `ticks` comes from in nanoseconds and
  * 64 bits, which never wrap; every deadline (SYS_OBJECT_WAIT, SYS_TIMER_SET)
@@ -1173,8 +1192,23 @@ struct spawn_handle {
  */
 struct clock_info {
     uint32_t ticks;                             /* ms since boot, monotonic; wraps after ~49 days */
-    uint32_t epoch;                             /* seconds since 1970 from the RTC, or 0 if unavailable */
+    uint32_t source;                            /* CLOCK_SRC_*: where wall_ns came from */
+    uint64_t wall_ns;                           /* ns since 1970 UTC, or 0 if the time is not known */
+    int64_t slew_ns;                            /* the part of a CLOCK_OP_SLEW not yet applied */
+    int32_t rtc_offset;                         /* seconds the hardware clock is ahead of UTC (CLOCK_OP_RTC_OFFSET) */
+    uint32_t reserved;                          /* 0 */
 };
+#define CLOCK_SRC_NONE           0              /* no hardware clock could be read, and none set */
+#define CLOCK_SRC_RTC            1              /* as the hardware clock read at boot */
+#define CLOCK_SRC_SET            2              /* set since (CLOCK_OP_SET) */
+#define CLOCK_OP_SET             0
+#define CLOCK_OP_SLEW            1
+#define CLOCK_OP_RTC_OFFSET      2
+#define CLOCK_SET_MIN            946684800000000000u /* 2000-01-01T00:00:00Z */
+#define CLOCK_SET_MAX            4102444799000000000u /* 2099-12-31T23:59:59Z: what every PC's clock holds */
+#define CLOCK_SLEW_MAX           1000000000u    /* 1 s; further is a CLOCK_OP_SET */
+#define CLOCK_SLEW_PPM           500            /* adjtime's rate, and NTP's limit */
+#define CLOCK_RTC_OFFSET_MAX     50400          /* 14 hours: UTC+14 is the furthest */
 
 /*
  * SYS_SLEEP bounds. A sleep is a promise to come back, so it is capped: an
@@ -2122,7 +2156,7 @@ struct log_entry {
 CXK_ABI_STATIC_ASSERT(sizeof(struct args_info) == 16, "ABI layout: args_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct spawn_args) == 64, "ABI layout: spawn_args");
 CXK_ABI_STATIC_ASSERT(sizeof(struct spawn_handle) == 16, "ABI layout: spawn_handle");
-CXK_ABI_STATIC_ASSERT(sizeof(struct clock_info) == 8, "ABI layout: clock_info");
+CXK_ABI_STATIC_ASSERT(sizeof(struct clock_info) == 32, "ABI layout: clock_info");
 CXK_ABI_STATIC_ASSERT(sizeof(struct queue_event) == 16, "ABI layout: queue_event");
 CXK_ABI_STATIC_ASSERT(sizeof(struct job_limits) == 16, "ABI layout: job_limits");
 CXK_ABI_STATIC_ASSERT(sizeof(struct thread_create_args) == 48, "ABI layout: thread_create_args");

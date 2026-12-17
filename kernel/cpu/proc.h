@@ -187,6 +187,10 @@ void proc_put(struct proc *p);
 /* The live process with this pid, or NULL. No reference is taken. */
 struct proc *proc_by_pid(int pid);
 
+/* The calling thread's process was signed by the platform key
+   (PROC_TRUST_PLATFORM): what a call for the system alone asks. */
+int proc_current_platform(void);
+
 /* Live processes, for the self-tests. */
 /* The handle limit for processes made from now on (kernel.xkco). */
 void proc_set_handle_limit(uint32_t n);

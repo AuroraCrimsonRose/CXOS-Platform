@@ -55,14 +55,15 @@
 #include "power.h"
 #include "netif.h"
 #include "timer.h"
-#include "platform/platform.h"
 #include "percpu.h"           /* cpu_count, for SYS_SYSTEM_QUERY */
 #include "boot/cxbi.h"        /* the modes the loader listed, for SYS_BOOT_MODE's test */
 #include "drivers/video/bootmode.h"
 #include "drivers/video/bootmoderec.h"
 #include "arch/cpu.h"         /* arch_cpu_identity */
 #include "cxk_version.h"      /* CXK_VERSION_STR, CXOS_VERSION_STR, CXOS_RELEASE_NAME (generated) */
+#include "drivers/char/wallclock.h"   /* SYS_CLOCK, SYS_CLOCK_SET */
 #include "datetime.h"
+#include "platform/platform.h"   /* platform_wallclock: the clock test reads the RTC */
 
 
 /* ---- v5 user memory --------------------------------------------------------
@@ -289,15 +290,22 @@ int syscall_clock(uint64_t c) {
     if (!user_ptr_writable(c, sizeof(struct clock_info))) return E_BAD_ADDRESS;
     struct clock_info ci = { 0 };
     ci.ticks = timer_ticks();
-
-    /* epoch 0 means "no usable RTC", which the ABI documents, so a
-       caller that needs a real date can tell. Deriving it here rather
-       than handing over the clock's raw fields keeps its format (BCD and
-       century, on a PC) on this side of the boundary. */
-    struct datetime dt;
-    ci.epoch = platform_wallclock(&dt) == 0
-             ? (uint32_t)datetime_to_epoch(&dt) : 0;
+    /* wall_ns 0 means the time is not known, which the ABI documents, so a
+       caller that needs a real date can tell */
+    wallclock_info(&ci);
     return user_copy_out(c, &ci, sizeof ci) == 0 ? E_OK : E_BAD_ADDRESS;
+}
+
+int syscall_clock_set(uint32_t op, int64_t value) {
+    /* the platform's alone: a certificate's dates mean only what the clock
+       says, so a clock any program could set would let it make an expired
+       one good (system/CX_NETWORK.md §4a item 7) */
+    if (!proc_current_platform()) {
+        klog_u32("GRANT", SEV_WARN, "clock set DENIED for pid ", (uint32_t)thread_current_pid(),
+                 LOG_COLOR_VALUE, " (not platform-signed)");
+        return E_ACCESS_DENIED;
+    }
+    return wallclock_op(op, value);
 }
 
 int syscall_args(uint64_t a) {
@@ -8115,6 +8123,123 @@ done:
     if (bad >= 0) cxfs_delete_entry((uint32_t)bad);
     mine->trust = trust0;
     if (!ok) klog_u32("KTEST", SEV_ERR, "keyboard layout test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    dh_end(&e);
+    return ok;
+}
+
+/* ---- the wall clock: read by anyone, set by the platform (2.8c5e1) ---- */
+
+static int ck_near(int64_t a, int64_t b, int64_t tol) { return a - b >= -tol && a - b <= tol; }
+static int ck_rtc_is(int hour, int minute) {
+    struct datetime d;
+    return platform_wallclock(&d) == 0 && d.year == 2031 && d.month == 5 && d.day == 6
+        && d.hour == hour && d.minute == minute && d.second >= 9 && d.second <= 11;
+}
+static int ck_op(uint32_t op, int64_t v) {
+    return (int)syscall_dispatch(SYS_CLOCK_SET, op, (uintptr_t)v, 0, 0, 0);
+}
+/* The wall clock's gain on the monotonic one over 40 ms, against what a
+   slew of that sign at CLOCK_SLEW_PPM gives: between a quarter and twice. */
+static int ck_slewing(int sign) {
+    uint64_t m0 = timer_now_ns();
+    int64_t w0 = wallclock_now_ns();
+    timer_sleep(40);
+    uint64_t m1 = timer_now_ns();
+    int64_t w1 = wallclock_now_ns();
+    int64_t el = (int64_t)(m1 - m0), gain = ((w1 - w0) - el) * sign;
+    return gain >= el / 4000 && gain <= el / 1000;
+}
+
+int usermode_clock_test(void) {
+    struct dh_env e;
+    if (!dh_begin(&e)) return 0;
+    struct proc *mine = thread_proc(e.me);
+    uint32_t trust0 = mine->trust;
+    struct clock_info *q = (struct clock_info *)ktest_umem(PT_INFO);
+    struct clock_info ci;
+    struct wall saved, w;
+    struct datetime d = { 2031, 5, 6, 7, 8, 9 };
+    const int64_t T = (int64_t)datetime_to_epoch(&d) * WALL_NS;
+    const int64_t MS = 1000000;
+    wallclock_test_save(&saved);
+    int step = 0, ok = 0, file = -1;
+
+    /* 1: anyone reads it, as the hardware clock read at boot */
+    thread_set_caps(e.me, 0);
+    mine->trust = PROC_TRUST_UNSIGNED;
+    for (uint32_t i = 0; i < sizeof *q; i++) ((uint8_t *)q)[i] = 0xA5;
+    step = 1; if (syscall_dispatch(SYS_CLOCK, PT_INFO, 0, 0, 0, 0) != E_OK
+                  || q->source != CLOCK_SRC_RTC || q->slew_ns != 0 || q->rtc_offset != 0
+                  || q->reserved != 0 || q->wall_ns < CLOCK_SET_MIN
+                  || !ck_near((int64_t)q->wall_ns, wallclock_now_ns(), 50 * MS)) goto done;
+    /* (not against the hardware clock read now: a verification boot's QEMU
+       runs it on the host's time and the guest's by instructions, -icount) */
+    /* 2: setting it is the platform's alone, and a refusal changes nothing */
+    step = 2; if (ck_op(CLOCK_OP_SET, T) != E_ACCESS_DENIED || ck_op(CLOCK_OP_SLEW, MS) != E_ACCESS_DENIED
+                  || ck_op(CLOCK_OP_RTC_OFFSET, 3600) != E_ACCESS_DENIED) goto done;
+    wallclock_info(&ci);
+    if (ci.source != CLOCK_SRC_RTC || ci.slew_ns != 0 || ci.rtc_offset != 0) goto done;
+    mine->trust = PROC_TRUST_PLATFORM;
+    /* 3: no such op, and every bound, refused with nothing changed */
+    step = 3; if (ck_op(3, 0) != E_INVALID_ARGS
+                  || ck_op(CLOCK_OP_SET, (int64_t)CLOCK_SET_MIN - 1) != E_OUT_OF_RANGE
+                  || ck_op(CLOCK_OP_SET, (int64_t)CLOCK_SET_MAX + 1) != E_OUT_OF_RANGE
+                  || ck_op(CLOCK_OP_SET, -1) != E_OUT_OF_RANGE
+                  || ck_op(CLOCK_OP_SLEW, (int64_t)CLOCK_SLEW_MAX + 1) != E_OUT_OF_RANGE
+                  || ck_op(CLOCK_OP_SLEW, -(int64_t)CLOCK_SLEW_MAX - 1) != E_OUT_OF_RANGE
+                  || ck_op(CLOCK_OP_RTC_OFFSET, (int64_t)CLOCK_RTC_OFFSET_MAX + 1) != E_OUT_OF_RANGE
+                  || ck_op(CLOCK_OP_RTC_OFFSET, -(int64_t)CLOCK_RTC_OFFSET_MAX - 1) != E_OUT_OF_RANGE) goto done;
+    wallclock_info(&ci);
+    if (ci.source != CLOCK_SRC_RTC || ci.slew_ns != 0 || ci.rtc_offset != 0) goto done;
+    /* 4: set at once, read so, and written to the hardware clock */
+    uint64_t m0 = timer_now_ns();
+    step = 4; if (ck_op(CLOCK_OP_SET, T) != E_OK) goto done;
+    int64_t now = wallclock_now_ns(), el = (int64_t)(timer_now_ns() - m0);
+    wallclock_info(&ci);
+    if (now < T || now > T + el + MS || ci.source != CLOCK_SRC_SET || !ck_rtc_is(7, 8)) goto done;
+#if CXK_ALLOW_DISK_WRITE
+    /* 5: a file made now is stamped by it */
+    struct cxfs_entry ent;
+    int dir = cxfs_resolve("/System", 0);
+    step = 5; if (dir < 0) goto done;
+    file = cxfs_create_entry((uint32_t)dir, "kt-clock", CXFS_TYPE_FILE);
+    if (file < 0 || cxfs_stat_path("/System/kt-clock", &ent) != 0
+        || ent.created < (uint64_t)(T / WALL_NS) || ent.created > (uint64_t)(T / WALL_NS) + 1) goto done;
+#endif
+    /* 6: a slew runs it fast, then slow, by no more than its rate */
+    step = 6; if (ck_op(CLOCK_OP_SLEW, 100 * MS) != E_OK) goto done;
+    wallclock_info(&ci);
+    if (ci.slew_ns <= 99 * MS || ci.slew_ns > 100 * MS || !ck_slewing(1)) goto done;
+    step = 7; if (ck_op(CLOCK_OP_SLEW, -100 * MS) != E_OK || !ck_slewing(-1)) goto done;
+    /* 8: an offset after a set moves nothing and rewrites the hardware clock */
+    step = 8; if (ck_op(CLOCK_OP_SET, T) != E_OK || ck_op(CLOCK_OP_RTC_OFFSET, 3600) != E_OK) goto done;
+    now = wallclock_now_ns();
+    wallclock_info(&ci);
+    if (!ck_near(now, T, 50 * MS) || ci.rtc_offset != 3600 || ci.slew_ns != 0 || !ck_rtc_is(8, 8)) goto done;
+    step = 9; if (ck_op(CLOCK_OP_RTC_OFFSET, 0) != E_OK || !ck_rtc_is(7, 8)) goto done;
+    /* 10: the first offset after boot, with the clock as read, says the
+       reading was local time: the wall clock moves back to UTC; a second
+       (summer time) moves nothing and rewrites the hardware clock */
+    wall_start(&w, timer_now_ns(), T);
+    wallclock_test_load(&w);
+    step = 10; if (ck_op(CLOCK_OP_RTC_OFFSET, 7200) != E_OK
+                   || !ck_near(wallclock_now_ns(), T - 7200 * WALL_NS, 50 * MS)) goto done;
+    step = 11; if (ck_op(CLOCK_OP_RTC_OFFSET, 3600) != E_OK
+                   || !ck_near(wallclock_now_ns(), T - 7200 * WALL_NS, 50 * MS) || !ck_rtc_is(6, 8)) goto done;
+    /* 12: with no time known: read as 0, no slew, and a set starts it */
+    wall_init(&w);
+    wallclock_test_load(&w);
+    wallclock_info(&ci);
+    step = 12; if (ci.source != CLOCK_SRC_NONE || ci.wall_ns != 0 || wallclock_now_s() != 0
+                   || ck_op(CLOCK_OP_SLEW, MS) != E_NOT_FOUND || ck_op(CLOCK_OP_RTC_OFFSET, 0) != E_OK
+                   || ck_op(CLOCK_OP_SET, T) != E_OK || !ck_near(wallclock_now_ns(), T, 50 * MS)) goto done;
+    ok = 1;
+
+done:
+    if (file >= 0) cxfs_delete_entry((uint32_t)file);
+    wallclock_test_load(&saved);
+    mine->trust = trust0;
+    if (!ok) klog_u32("KTEST", SEV_ERR, "clock test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
     dh_end(&e);
     return ok;
 }

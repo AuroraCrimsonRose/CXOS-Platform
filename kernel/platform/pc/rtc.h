@@ -28,4 +28,8 @@ struct rtc_time {
 /* read the current time from the RTC into `out`. */
 void rtc_read(struct rtc_time *out);
 
+/* set the RTC to `t`, in its own format (BCD or binary, 12 or 24 hours),
+   with its century register where it has one. */
+void rtc_write(const struct rtc_time *t);
+
 #endif

@@ -113,6 +113,13 @@ static int decode_queue_wait(const uintptr_t *a) {
 static int decode_input_read(const uintptr_t *a) { (void)a; return syscall_input_read(); }
 static int decode_mouse_read(const uintptr_t *a) { return syscall_mouse_read((uint64_t)a[0]); }
 static int decode_input_poll(const uintptr_t *a) { (void)a; return syscall_input_poll(); }
+static int decode_clock_set(const uintptr_t *a) {
+#if SYSCALL_PAIRS
+    return syscall_clock_set((uint32_t)a[0], (int64_t)((uint64_t)a[1] | (uint64_t)a[2] << 32));
+#else
+    return syscall_clock_set((uint32_t)a[0], (int64_t)a[1]);
+#endif
+}
 static int decode_console_write(const uintptr_t *a) {
 #if SYSCALL_PAIRS
     return syscall_console_write((uint64_t)a[0], (uint64_t)((uint64_t)a[1] | (uint64_t)a[2] << 32));
@@ -315,6 +322,7 @@ const syscall_decoder syscall_table[SYSCALL_TABLE_SIZE] = {
     [SYS_INPUT_READ] = decode_input_read,
     [SYS_MOUSE_READ] = decode_mouse_read,
     [SYS_INPUT_POLL] = decode_input_poll,
+    [SYS_CLOCK_SET] = decode_clock_set,
     [SYS_CONSOLE_WRITE] = decode_console_write,
     [SYS_LOG_READ] = decode_log_read,
     [SYS_FB_INFO] = decode_fb_info,

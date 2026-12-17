@@ -452,3 +452,8 @@ void proc_out_write(struct proc *p, const char *s, uint32_t len) {
         if (p->outlen == sizeof p->outbuf - 1) proc_out_flush(p);
     }
 }
+
+int proc_current_platform(void) {
+    struct proc *p = thread_proc(thread_current_id());
+    return p && p->trust == PROC_TRUST_PLATFORM;
+}

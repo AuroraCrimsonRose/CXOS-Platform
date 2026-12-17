@@ -210,11 +210,6 @@ _Static_assert(KBLAYOUT_NAME == KEYBOARD_LAYOUT_NAME, "the ABI's name and the ke
 static uint32_t asked;
 uint32_t keylayout_asked(void) { return __atomic_load_n(&asked, __ATOMIC_RELAXED); }
 
-static int platform_caller(void) {
-    struct proc *pr = thread_proc(thread_current_id());
-    return pr && pr->trust == PROC_TRUST_PLATFORM;
-}
-
 int syscall_keyboard_layout(uint32_t op, uint64_t uname) {
     if (op == KBLAYOUT_QUERY) {
         if (!user_ptr_writable(uname, KBLAYOUT_NAME)) return E_BAD_ADDRESS;
@@ -224,7 +219,7 @@ int syscall_keyboard_layout(uint32_t op, uint64_t uname) {
     }
     if (op != KBLAYOUT_SET) return E_INVALID_ARGS;
     __atomic_add_fetch(&asked, 1, __ATOMIC_RELAXED);
-    if (!platform_caller()) {
+    if (!proc_current_platform()) {
         klog_u32("GRANT", SEV_WARN, "keyboard layout DENIED for pid ", (uint32_t)thread_current_pid(),
                  LOG_COLOR_VALUE, " (not platform-signed)");
         return E_ACCESS_DENIED;

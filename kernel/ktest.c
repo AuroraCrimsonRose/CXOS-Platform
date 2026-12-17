@@ -945,7 +945,7 @@ static int test_sysrec(void) {
  * point. A number past the end must be refused before it indexes the table:
  * 0xFFFFFFFF would otherwise read four gigabytes beyond it. */
 static int test_syscall_table(void) {
-    static const uint32_t unknown[] = { 0x23, 0x7F, SYSCALL_TABLE_SIZE, 0xFFFFFFFFu };
+    static const uint32_t unknown[] = { 0x24, 0x7F, SYSCALL_TABLE_SIZE, 0xFFFFFFFFu };
     for (uint32_t i = 0; i < sizeof unknown / sizeof unknown[0]; i++) {
         struct sysrec_stats s0, s1;
         sysrec_snapshot(&s0);
@@ -4390,6 +4390,7 @@ void ktest_run(void) {
     KT("system: what it is, to anyone", usermode_system_query_test());
     KT("display: the mode at the next boot, stored and kept", usermode_boot_mode_test());
     KT("keyboard: the layout in force, set by the platform", usermode_keyboard_layout_test());
+    KT("clock: read by anyone, set and slewed by the platform", usermode_clock_test());
     KT("procman: the program against the kernel's count", ktest_procman_program());
     KT("ipc: queued calls, reply tokens, badges", usermode_ipc_test());
     KT("ipc: handles in messages", usermode_ipc_handles_test());

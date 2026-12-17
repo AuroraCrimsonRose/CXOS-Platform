@@ -49,6 +49,8 @@ set(KERNEL_SOURCES
     ${KDIR}/sync/lockorder.c
     ${KDIR}/drivers/storage/filesys/cxfs.c
     ${KDIR}/lib/time/datetime.c
+    ${KDIR}/lib/time/wall.c
+    ${KDIR}/lib/time/rtcfmt.c
 )
 
 # The seam CXFS runs on (hostdisk.c: RAM disks behind the registry's interface,

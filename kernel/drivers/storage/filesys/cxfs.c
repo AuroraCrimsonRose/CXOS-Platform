@@ -7,8 +7,7 @@
 #include "cxfs.h"
 #include "disk.h"
 #include "string.h"
-#include "datetime.h"
-#include "platform/platform.h"
+#include "drivers/char/wallclock.h"
 #include "uid.h"
 #include "sched.h"
 
@@ -17,13 +16,9 @@
    that already holds it (the file syscalls), only counts. */
 #define LOCKED() STORAGE_LOCKED()
 
-/* current wall-clock time as epoch seconds, from the platform's
-   battery-backed clock. 0 if there is none. */
-static uint64_t cxfs_now(void) {
-    struct datetime dt;
-    if (platform_wallclock(&dt) != 0) return 0;
-    return datetime_to_epoch(&dt);
-}
+/* current wall-clock time as epoch seconds, from the wall clock
+   (drivers/char/wallclock.h). 0 if the time is not known. */
+static uint64_t cxfs_now(void) { return wallclock_now_s(); }
 
 /* Permission check for `access` (CXFS_ACC_*) by the current process.
    SYSTEM (uid 0) always passes. The owner is checked against the owner bits,
