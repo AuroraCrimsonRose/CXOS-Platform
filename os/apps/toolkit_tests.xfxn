@@ -892,6 +892,51 @@ fn tt_dead(arg: u64) -> i32 {
     return 0;
 }
 
+// 9210: AltGr (2.8c5d3c1). A key with KEYMOD_ALTGR is text, as the kernel
+// gives it on a layout with a third level: AltGr+Q types its @ and is not
+// Alt+Q, which would take the label's mnemonic, from a field as from a
+// button; a German key's character goes into a field as UTF-8; AltGr on
+// a key with no third level types nothing and does nothing.
+fn tt_altgr(arg: u64) -> i32 {
+    tk_init(&tt_ui, 4, 0 as *ds_font);
+    let root: u32 = tk_root(&tt_ui);
+    let g: u32 = tk_add(&tt_ui, root, TK_TEXTFIELD, "Other");
+    let b: u32 = tk_add(&tt_ui, root, TK_BUTTON, "Go");
+    let lb: u32 = tk_add(&tt_ui, root, TK_LABEL, "Quiet");
+    let f: u32 = tk_add(&tt_ui, root, TK_TEXTFIELD, "Name");
+    if (b == 0 || lb == 0 || f == 0) { return 9210; }
+    // its mnemonic on Q, as a looked-up message's & marks one (tk_look)
+    tt_ui.arena[tt_ui.node[tk_index(&tt_ui, lb)].text - 1] = 0;
+    if (tt_show(4) != 0) { return 9210; }
+    tk_focus(&tt_ui, g);
+    // AltGr+Q: @ in the field, the focus where it was
+    tk_key(&tt_ui, KC_RALT, 0, KEYMOD_ALTGR);
+    if (tk_focused(&tt_ui) != g) { return 9211; }
+    tk_key(&tt_ui, KC_Q, 64, KEYMOD_ALTGR);
+    if (tt_text_is(g, "@") == 0 || tk_focused(&tt_ui) != g) { return 9212; }
+    // AltGr+A types nothing there: nothing changes
+    tk_key(&tt_ui, KC_A, 0, KEYMOD_ALTGR);
+    if (tt_text_is(g, "@") == 0 || tk_focused(&tt_ui) != g) { return 9213; }
+    // from the button: AltGr+Q leaves the focus there, Alt+Q is the
+    // mnemonic and gives it to the field after the label
+    tk_focus(&tt_ui, b);
+    tk_key(&tt_ui, KC_Q, 64, KEYMOD_ALTGR);
+    if (tk_focused(&tt_ui) != b) { return 9214; }
+    tk_key(&tt_ui, KC_Q, 113, KEYMOD_ALT);
+    if (tk_focused(&tt_ui) != f || tt_text_is(f, "") == 0 || tt_text_is(g, "@") == 0) { return 9216; }
+    // AltGr+E's euro, the u-umlaut key, with Shift, and AltGr with Shift
+    tk_key(&tt_ui, KC_E, 0x20AC, KEYMOD_ALTGR);
+    tk_key(&tt_ui, 0x2F, 0xFC, 0);
+    tk_key(&tt_ui, 0x2F, 0xDC, KEYMOD_SHIFT);
+    tk_key(&tt_ui, KC_Q, 64, KEYMOD_ALTGR | KEYMOD_SHIFT);
+    let w: [8]u8;
+    w[0] = 0xE2; w[1] = 0x82; w[2] = 0xAC;
+    w[3] = 0xC3; w[4] = 0xBC; w[5] = 0xC3; w[6] = 0x9C; w[7] = 64;
+    if (tt_bytes_are(f, &w[0], 8) == 0) { return 9217; }
+    tk_free(&tt_ui);
+    return 0;
+}
+
 // ---- 2.8a3: scroll views, rows, tabs, menus, tooltips, dialogs, text grids ----
 
 fn tt_repaint() -> void {

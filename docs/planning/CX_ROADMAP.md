@@ -1963,6 +1963,19 @@ language work in `language/CX_X_PLAN.md`.
      `input.xuco`'s `layout`, asked for by the display server at its start
      (`system/CX_DISPLAY.md` §6). With no system volume no layout is in
      force, and only the fixed keys type.
+     **c5d3c goes in two** (Aurora, 2026-12-16): **c5d3c1** the kernel's
+     third level and German QWERTZ; **c5d3c2** changing the layout while
+     the session runs (`DS_OP_INPUT` with a name) and Settings' list of
+     `/System/Keyboard`. AltGr is the right Alt key on a layout with a
+     third level only, a modifier of its own (`KEYMOD_ALTGR`, ABI 47), not
+     Alt, so it is never an Alt shortcut; Ctrl+Alt is not AltGr. The x
+     runner's deadline raised from 2000 s to 2400 s first (~1869 s at
+     c5d3b).
+     **c5d3c1 done** (2026-12-16): a key may give a third character, for
+     AltGr; `de.xkkb` (DIN 2137 T1: ß, the umlauts, AltGr's @, €, µ,
+     brackets, braces, backslash, tilde, bar, ², ³; dead keys later);
+     Ctrl with AltGr and Delete still the attention combination; the
+     toolkit takes AltGr's characters as text (`system/CX_DISPLAY.md` §6).
 **Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands (**done**: `2.8c5b1-buttons.sab`); the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite (**measured, nothing cheap to cut**, 2026-12-13: 13 s guest at 150 % in `st_appearance`; the server ~20 s of CPU, each frame ~2.7 s to compose with Settings' window greyed as not answering past `WM_HANG_MS` while it draws, the window-size call 1.85 s; Settings ~8 s, its glyphs rasterised again ~3.3 s and its whole window painted ~2.9 s; hidden pages are not measured, layout ~0; the costs are compose and paint speed in general, not the scale's; **the deadline raised to 1300 s**, seen to bite at 900 s, `2.8c5b1-deadline.sab`).
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),

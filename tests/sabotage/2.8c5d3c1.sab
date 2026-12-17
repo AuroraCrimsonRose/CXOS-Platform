@@ -1,0 +1,221 @@
+# 2.8c5d3c1: AltGr, a layout's third level (KEYMOD_ALTGR, ABI 47: the
+# right Alt key on a layout with any third level), and the German QWERTZ
+# layout de.xkkb; the x runner's deadline raised to 2400 s
+# (2.8c5b1-deadline.sab bites it at 1800 s).
+# Tests: the kernel's host tests (keymap.c is pure); the boot's "keyboard
+# layouts: read whole, or refused where", "keyboard layouts: us.xkkb is
+# the US layout, in force", "keyboard layouts: de.xkkb, AltGr its third
+# level"; xtest's "toolkit: AltGr is text, not Alt" (tt_altgr).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the pure keymap, judged by the host tests ----
+
+[right-alt-always-alt]
+expect = host: keymap_altgr_is_the_third_level_and_not_alt
+edit = kernel/drivers/input/keymap.c
+<<<
+        case KC_RALT:   return (l && l->altgr) ? KEYMOD_ALTGR : KEYMOD_ALT;
+===
+        case KC_RALT:   return l ? KEYMOD_ALT : KEYMOD_ALT;
+>>>
+
+[right-alt-always-altgr]
+# on a layout with no third level the right Alt key must stay Alt
+expect = host: keymap_right_alt_is_alt_on_a_layout_with_no_third_level
+edit = kernel/drivers/input/keymap.c
+<<<
+        case KC_RALT:   return (l && l->altgr) ? KEYMOD_ALTGR : KEYMOD_ALT;
+===
+        case KC_RALT:   return l ? KEYMOD_ALTGR : KEYMOD_ALT;
+>>>
+
+[altgr-never-the-third-level]
+expect = host: keymap_altgr_is_the_third_level_and_not_alt
+expect = host: keymap_an_old_key_on_the_third_level_is_typed_with_altgr
+edit = kernel/drivers/input/keymap.c
+<<<
+        if (held & KEYMOD_ALTGR) level = 2;
+===
+        if (held & KEYMOD_ALTGR && 0) level = 2;
+>>>
+
+[altgr-falls-back-to-the-first]
+# AltGr on a key with nothing there must type nothing, not its first
+expect = host: keymap_altgr_is_the_third_level_and_not_alt
+edit = kernel/drivers/input/keymap.c
+<<<
+        c = l->ch[level][code];
+===
+        c = l->ch[level][code];
+        if (!c) c = l->ch[0][code];
+>>>
+
+[altgr-under-shift]
+# Shift held with AltGr must still give the third level
+expect = host: keymap_altgr_is_the_third_level_and_not_alt
+edit = kernel/drivers/input/keymap.c
+<<<
+        if (held & KEYMOD_ALTGR) level = 2;
+===
+        if ((held & (KEYMOD_ALTGR | KEYMOD_SHIFT)) == KEYMOD_ALTGR) level = 2;
+>>>
+
+[attention-needs-left-alt]
+expect = host: keymap_ctrl_altgr_del_is_the_attention_key
+edit = kernel/drivers/input/keymap.c
+<<<
+        && (held & KEYMOD_CTRL) && (held & (KEYMOD_ALT | KEYMOD_ALTGR))) {
+===
+        && (held & KEYMOD_CTRL) && (held & KEYMOD_ALT)) {
+>>>
+
+[attention-without-ctrl]
+expect = host: keymap_ctrl_altgr_del_is_the_attention_key
+expect = host: ps2kbd_attention_needs_all_three_held
+edit = kernel/drivers/input/keymap.c
+<<<
+        && (held & KEYMOD_CTRL) && (held & (KEYMOD_ALT | KEYMOD_ALTGR))) {
+===
+        && (held & (KEYMOD_ALT | KEYMOD_ALTGR))) {
+>>>
+
+[compose-drops-altgr]
+expect = host: keymap_an_old_key_on_the_third_level_is_typed_with_altgr
+edit = kernel/drivers/input/keymap.c
+<<<
+    compose(l, usage, mods & (KEYMOD_HELD | KEYMOD_ALTGR), KEYMOD_NUM, out);
+===
+    compose(l, usage, mods & KEYMOD_HELD, KEYMOD_NUM, out);
+>>>
+
+[legacy-not-on-the-third-level]
+expect = host: keymap_an_old_key_on_the_third_level_is_typed_with_altgr
+edit = kernel/drivers/input/keymap.c
+<<<
+        if (keymap_layout_key(u) && l->ch[2][u] == c) { *usage = u; *mods = KEYMOD_ALTGR; return 1; }
+===
+        if (keymap_layout_key(u) && l->ch[2][u] == c && 0) { *usage = u; *mods = KEYMOD_ALTGR; return 1; }
+>>>
+
+# ---- the reader and the files, judged by the boot ----
+
+[third-level-dropped]
+expect = keyboard layouts: read whole, or refused where
+expect = keyboard layouts: de.xkkb, AltGr its third level @ step 2
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+        l->ch[2][usage] = c2;
+===
+        l->ch[2][usage] = c2 & 0;
+>>>
+
+[altgr-never-marked]
+expect = keyboard layouts: read whole, or refused where
+expect = keyboard layouts: de.xkkb, AltGr its third level @ step 2
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+        if (c2) l->altgr = 1;
+===
+        if (c2 && 0) l->altgr = 1;
+>>>
+
+[altgr-always-marked]
+expect = keyboard layouts: us.xkkb is the US layout, in force
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+        if (c2) l->altgr = 1;
+===
+        l->altgr = 1;
+>>>
+
+[four-items-refused]
+expect = keyboard layouts: read whole, or refused where
+expect = keyboard layouts: de.xkkb, AltGr its third level @ step 1
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+        if (items != 3 && items != 4) {
+===
+        if (items != 3) {
+>>>
+
+[five-items-taken]
+expect = keyboard layouts: read whole, or refused where
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+        if (items != 3 && items != 4) {
+===
+        if (items < 3) {
+>>>
+
+[third-level-unchecked]
+# AltGr's string taken however wrong (two characters, a control one, a number)
+expect = keyboard layouts: read whole, or refused where
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+            if (level(s, &gr, &c2, why) < 0) return -1;
+===
+            (void)level(s, &gr, &c2, why);
+>>>
+
+[de-at-on-the-wrong-key]
+expect = keyboard layouts: de.xkkb, AltGr its third level @ step 2
+narrow = yes
+edit = os/config/keyboard/de.xkkb
+<<<
+    [0x14, "q", "Q", "@"], [0x15, "r", "R"], [0x16, "s", "S"], [0x17, "t", "T"],
+===
+    [0x14, "q", "Q"], [0x15, "r", "R", "@"], [0x16, "s", "S"], [0x17, "t", "T"],
+>>>
+
+[de-y-and-z-not-swapped]
+expect = keyboard layouts: de.xkkb, AltGr its third level @ step 2
+narrow = yes
+edit = os/config/keyboard/de.xkkb
+<<<
+    [0x1C, "z", "Z"], [0x1D, "y", "Y"],
+===
+    [0x1C, "y", "Y"], [0x1D, "z", "Z"],
+>>>
+
+[de-not-staged]
+expect = keyboard layouts: de.xkkb, AltGr its third level @ step 1
+narrow = yes
+edit = tools/cmake/CMakeLists.txt
+<<<
+    --stage System/Keyboard/de.xkkb=${SRC_DIR}/os/config/keyboard/de.xkkb
+===
+>>>
+
+# ---- the toolkit, judged by the x tests ----
+
+[toolkit-altgr-is-alt]
+# AltGr taken as Alt: AltGr+Q in the field is the label's mnemonic, and
+# the focus leaves it
+expect = x: toolkit: AltGr is text, not Alt @ step 9212
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+fn tk_key_in(ui: *tk_ui, code: u32, ch: u32, mods: u32) -> u32 {
+    let held: u32 = mods & KEYMOD_HELD;
+===
+fn tk_key_in(ui: *tk_ui, code: u32, ch: u32, mods: u32) -> u32 {
+    let held: u32 = (mods & KEYMOD_HELD) | ((mods & KEYMOD_ALTGR) >> 4);
+>>>
+
+[toolkit-field-ascii-only]
+expect = x: toolkit: AltGr is text, not Alt @ step 9217
+narrow = yes
+edit = os/std/toolkit.xfxn
+<<<
+    if (ch >= 0x20 && ch != 0x7F && (ch < 0x80 || ch > 0x9F) && ch < 0x110000) {
+        tk_field_insert_cp(ui, i, ch);
+===
+    if (ch >= 0x20 && ch != 0x7F && (ch < 0x80 || ch > 0x9F) && ch < 0x80) {
+        tk_field_insert_cp(ui, i, ch);
+>>>

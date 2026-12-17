@@ -367,3 +367,72 @@ KH_TEST(keymap_a_layout_character_is_one_in_utf8) {
     KH_CHECK_EQ(keymap_utf8_one("\xC3" "a", 2, &c), 0);        /* not continued */
     KH_CHECK_EQ(keymap_utf8_one("\xF8\x88\x80\x80\x80", 5, &c), 0);
 }
+
+/* ---- AltGr, the third level (2.8c5d3c) ---- */
+
+/* qwertz() with @ on AltGr+Q and the euro on AltGr+E, as de.xkkb has */
+static const struct keymap_layout *qwertz_altgr(void) {
+    static struct keymap_layout l;
+    l = *qwertz();
+    l.ch[1][KC_1 + 1] = '"';                        /* not the US Shift+2's @ */
+    l.ch[2][KC_Q] = '@';
+    l.ch[2][KC_E] = 0x20AC;
+    l.altgr = 1;
+    return &l;
+}
+
+KH_TEST(keymap_altgr_is_the_third_level_and_not_alt) {
+    struct kb s = { 0 };
+    s.l = qwertz_altgr();
+    /* right Alt (E0 38) held: Q, E, A (none there); with Shift: Q */
+    const unsigned *o = RUN(&s, 0xE0, 0x38, 0x10, 0x90, 0x12, 0x92, 0x1E, 0x9E,
+                                0x2A, 0x10, 0x90, 0xAA, 0xE0, 0xB8);
+    KH_CHECK_EQ(o[0], '@'); KH_CHECK_EQ(o[1], '@');
+    KH_CHECK_EQ(o[2], 0u);                       /* the euro has no old-buffer byte */
+    KH_CHECK_EQ(s.ev[0].code, KC_RALT);
+    KH_CHECK_EQ(s.ev[0].mods & (KEYMOD_ALT | KEYMOD_ALTGR), KEYMOD_ALTGR);
+    KH_CHECK_EQ(s.ev[1].code, KC_Q); KH_CHECK_EQ(s.ev[1].ch, (uint32_t)'@');
+    KH_CHECK_EQ(s.ev[1].mods & KEYMOD_HELD, 0u); /* no shortcut's modifier */
+    KH_CHECK_EQ(s.ev[3].ch, 0x20ACu);
+    KH_CHECK_EQ(s.ev[5].code, KC_A); KH_CHECK_EQ(s.ev[5].ch, 0u);   /* not its first */
+    KH_CHECK_EQ(s.ev[8].ch, (uint32_t)'@');      /* Shift or not */
+    /* let go: Q is q again; Caps on and AltGr: still @ */
+    o = RUN(&s, 0x10, 0x90, 0x3A, 0xBA, 0xE0, 0x38, 0x10, 0x90, 0xE0, 0xB8, 0x3A, 0xBA);
+    KH_CHECK_EQ(o[0], 'q'); KH_CHECK_EQ(o[1], '@'); KH_CHECK_EQ(o[2], 0u);
+    /* the left Alt key is Alt, and AltGr does not change what it types */
+    o = RUN(&s, 0x38, 0x10, 0x90, 0xB8);
+    KH_CHECK_EQ(s.ev[1].ch, (uint32_t)'q');
+    KH_CHECK_EQ(s.ev[1].mods & (KEYMOD_ALT | KEYMOD_ALTGR), KEYMOD_ALT);
+}
+
+KH_TEST(keymap_right_alt_is_alt_on_a_layout_with_no_third_level) {
+    struct kb s = { 0 };
+    s.l = qwertz();
+    const unsigned *o = RUN(&s, 0xE0, 0x38, 0x10, 0xE0, 0xB8);
+    KH_CHECK_EQ(o[0], 'q');
+    KH_CHECK_EQ(s.ev[1].ch, (uint32_t)'q');
+    KH_CHECK_EQ(s.ev[1].mods & (KEYMOD_ALT | KEYMOD_ALTGR), KEYMOD_ALT);
+}
+
+KH_TEST(keymap_ctrl_altgr_del_is_the_attention_key) {
+    struct kb s = { 0 };
+    s.l = qwertz_altgr();
+    KH_CHECK_EQ(RUN(&s, 0x1D, 0xE0, 0x38, 0xE0, 0x53)[0], (unsigned)KEY_ATTENTION);
+    /* AltGr alone with Delete is not */
+    struct kb t = { 0 };
+    t.l = qwertz_altgr();
+    KH_CHECK_EQ(RUN(&t, 0xE0, 0x38, 0xE0, 0x53, 0xE0, 0xD3)[0], 0u);
+}
+
+KH_TEST(keymap_an_old_key_on_the_third_level_is_typed_with_altgr) {
+    uint32_t u, m;
+    struct key_out o;
+    KH_CHECK_EQ(keymap_from_legacy(qwertz_altgr(), '@', &u, &m), 1);
+    KH_CHECK_EQ(u, KC_Q); KH_CHECK_EQ(m, KEYMOD_ALTGR);
+    keymap_compose(qwertz_altgr(), u, m, &o);
+    KH_CHECK_EQ(o.legacy, (unsigned)'@'); KH_CHECK_EQ(o.ch, (uint32_t)'@');
+    KH_CHECK_EQ(o.mods & KEYMOD_ALTGR, KEYMOD_ALTGR);
+    /* q is still the Q key, unshifted */
+    KH_CHECK_EQ(keymap_from_legacy(qwertz_altgr(), 'q', &u, &m), 1);
+    KH_CHECK_EQ(u, KC_Q); KH_CHECK_EQ(m, 0u);
+}

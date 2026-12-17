@@ -36,11 +36,15 @@
    (keymap_layout_key). */
 #define KEYMAP_USAGES 0x65
 
-/* A layout: what each key types unshifted ([0]) and with Shift ([1]), a
-   Unicode code point (0 for nothing), and the keys Caps Lock turns over. */
+/* A layout: what each key types unshifted ([0]), with Shift ([1]) and with
+   AltGr ([2], Shift or not: 2.8c5d3c), a Unicode code point (0 for
+   nothing), and the keys Caps Lock turns over. A layout with any third
+   level has altgr set: its right Alt key is KEYMOD_ALTGR, not KEYMOD_ALT. */
+#define KEYMAP_LEVELS 3
 struct keymap_layout {
-    uint32_t ch[2][KEYMAP_USAGES];
+    uint32_t ch[KEYMAP_LEVELS][KEYMAP_USAGES];
     uint32_t caps[(KEYMAP_USAGES + 31) / 32];   /* a bit per usage */
+    uint32_t altgr;                             /* 1: right Alt is AltGr */
 };
 
 /* 1 if a layout may give usage a character: below KEYMAP_USAGES, and not a
@@ -85,8 +89,8 @@ void keymap_init(struct keymap_state *s);
 int keymap_feed(struct keymap_state *s, const struct keymap_layout *l,
                 uint32_t usage, int down, struct key_out *out);
 
-/* The modifiers and locks as they stand. */
-uint32_t keymap_mods(const struct keymap_state *s);
+/* The modifiers and locks as they stand under layout l (0 for none). */
+uint32_t keymap_mods(const struct keymap_state *s, const struct keymap_layout *l);
 
 /* For tests and keyboard_inject: the key and the held modifiers that type the
    old buffer's character c under layout l (0 for none). 0 if no key does. */

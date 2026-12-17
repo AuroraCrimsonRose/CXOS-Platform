@@ -1797,9 +1797,10 @@ int (*report)(const char *, int), int *total) {
     /* the whole run: ~1187 s of guest time at 2.8c5c2 (956 s at 2.8c5b1,
        483 s at 2.8a'4b, 1300 s at 2.8a'4, most of it signed programs
        starting); ~1598 s at 2.8c5d2a, so raised from 1600 s to 2000 s
-       before c5d2b (Aurora, 2026-12-15); 1600 s for c5d, 1300 s at
-       2.8c5b1, 1000 s before */
-    uint64_t deadline = timer_now_ns() + 2000000 * TIMER_NS_PER_TICK;
+       before c5d2b (Aurora, 2026-12-15); ~1869 s at 2.8c5d3b, so raised
+       to 2400 s before c5d3c (Aurora, 2026-12-16); 1600 s for c5d,
+       1300 s at 2.8c5b1, 1000 s before */
+    uint64_t deadline = timer_now_ns() + 2400000 * TIMER_NS_PER_TICK;
     step = 2;
     for (;;) {
         if (syscall_object_wait(out[0], SIGNAL_PIPE_READABLE | SIGNAL_PIPE_PEER_CLOSED, deadline, 0) != E_OK) goto done;

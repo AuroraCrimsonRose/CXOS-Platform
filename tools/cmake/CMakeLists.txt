@@ -856,7 +856,7 @@ set(SERVICE_XOSV
 set(KERNEL_XKCO ${SRC_DIR}/os/config/kernel.xkco)
 # The keyboard layouts (2.8c5d3b), checked the same way. Their keys are
 # drivers/input/keylayout.c's: keep them in step with keylayout_parse().
-set(KEYBOARD_XKKB ${SRC_DIR}/os/config/keyboard/us.xkkb)
+set(KEYBOARD_XKKB ${SRC_DIR}/os/config/keyboard/us.xkkb ${SRC_DIR}/os/config/keyboard/de.xkkb)
 # The apps the launcher offers (2.8c2a), checked the same way. Their keys are
 # std/launch.xfxn's: keep them in step with ln_parse().
 set(APP_XOMF
@@ -971,6 +971,7 @@ set(CXK_STAGED_SHARED
     --stage System/Services/heartbeat.xosv=${SRC_DIR}/os/services/heartbeat.xosv
     --stage System/Config/kernel.xkco=${KERNEL_XKCO_STAGED}
     --stage System/Keyboard/us.xkkb=${SRC_DIR}/os/config/keyboard/us.xkkb
+    --stage System/Keyboard/de.xkkb=${SRC_DIR}/os/config/keyboard/de.xkkb
     --stage System/Config/ktest.only=${KTEST_ONLY}
 )
 

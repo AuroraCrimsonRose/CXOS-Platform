@@ -15,7 +15,7 @@
  * hash it was built against and the loader refuses one that differs, so a
  * program never runs against numbers or layouts it was not compiled for.
  */
-#define CXK_ABI_HASH { 0xe8, 0x71, 0x25, 0xe7, 0xdf, 0x50, 0x41, 0x84, 0x44, 0x34, 0xed, 0x3d, 0xa3, 0x7b, 0xfb, 0x66, 0xaa, 0x7d, 0xb6, 0xa5, 0x1c, 0xc2, 0x18, 0x08, 0xc0, 0xcf, 0x0b, 0x52, 0x43, 0x68, 0xde, 0xa4 }
+#define CXK_ABI_HASH { 0x9d, 0x71, 0x6c, 0xcf, 0xd9, 0xf6, 0x72, 0x98, 0x03, 0xa5, 0xad, 0xe3, 0x5b, 0xbb, 0x7e, 0xfb, 0x60, 0x72, 0xd7, 0x2f, 0x9c, 0x0b, 0xaa, 0x86, 0x11, 0x3b, 0x67, 0x39, 0x67, 0x38, 0x9d, 0x47 }
 
 /*
  * CXK ABI v1 - the PUBLIC contract shared by the kernel, the .xoex executive,
@@ -44,7 +44,7 @@
  * line; bump both, and the DevKit's stamp, in the one commit that changes the
  * contract.
  */
-#define CXK_ABI_VERSION          46
+#define CXK_ABI_VERSION          47
 
 /*
  * ---- syscall numbers ----
@@ -1681,11 +1681,13 @@ struct screen_info {
  * A key went down, came up, or repeats (roadmap 2.8a2). code: which key, a
  * KC_* (the USB HID usage, page 7, whatever the keyboard); mods: the KEYMOD_*
  * in force after it, with KEYEV_RELEASE or KEYEV_REPEAT; ch: the character
- * it types under the layout (the kernel's US one until layouts move out),
- * a Unicode code point, printable only, 0 for none and on every release.
- * Ctrl, Alt and Super do not change ch: a shortcut is matched on code and
- * mods, and text takes ch only with none of them held. Modifier keys come
- * as events of their own.
+ * it types under the layout in force (SYS_KEYBOARD_LAYOUT), a Unicode code
+ * point, printable only, 0 for none and on every release. Ctrl, Alt and
+ * Super do not change ch: a shortcut is matched on code and mods, and text
+ * takes ch only with none of them held. AltGr does (2.8c5d3c): on a layout
+ * with a third level the right Alt key is KEYMOD_ALTGR, not KEYMOD_ALT, and
+ * chooses that level, so AltGr+Q typing @ is text and never an Alt
+ * shortcut. Modifier keys come as events of their own.
  */
 #define INPUT_EVENT_KEY          1
 
@@ -1726,6 +1728,7 @@ struct input_event {
 #define KEYMOD_HELD              0xFu           /* the four a shortcut is made of */
 #define KEYMOD_CAPS              0x10u          /* Caps Lock is on */
 #define KEYMOD_NUM               0x20u          /* Num Lock is on */
+#define KEYMOD_ALTGR             0x40u          /* the right Alt key, on a layout with a third level */
 #define KEYEV_RELEASE            0x100u
 #define KEYEV_REPEAT             0x200u         /* pressed again while held (typematic) */
 

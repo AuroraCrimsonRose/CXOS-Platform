@@ -470,8 +470,21 @@ superuser's), and when the kernel refuses names the layout the kernel has.
 Caps Lock turns a key over when its two characters are a letter and its
 capital, so a layout's own letters (ä, ö) follow it; Ctrl with a letter is
 its control code in the old key buffer by the letter typed, or by the
-key's place on a layout with none. Settings' list of layouts, a second
-layout and AltGr come in 2.8c5d3c.
+key's place on a layout with none.
+
+A key may have a third character, `[usage, unshifted, with Shift, with
+AltGr]` (2.8c5d3c1). A layout with any third level makes the right Alt
+key AltGr: it reports `KEYMOD_ALTGR`, not `KEYMOD_ALT`, and chooses that
+level whether Shift or Caps Lock is on, as Haiku's and Serenity's keymaps
+have it; a key with nothing there types nothing. On a layout with none
+(US) the right Alt key is Alt. Since AltGr is not one of the four a
+shortcut is made of (`KEYMOD_HELD`), AltGr+Q's @ on a German keyboard is
+text to the toolkit and never Alt+Q's mnemonic; Ctrl with AltGr and
+Delete is still the attention combination. The second layout is
+`de.xkkb`, German QWERTZ (DIN 2137 T1: ß, ü, ö, ä, AltGr's @, €, µ, {, [,
+], }, \\, ~, |, ², ³; ^, ´ and ` type themselves, dead keys being later).
+Settings' list of layouts, and changing the layout while the session
+runs, come in 2.8c5d3c2.
 
 The system's keys (2.8c5d2a) are the server's too, and the user's to
 move: Settings (Super+,), minimise (Super+B), the next workspace

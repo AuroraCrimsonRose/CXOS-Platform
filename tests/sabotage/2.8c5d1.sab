@@ -234,7 +234,7 @@ expect = x: *
 expect = x tests: the runner ran cleanly @ step 2
 edit = kernel/ktest_loader.c
 <<<
-    uint64_t deadline = timer_now_ns() + 2000000 * TIMER_NS_PER_TICK;
+    uint64_t deadline = timer_now_ns() + 2400000 * TIMER_NS_PER_TICK;
 ===
     uint64_t deadline = timer_now_ns() + 1150000 * TIMER_NS_PER_TICK;
 >>>

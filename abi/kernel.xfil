@@ -40,7 +40,7 @@ domain kernel
 /// mismatch. Declared in versions.json as `cxex-abi` and checked against this
 /// line; bump both, and the DevKit's stamp, in the one commit that changes the
 /// contract.
-const CXK_ABI_VERSION: u32 = 46
+const CXK_ABI_VERSION: u32 = 47
 
 /// ---- syscall numbers ----
 /// lifecycle 0x00-0x0F (no capability required)
@@ -1280,11 +1280,13 @@ struct screen_info {
 /// A key went down, came up, or repeats (roadmap 2.8a2). code: which key, a
 /// KC_* (the USB HID usage, page 7, whatever the keyboard); mods: the KEYMOD_*
 /// in force after it, with KEYEV_RELEASE or KEYEV_REPEAT; ch: the character
-/// it types under the layout (the kernel's US one until layouts move out),
-/// a Unicode code point, printable only, 0 for none and on every release.
-/// Ctrl, Alt and Super do not change ch: a shortcut is matched on code and
-/// mods, and text takes ch only with none of them held. Modifier keys come
-/// as events of their own.
+/// it types under the layout in force (SYS_KEYBOARD_LAYOUT), a Unicode code
+/// point, printable only, 0 for none and on every release. Ctrl, Alt and
+/// Super do not change ch: a shortcut is matched on code and mods, and text
+/// takes ch only with none of them held. AltGr does (2.8c5d3c): on a layout
+/// with a third level the right Alt key is KEYMOD_ALTGR, not KEYMOD_ALT, and
+/// chooses that level, so AltGr+Q typing @ is text and never an Alt
+/// shortcut. Modifier keys come as events of their own.
 const INPUT_EVENT_KEY: u32 = 1
 /// x, y: where the pointer is now, held to the screen; dx, dy: how far the
 /// mouse moved since the last pointer event, held to nothing, so that the
@@ -1317,6 +1319,7 @@ const KEYMOD_SUPER: u32 = 0x8u
 const KEYMOD_HELD: u32 = 0xFu       /// the four a shortcut is made of
 const KEYMOD_CAPS: u32 = 0x10u      /// Caps Lock is on
 const KEYMOD_NUM: u32 = 0x20u       /// Num Lock is on
+const KEYMOD_ALTGR: u32 = 0x40u     /// the right Alt key, on a layout with a third level
 const KEYEV_RELEASE: u32 = 0x100u
 const KEYEV_REPEAT: u32 = 0x200u    /// pressed again while held (typematic)
 

@@ -6818,6 +6818,7 @@ fn all() -> void {
     test_run("toolkit: commands and their keys",        tt_commands,                30000);
     test_run("toolkit: the text field",                 tt_field,                   30000);
     test_run("toolkit: dead keys",                      tt_dead,                    30000);
+    test_run("toolkit: AltGr is text, not Alt",          tt_altgr,                   30000);
     test_run("toolkit: a scroll view",                 tt_scroll,                  30000);
     test_run("toolkit: a list and a table",            tt_list,                    30000);
     test_run("toolkit: a tree",                        tt_tree,                    30000);

@@ -27,7 +27,7 @@ expect = x tests: the runner ran cleanly @ step 2
 # base not the thread's block) in 2 of 3 runs, 2026-12-09, open bug
 edit = kernel/ktest_loader.c
 <<<
-    uint64_t deadline = timer_now_ns() + 2000000 * TIMER_NS_PER_TICK;
+    uint64_t deadline = timer_now_ns() + 2400000 * TIMER_NS_PER_TICK;
 ===
     uint64_t deadline = timer_now_ns() + 300000 * TIMER_NS_PER_TICK;
 >>>

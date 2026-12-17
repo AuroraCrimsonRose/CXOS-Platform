@@ -3885,12 +3885,15 @@ static int test_keylayout_parse(void) {
     const char *good = "name = \"Test \\\"QWERTZ\\\"\"\n"
                        "keys = [\n  [0x1C, \"z\", \"Z\"], [0x1D, \"y\", \"Y\"],\n"
                        "  [0x33, \"\xC3\xB6\", \"\xC3\x96\"],   // \xC3\xB6\n"
-                       "  [0x35, \"^\", \"\"],\n  [0x64, \"<\", \">\"],\n]\n";
+                       "  [0x35, \"^\", \"\"],\n  [0x64, \"<\", \">\", \"|\"],\n]\n";
     if (keylayout_parse(good, kc_len(good), &l, title, &at, &why) != 0) return 0;
     if (l.ch[0][KC_Y] != 'z' || l.ch[1][KC_Y] != 'Z' || l.ch[0][KC_Z] != 'y') return 0;
     if (l.ch[0][0x33] != 0xF6 || l.ch[1][0x33] != 0xD6) return 0;
     if (l.ch[0][0x35] != '^' || l.ch[1][0x35] != 0 || l.ch[0][0x64] != '<') return 0;
     if (l.ch[0][KC_A] != 0 || l.ch[1][KC_A] != 0) return 0;      /* left out: nothing */
+    /* AltGr (2.8c5d3c): the one key's third level, and so the right Alt
+       key is AltGr */
+    if (l.ch[2][0x64] != '|' || l.ch[2][KC_Y] != 0 || l.ch[2][0x35] != 0 || l.altgr != 1) return 0;
     /* Caps Lock: the letters and their capitals only */
     uint32_t caps = (1u << (KC_Y & 31)) | (1u << (KC_Z & 31));
     if (l.caps[0] != caps || l.caps[1] != (1u << (0x33 & 31)) || l.caps[2] != 0 || l.caps[3] != 0) return 0;
@@ -3905,7 +3908,10 @@ static int test_keylayout_parse(void) {
         && kl_refused("name = \"123456789012345678901234567890123456789012345678\"\nkeys = []\n", 7)
         && kl_refused("name = \"x\"\nkeys = {}\n", 18)                      /* not a list */
         && kl_refused("name = \"x\"\nkeys = [[4, \"a\"]]\n", 19)            /* two items */
-        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"A\", \"\"]]\n", 19)
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"A\", \"\", \"\"]]\n", 19)    /* five */
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"A\", \"ab\"]]\n", 33)      /* AltGr's: two */
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"A\", \"\\t\"]]\n", 33)
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"A\", 64]]\n", 33)          /* a number */
         && kl_refused("name = \"x\"\nkeys = [4]\n", 19)
         && kl_refused("name = \"x\"\nkeys = [[\"4\", \"a\", \"A\"]]\n", 20)  /* usage a string */
         && kl_refused("name = \"x\"\nkeys = [[0x28, \"a\", \"A\"]]\n", 20)  /* Enter is fixed */
@@ -3951,10 +3957,83 @@ static int test_keylayout_us(void) {
         }
         int caps = (l.caps[u >> 5] >> (u & 31)) & 1;
         if (caps != (u >= KC_A && u <= KC_Z)) return 0;
+        if (l.ch[2][u] != 0) return 0;          /* no third level */
     }
+    if (l.altgr != 0) return 0;                 /* so the right Alt key is Alt */
     char now[KEYBOARD_LAYOUT_NAME];
     keyboard_layout_name(now);
     return now[0] == 'u' && now[1] == 's' && now[2] == 0;
+}
+
+/* The German layout the disk carries (2.8c5d3c): every key it sets, its
+   third level, and, put in force, keys typing by it, AltGr's too; then the
+   US layout back. */
+static int test_keylayout_de(void) {
+    static const uint32_t want[][4] = {
+        { KC_Y, 'z', 'Z', 0 }, { KC_Z, 'y', 'Y', 0 },
+        { KC_Q, 'q', 'Q', '@' }, { KC_E, 'e', 'E', 0x20AC }, { 0x10, 'm', 'M', 0xB5 },
+        { 0x1E, '1', '!', 0 }, { 0x1F, '2', '"', 0xB2 }, { 0x20, '3', 0xA7, 0xB3 },
+        { 0x21, '4', '$', 0 }, { 0x22, '5', '%', 0 }, { 0x23, '6', '&', 0 },
+        { 0x24, '7', '/', '{' }, { 0x25, '8', '(', '[' }, { 0x26, '9', ')', ']' },
+        { 0x27, '0', '=', '}' }, { 0x2D, 0xDF, '?', '\\' }, { 0x2E, 0xB4, '`', 0 },
+        { 0x2F, 0xFC, 0xDC, 0 }, { 0x30, '+', '*', '~' }, { 0x31, '#', '\'', 0 },
+        { 0x32, '#', '\'', 0 }, { 0x33, 0xF6, 0xD6, 0 }, { 0x34, 0xE4, 0xC4, 0 },
+        { 0x35, '^', 0xB0, 0 }, { 0x36, ',', ';', 0 }, { 0x37, '.', ':', 0 },
+        { 0x38, '-', '_', 0 }, { 0x64, '<', '>', '|' }, { 0x63, ',', ',', 0 },
+    };
+    static char text[KEYLAYOUT_CAP];
+    static struct keymap_layout l;
+    char title[KEYLAYOUT_TITLE];
+    uint32_t at;
+    const char *why;
+    int step = 1;
+    int n = cxfs_read_path(KEYLAYOUT_DIR "de" KEYLAYOUT_EXT, text, sizeof text);
+    if (n <= 0 || keylayout_parse(text, (uint32_t)n, &l, title, &at, &why) != 0) goto fail;
+    step = 2;
+    if (l.altgr != 1) goto fail;
+    for (uint32_t i = 0; i < sizeof want / sizeof want[0]; i++) {
+        uint32_t u = want[i][0];
+        if (l.ch[0][u] != want[i][1] || l.ch[1][u] != want[i][2] || l.ch[2][u] != want[i][3]) {
+            klog_u32("KTEST", SEV_ERR, "de.xkkb differs at usage ", u, LOG_COLOR_VALUE, "");
+            goto fail;
+        }
+    }
+    /* every other letter is itself, and Caps Lock turns the umlauts over */
+    step = 3;
+    for (uint32_t u = KC_A; u <= KC_Z; u++) {
+        if (u == KC_Y || u == KC_Z) continue;
+        if (l.ch[0][u] != 'a' + (u - KC_A) || l.ch[1][u] != 'A' + (u - KC_A)) goto fail;
+    }
+    if (!((l.caps[0x2F >> 5] >> (0x2F & 31)) & 1) || !((l.caps[0x34 >> 5] >> (0x34 & 31)) & 1)
+        || ((l.caps[0x2D >> 5] >> (0x2D & 31)) & 1)) goto fail;
+
+    /* in force, the keys type by it: Y is z, AltGr+Q is @, AltGr+A nothing */
+    step = 4;
+    while (keyboard_getchar()) { }
+    if (keylayout_load("de") != E_OK) goto fail;
+    char now[KEYBOARD_LAYOUT_NAME];
+    keyboard_layout_name(now);
+    if (now[0] != 'd' || now[1] != 'e' || now[2] != 0) goto fail;
+    step = 5;
+    keyboard_inject_key(KC_Y, 0);
+    keyboard_inject_key(KC_Q, KEYMOD_ALTGR);
+    keyboard_inject_key(KC_A, KEYMOD_ALTGR);
+    keyboard_inject('@');                  /* the old buffer's @ is AltGr+Q's */
+    if (keyboard_getchar() != 'z' || keyboard_getchar() != '@' || keyboard_getchar() != '@'
+        || keyboard_getchar() != 0) goto fail;
+    step = 6;
+    if (keylayout_load(KEYLAYOUT_BOOT) != E_OK) goto fail;
+    keyboard_inject('@');                  /* Shift+2 again */
+    if (keyboard_getchar() != '@') goto fail;
+    keyboard_inject_key(KC_Y, 0);
+    if (keyboard_getchar() != 'y') goto fail;
+    return 1;
+fail:
+    klog_u32("KTEST", SEV_ERR, "de.xkkb test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    while (keyboard_getchar()) { }
+    keyboard_layout_name(text);
+    if (text[0] != 'u' || text[1] != 's' || text[2] != 0) (void)keylayout_load(KEYLAYOUT_BOOT);
+    return 0;
 }
 /* ---- the thread limit, and the stack size, are live settings ---- */
 static void kc_exit_thread(void) { }
@@ -4244,6 +4323,7 @@ void ktest_run(void) {
     KT("kernel config (X Data, linked X)",  test_kconfig());
     KT("keyboard layouts: read whole, or refused where", test_keylayout_parse());
     KT("keyboard layouts: us.xkkb is the US layout, in force", test_keylayout_us());
+    KT("keyboard layouts: de.xkkb, AltGr its third level", test_keylayout_de());
     KT("the self-tests' errors are logged as expected", test_log_expected());
     KT("thread limit + stack size",         test_thread_limit());
     KT("thread and pid tables grow past 64", test_thread_table_grows());

@@ -46,11 +46,14 @@ int keymap_caps_pair(uint32_t lo, uint32_t up) {
 
 static int is_letter(uint32_t u) { return u >= KC_A && u <= KC_Z; }
 
-static uint32_t mod_bit(uint32_t u) {
+/* The right Alt key is AltGr on a layout with a third level, as on Haiku's
+   and Serenity's keymaps (Mod_AltGr), and plain Alt on any other. */
+static uint32_t mod_bit(const struct keymap_layout *l, uint32_t u) {
     switch (u) {
         case KC_LSHIFT: case KC_RSHIFT: return KEYMOD_SHIFT;
         case KC_LCTRL:  case KC_RCTRL:  return KEYMOD_CTRL;
-        case KC_LALT:   case KC_RALT:   return KEYMOD_ALT;
+        case KC_RALT:   return (l && l->altgr) ? KEYMOD_ALTGR : KEYMOD_ALT;
+        case KC_LALT:   return KEYMOD_ALT;
         case KC_LSUPER: case KC_RSUPER: return KEYMOD_SUPER;
         default: return 0;
     }
@@ -101,7 +104,7 @@ static void compose(const struct keymap_layout *l, uint32_t usage, uint32_t held
     o->ch = 0;
     o->legacy = 0;
     o->attention = 0;
-    if (mod_bit(usage) || usage == KC_CAPS || usage == KC_NUMLOCK) return;
+    if (mod_bit(l, usage) || usage == KC_CAPS || usage == KC_NUMLOCK) return;
     unsigned nav = legacy_nav(code, held);
     if (nav) { o->legacy = nav; return; }
     uint32_t c = fixed_char(code);
@@ -109,6 +112,9 @@ static void compose(const struct keymap_layout *l, uint32_t usage, uint32_t held
         int level = (held & KEYMOD_SHIFT) != 0;
         /* Caps Lock turns letters over and nothing else */
         if ((locks & KEYMOD_CAPS) && caps_key(l, code)) level ^= 1;
+        /* AltGr is the third level, Shift or not, Caps Lock or not; a key
+           with none there types nothing, not its first */
+        if (held & KEYMOD_ALTGR) level = 2;
         c = l->ch[level][code];
     }
     if (keymap_layout_char(c)) o->ch = c;
@@ -129,14 +135,16 @@ void keymap_init(struct keymap_state *s) {
     s->locks = KEYMOD_NUM;
 }
 
-static uint32_t held_of(const struct keymap_state *s) {
+static uint32_t held_of(const struct keymap_state *s, const struct keymap_layout *l) {
     uint32_t m = 0;
     for (uint32_t u = KC_LCTRL; u <= KC_RSUPER; u++)
-        if (s->down[u >> 5] & (1u << (u & 31))) m |= mod_bit(u);
+        if (s->down[u >> 5] & (1u << (u & 31))) m |= mod_bit(l, u);
     return m;
 }
 
-uint32_t keymap_mods(const struct keymap_state *s) { return held_of(s) | s->locks; }
+uint32_t keymap_mods(const struct keymap_state *s, const struct keymap_layout *l) {
+    return held_of(s, l) | s->locks;
+}
 
 int keymap_feed(struct keymap_state *s, const struct keymap_layout *l,
                 uint32_t usage, int down, struct key_out *out) {
@@ -147,21 +155,22 @@ int keymap_feed(struct keymap_state *s, const struct keymap_layout *l,
     if (!down) {
         if (!was) return 0;          /* nothing held to let go of */
         *w &= ~bit;
-        compose(l, usage, held_of(s), s->locks, out);
+        compose(l, usage, held_of(s, l), s->locks, out);
         out->mods |= KEYEV_RELEASE;
         out->ch = 0;
         out->legacy = 0;
         return 1;
     }
     *w |= bit;
-    if (was && (mod_bit(usage) || usage == KC_CAPS || usage == KC_NUMLOCK)) return 0;  /* a held modifier's typematic */
+    if (was && (mod_bit(l, usage) || usage == KC_CAPS || usage == KC_NUMLOCK)) return 0;  /* a held modifier's typematic */
     if (!was && usage == KC_CAPS) s->locks ^= KEYMOD_CAPS;
     if (!was && usage == KC_NUMLOCK) s->locks ^= KEYMOD_NUM;
-    uint32_t held = held_of(s);
+    uint32_t held = held_of(s, l);
     compose(l, usage, held, s->locks, out);
     if ((usage == KC_DELETE || usage == KC_KP_PERIOD)
-        && (held & (KEYMOD_CTRL | KEYMOD_ALT)) == (KEYMOD_CTRL | KEYMOD_ALT)) {
-        /* the combination, once a press however long it is held */
+        && (held & KEYMOD_CTRL) && (held & (KEYMOD_ALT | KEYMOD_ALTGR))) {
+        /* the combination, once a press however long it is held; AltGr
+           is the right Alt key still, wherever a layout puts it */
         out->legacy = 0;
         out->attention = !was;
         return 0;
@@ -172,7 +181,7 @@ int keymap_feed(struct keymap_state *s, const struct keymap_layout *l,
 
 void keymap_compose(const struct keymap_layout *l, uint32_t usage, uint32_t mods,
                     struct key_out *out) {
-    compose(l, usage, mods & KEYMOD_HELD, KEYMOD_NUM, out);
+    compose(l, usage, mods & (KEYMOD_HELD | KEYMOD_ALTGR), KEYMOD_NUM, out);
 }
 
 int keymap_from_legacy(const struct keymap_layout *l, unsigned c,
@@ -212,6 +221,9 @@ int keymap_from_legacy(const struct keymap_layout *l, unsigned c,
         if (l->ch[0][u] == c) { *usage = u; return 1; }
         if (l->ch[1][u] == c) { *usage = u; *mods = KEYMOD_SHIFT; return 1; }
     }
+    /* then AltGr's, the third level: @ is AltGr+Q on a German keyboard */
+    for (uint32_t u = KC_A; u < KEYMAP_USAGES; u++)
+        if (keymap_layout_key(u) && l->ch[2][u] == c) { *usage = u; *mods = KEYMOD_ALTGR; return 1; }
     return 0;
 }
 

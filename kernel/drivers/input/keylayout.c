@@ -46,11 +46,12 @@ static int keys(const char *s, struct xd_val *list, struct keymap_layout *l,
                 uint32_t *err_at, const char **why) {
     if (list->kind != XD_LIST) { *why = "keys must be a list"; return -1; }
     uint32_t seen[8] = { 0 };
-    struct xd_val k, u, lo, up;
+    struct xd_val k, u, lo, up, gr;
     for (uint32_t i = 0; xd_item(s, list, i, &k) == 1; i++) {
         *err_at = where(&k);
-        if (k.kind != XD_LIST || xd_count(s, &k) != 3) {
-            *why = "a key must be [usage, \"unshifted\", \"shifted\"]";
+        uint32_t items = k.kind == XD_LIST ? xd_count(s, &k) : 0;
+        if (items != 3 && items != 4) {
+            *why = "a key must be [usage, \"unshifted\", \"shifted\"], and \"with AltGr\" if any";
             return -1;
         }
         xd_item(s, &k, 0, &u);
@@ -71,8 +72,17 @@ static int keys(const char *s, struct xd_val *list, struct keymap_layout *l,
         if (level(s, &lo, &c0, why) < 0) return -1;
         *err_at = up.at;
         if (level(s, &up, &c1, why) < 0) return -1;
+        uint32_t c2 = 0;
+        if (items == 4) {
+            xd_item(s, &k, 3, &gr);
+            *err_at = gr.at;
+            if (level(s, &gr, &c2, why) < 0) return -1;
+        }
         l->ch[0][usage] = c0;
         l->ch[1][usage] = c1;
+        l->ch[2][usage] = c2;
+        /* a third level anywhere makes the right Alt key AltGr */
+        if (c2) l->altgr = 1;
         if (keymap_caps_pair(c0, c1)) l->caps[usage >> 5] |= 1u << (usage & 31);
     }
     return 0;

@@ -12,6 +12,7 @@
  *       [0x04, "a", "A"],            // a HID usage, unshifted, with Shift
  *       [0x1E, "1", "!"],
  *       [0x31, "\\", "|"],
+ *       [0x14, "q", "Q", "@"],       // and with AltGr (2.8c5d3c)
  *       ...
  *   ]
  *
@@ -19,7 +20,9 @@
  * Enter, Esc, Backspace, Tab, Space, the F keys, the navigation keys or
  * the locks, which are the same on every keyboard), each at most once,
  * with two strings of one character each in UTF-8 ("" for none), none a
- * control character. A key whose two are a letter and its capital
+ * control character, and a third for AltGr if the key has one. A layout
+ * with any third level makes the right Alt key AltGr (keymap.h). A key
+ * whose two are a letter and its capital
  * (keymap_caps_pair) is one Caps Lock turns over. A key the file leaves
  * out types nothing. Anything else - a syntax error, an unknown key, a
  * value of the wrong kind, a key out of range or given twice, two
