@@ -483,8 +483,15 @@ text to the toolkit and never Alt+Q's mnemonic; Ctrl with AltGr and
 Delete is still the attention combination. The second layout is
 `de.xkkb`, German QWERTZ (DIN 2137 T1: ß, ü, ö, ä, AltGr's @, €, µ, {, [,
 ], }, \\, ~, |, ², ³; ^, ´ and ` type themselves, dead keys being later).
-Settings' list of layouts, and changing the layout while the session
-runs, come in 2.8c5d3c2.
+The layout changes while the session runs (2.8c5d3c2): `DS_OP_INPUT`
+carries a layout's name (its `title`, "" for none other) with the rest,
+and the server asks the kernel first, so a layout the kernel refuses (no
+such file, or one it does not take whole) changes nothing; then it saves
+it, and if it cannot, puts the kernel's back. The reply names the
+layout in force. Settings' Keyboard page has a radio for each layout
+in `/System/Keyboard` (at most eight), by its file's `name` or its own
+name (a list made the page too slow to draw in QEMU); the one chosen is in force at once, for every program, and Revert and
+Defaults (the US layout) put it back with the rest of the page.
 
 The system's keys (2.8c5d2a) are the server's too, and the user's to
 move: Settings (Super+,), minimise (Super+B), the next workspace
@@ -543,7 +550,7 @@ pressed, the next key pressed is taken whole (`tk_grab`), Settings' own
 Ctrl+C included: Esc keeps the old keys, Backspace leaves the command
 none, anything else is its, the whole set asked of the server. Revert
 puts back each app's set as Settings found it, Defaults gives every app
-its own keys (an empty set). A second layout is c5d3.
+its own keys (an empty set).
 
 ## 7. Input and trusted UI
 

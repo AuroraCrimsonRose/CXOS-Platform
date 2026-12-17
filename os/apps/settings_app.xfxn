@@ -400,10 +400,79 @@ fn sg_in_default(v: *win_input) -> void {
     v.delay = 500;
     v.rate = 25;
     v.speed = 4;
+    strcopy(&v.layout[0], "us", 16);
 }
 
 fn sg_in_copy(dst: *win_input, src: *win_input) -> void {
     dst.flags = src.flags; dst.delay = src.delay; dst.rate = src.rate; dst.speed = src.speed;
+    strcopy(&dst.layout[0], &src.layout[0], 16);
+}
+
+// ---- Keyboard: the layout (c5d3c2) ----
+//
+// The layouts are the files of /System/Keyboard, a radio each in one row
+// after the label, by its title (its `name`), or by its own name if it
+// has none (a list made the page too slow to draw in QEMU, as the
+// Shortcuts table did); one chosen is asked of
+// the server with the rest of the page (win_input_ask), which asks the
+// kernel for it and saves it. The radios then show what the server has: a
+// layout the kernel refuses leaves the one there was chosen. Revert and
+// Defaults put it back with the rest of the page.
+
+const SG_LAYS: u32 = 8;             // layouts listed
+const SG_LAY_FILE: u32 = 8192;      // KEYLAYOUT_CAP: a bigger file the kernel refuses
+global sg_lay_item: [8]u32;         // SG_LAYS: each one's radio
+global sg_lay_name: [128]u8;        // SG_LAYS x 16: each one's name
+global sg_lay_n: u32;
+global sg_lay_text: [8192]u8;       // SG_LAY_FILE
+global sg_lay_path: [64]u8;
+
+// The label and a radio for each layout, in a row under page: 0, or 1.
+fn sg_layouts(page: u32) -> u32 {
+    let row: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (row == 0) { return 1; }
+    tk_set_spacing(&sg_ui, row, 4, 0);
+    if (tk_add_key(&sg_ui, row, TK_LABEL, "settings-keyboard-layout") == 0) { return 1; }
+    sg_lay_n = 0;
+    let st: file_stat;
+    let i: u32 = 0;
+    while (sg_lay_n < SG_LAYS) {
+        if (dir_entry("/System/Keyboard", i, &st) <= 0) { break; }
+        i = i + 1;
+        if (st.kind == FTYPE_DIR || ln_ends(&st.name[0], ".xkkb") == 0) { continue; }
+        let n: u32 = strlen(&st.name[0]) - 5;
+        if (n == 0 || n > 15) { continue; }
+        let name: *u8 = &sg_lay_name[sg_lay_n * 16];
+        let k: u32 = 0;
+        while (k < n) { name[k] = st.name[k]; k = k + 1; }
+        name[n] = 0;
+        if (settings_layout_ok(name) == 0) { continue; }
+        let title: [48]u8;      // KEYLAYOUT_TITLE
+        let got: [48]u8;
+        strcopy(&title[0], name, 48);
+        let p: u32 = strcopy(&sg_lay_path[0], "/System/Keyboard/", 64);
+        strcopy(&sg_lay_path[p], &st.name[0], 64 - p);
+        let len: i32 = file_slurp(&sg_lay_path[0], &sg_lay_text[0], SG_LAY_FILE);
+        if (len > 0 && (len as u32) < SG_LAY_FILE) {
+            if (settings_get_str(&sg_lay_text[0], len as u32, "name", &got[0], 48) == 1 && got[0] != 0) { strcopy(&title[0], &got[0], 48); }
+        }
+        sg_lay_item[sg_lay_n] = tk_add(&sg_ui, row, TK_RADIO, &title[0]);
+        if (sg_lay_item[sg_lay_n] == 0) { return 1; }
+        tk_set_group(&sg_ui, sg_lay_item[sg_lay_n], 6);
+        sg_lay_n = sg_lay_n + 1;
+    }
+    return 0;
+}
+
+// The radios made to say sg_in's layout (none if it is not listed).
+fn sg_layouts_show() -> void {
+    let k: u32 = 0;
+    while (k < sg_lay_n) {
+        let is: u32 = 0;
+        if (streq(&sg_lay_name[k * 16], &sg_in.layout[0]) == 1) { is = 1; }
+        sg_check(sg_lay_item[k], is);
+        k = k + 1;
+    }
 }
 
 fn sg_delay_ms(k: u32) -> u32 { return 250 * (k + 1); }
@@ -487,6 +556,7 @@ fn sg_keyboard(page: u32) -> u32 {
     sg_try = tk_add_key(&sg_ui, page, TK_TEXTFIELD, "settings-keyboard-try");
     if (sg_try == 0) { return 1; }
     if (sg_keys_rows(page) != 0) { return 1; }
+    if (sg_layouts(page) != 0) { return 1; }
     if (sg_note(page, "settings-input-note") != 0) { return 1; }
     if (sg_two_buttons(page, &sg_kb_revert, &sg_kb_defaults) != 0) { return 1; }
     if (tk_command(&sg_ui, "keyboard.repeat", 0, 0) <= 0) { return 1; }
@@ -546,6 +616,7 @@ fn sg_in_show() -> void {
     let left: u32 = 0;
     if ((sg_in.flags & WIN_IN_LEFT) != 0) { left = 1; }
     sg_check(sg_left, left);
+    sg_layouts_show();
 }
 
 // The window is open: what the server has, kept for Revert.
@@ -613,6 +684,7 @@ fn sg_in_button(id: u32) -> void {
         v.flags = (v.flags & WIN_IN_LEFT) | (from.flags & WIN_IN_REPEAT);
         v.delay = from.delay;
         v.rate = from.rate;
+        strcopy(&v.layout[0], &from.layout[0], 16);
         sg_in_ask(&v);
         let k: win_keys;
         if (id == sg_kb_defaults) { sg_keys_default(&k); } else { sg_keys_copy(&k, &sg_was_binds); }
@@ -644,6 +716,17 @@ fn sg_in_change(id: u32, val: i32) -> void {
     k = 0;
     while (k < SG_SPEEDS) {
         if (id == sg_speed_r[k] && val != 0) { v.speed = sg_speed_of(k); sg_in_ask(&v); return; }
+        k = k + 1;
+    }
+    k = 0;
+    while (k < sg_lay_n) {
+        if (id == sg_lay_item[k] && val != 0) {
+            if (streq(&sg_lay_name[k * 16], &sg_in.layout[0]) == 0) {
+                strcopy(&v.layout[0], &sg_lay_name[k * 16], 16);
+                sg_in_ask(&v);
+            }
+            return;
+        }
         k = k + 1;
     }
     if (id == sg_rep) {
@@ -713,6 +796,12 @@ fn sg_is_key_button(i: u32) -> u32 {
     let a: u32 = 0;
     while (a < SG_ACTS) {
         if (tk_index(&sg_ui, sg_key_b[a]) == i) { return 1; }
+        a = a + 1;
+    }
+    // the layouts' radios too: their titles are the files' (c5d3c2)
+    a = 0;
+    while (a < sg_lay_n) {
+        if (tk_index(&sg_ui, sg_lay_item[a]) == i) { return 1; }
         a = a + 1;
     }
     return 0;

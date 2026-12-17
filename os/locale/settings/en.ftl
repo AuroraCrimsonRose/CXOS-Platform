@@ -56,6 +56,7 @@ settings-keyboard-rate-medium = Medium
 settings-keyboard-rate-fast = Fast
 settings-keyboard-rate-fastest = Fastest
 settings-keyboard-try = Hold a key down here to try it
+settings-keyboard-layout = Layout:
 settings-keys = The system's keys, each held with Super:
 settings-keys-settings = Open Settings
 settings-keys-minimise = Minimise the window

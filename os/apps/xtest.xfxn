@@ -5793,15 +5793,20 @@ fn kb_capture_until(want: u32) -> u32 {
 // 9164: Settings' Keyboard page moves the system's keys: a key's button
 // pressed, the combination pressed next is its, shown and kept, and it no
 // longer does what it did; one another action has is refused, the page
-// saying why, nothing changed; Esc keeps the old one; Defaults puts them
-// all back.
+// saying why, nothing changed; Esc keeps the old one. The page lists the
+// layouts in /System/Keyboard by their titles, and the German one chosen
+// is in force, kept and the kernel's (2.8c5d3c2: a build whose Settings is
+// not the platform's has it refused, nothing changed). Defaults puts them
+// all back, the US layout too.
 fn st_sysbinds(arg: u64) -> i32 {
+    let plat: u32 = ly_platform();
     if (st_up() != 0) { return 9164; }
     dsv_ui_load(&wx);
     let d: settings_keys;
     settings_keys_default(&d);
     if (settings_keys_save("kbst", &d) != 0) { return 9164; }
     dsv_keys_load(&wx, "kbst");
+    dsv_input_domain(&wx, "kbin");
     let rc: i32 = 0;
     if (st_open("page.keyboard", "Keyboard - Settings") == 0) { rc = 9164; }
     // from the sidebar: the switch, four delays, four rates, the field to
@@ -5824,6 +5829,7 @@ fn st_sysbinds(arg: u64) -> i32 {
     if (rc == 0 && (st_has_line(&st_clip[0], "Super+Shift+M") == 0 || st_has_line(&st_clip[0], "Super+W") == 0
         || st_has_line(&st_clip[0], "Super+,") == 0 || st_has_line(&st_clip[0], "Super+Ctrl+T") == 0
         || st_has_line(&st_clip[0], "Another of these has those keys already: nothing changed.") == 1)) { rc = 9167; }
+    if (rc == 0 && (st_has_line(&st_clip[0], "English (US)") == 0 || st_has_line(&st_clip[0], "Deutsch (QWERTZ)") == 0)) { rc = 9229; }
     // the workspace's (next) given Minimise's new keys: refused, said
     if (rc == 0) {
         sa_key(KC_TAB, 9);
@@ -5847,15 +5853,175 @@ fn st_sysbinds(arg: u64) -> i32 {
         sa_key(KC_ESC, 27);
         if (kb_capture_until(0) == 0 || wx.w.bind[WM_ACT_WORKSPACE] != d.bind[WM_ACT_WORKSPACE]) { rc = 9170; }
     }
-    // Defaults: past send, reduce motion, always on top and Revert
+    // the layouts, a radio each in the directory's order: past send,
+    // reduce motion, always on top and the radios before the German one
+    let v: settings_input;
+    let at: u32 = ly_place("de");
+    let lays: u32 = ly_place("");
+    if (rc == 0 && at == LY_MAX) { rc = 9230; }
     if (rc == 0) {
         st_settle();
         let n: u32 = 0;
-        while (n < 5) { sa_key(KC_TAB, 9); n = n + 1; }
+        while (n < 4 + at) { sa_key(KC_TAB, 9); n = n + 1; }
+        sa_key(KC_SPACE, 32);
+    }
+    if (rc == 0 && plat == 1) {
+        if (ly_until("de") == 0 || ly_kernel("de") == 0) { rc = 9231; }
+        settings_input_default(&v);
+        settings_input_read("kbin", &v);
+        if (rc == 0 && streq(&v.layout[0], "de") == 0) { rc = 9231; }
+    }
+    if (rc == 0 && plat == 0) {
+        st_settle();
+        if (streq(&wx.inp.layout[0], "us") == 0 || ly_kernel("us") == 0) { rc = 9231; }
+    }
+    // Defaults: past the radios after the German one, and Revert
+    if (rc == 0) {
+        st_settle();
+        let n: u32 = 0;
+        while (n < lays - at + 1) { sa_key(KC_TAB, 9); n = n + 1; }
         sa_key(KC_SPACE, 32);
         if (kb_until(WM_ACT_MINIMISE, d.bind[WM_ACT_MINIMISE]) == 0 || kb_is(&d) == 0) { rc = 9171; }
         if (rc == 0 && kb_saved("kbst", &d) == 0) { rc = 9171; }
     }
+    if (rc == 0) {
+        if (ly_until("us") == 0 || ly_kernel("us") == 0) { rc = 9232; }
+        settings_input_default(&v);
+        v.layout[0] = 0;
+        settings_input_read("kbin", &v);
+        if (rc == 0 && plat == 1 && streq(&v.layout[0], "us") == 0) { rc = 9232; }
+    }
+    keyboard_layout(KBLAYOUT_SET, "us");    // whatever happened (refused if not the platform's)
+    wx_down();
+    return rc;
+}
+
+// ---- the layout changed while the session runs (2.8c5d3c2) ----
+
+const LY_MAX: u32 = 8;      // Settings' SG_LAYS: the layouts it lists
+
+// 1 if this program is the platform's, as Settings is in the same build.
+fn ly_platform() -> u32 {
+    let h: i32 = process_self();
+    if (h <= 0) { return 0; }
+    let pi: process_info;
+    let oi: object_info_args;
+    memzero((&oi) as *u8, sizeof oi);
+    oi.handle = h; oi.topic = OBJINFO_PROCESS; oi.buf = (&pi) as u64; oi.cap = sizeof pi;
+    let n: i32 = object_info(&oi);
+    handle_close(h);
+    if (n >= 0 && pi.trust == PROC_TRUST_PLATFORM) { return 1; }
+    return 0;
+}
+
+// 1 if the kernel's layout in force is name.
+fn ly_kernel(name: *u8) -> u32 {
+    let now: [16]u8;
+    if (keyboard_layout(KBLAYOUT_QUERY, &now[0]) != 0) { return 0; }
+    if (streq(&now[0], name) == 1) { return 1; }
+    return 0;
+}
+
+// 1 when the server's layout is name, or 0 after a long time.
+fn ly_until(name: *u8) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (streq(&wx.inp.layout[0], name) == 1) { return 1; }
+    }
+    return 0;
+}
+
+// Layout name's radio on Settings' Keyboard page: its place among the
+// layouts in /System/Keyboard, as Settings lists them; LY_MAX if it is not
+// there; for "", how many there are.
+fn ly_place(name: *u8) -> u32 {
+    let st: file_stat;
+    let file: [24]u8;
+    let k: u32 = strcopy(&file[0], name, 24);
+    strcopy(&file[k], ".xkkb", 24 - k);
+    let i: u32 = 0;
+    let at: u32 = 0;
+    while (at < LY_MAX) {
+        if (dir_entry("/System/Keyboard", i, &st) <= 0) { break; }
+        i = i + 1;
+        if (st.kind == FTYPE_DIR || ln_ends(&st.name[0], ".xkkb") == 0) { continue; }
+        if (streq(&st.name[0], &file[0]) == 1) { return at; }
+        at = at + 1;
+    }
+    if (name[0] == 0) { return at; }
+    return LY_MAX;
+}
+
+// DS_OP_INPUT from client c changing the layout to name ("" none other),
+// the rest as settings_input_default's.
+fn ly_ask(c: u32, name: *u8, rep: *ds_rep) -> i32 {
+    let req: ds_req;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_INPUT;
+    req.flags = 1;
+    req.w = WIN_IN_REPEAT;
+    req.h = 500;
+    req.buffer = 25;
+    req.layer = 4;
+    strcopy(&req.title[0], name, 16);
+    return dsv_input(&wx, c, &req, rep);
+}
+
+// 9220: DS_OP_INPUT changes the layout. Asked by the platform and taken by
+// the kernel, it is in force, said and saved; one the kernel refuses (no
+// such file), or that is no name, changes nothing; "" keeps it; a client
+// not the platform's is refused; and one that cannot be saved puts the
+// kernel's back. Where xtest is not the platform's (--dev), the kernel
+// refuses the server, which changes nothing.
+fn st_layout_ask(arg: u64) -> i32 {
+    let plat: u32 = ly_platform();
+    if (st_up() != 0) { return 9220; }
+    dsv_input_domain(&wx, "lyask");
+    let rc: i32 = 0;
+    let c: u32 = wm_client_new(&wx.w);
+    wx.w.client[c].trust = PROC_TRUST_PLATFORM;
+    let rep: ds_rep;
+    let r: settings_input;
+    let got: i32 = ly_ask(c, "de", &rep);
+    if (plat == 1) {
+        if (got != 0 || streq(&wx.inp.layout[0], "de") == 0 || streq(&rep.text[0], "de") == 0 || ly_kernel("de") == 0) { rc = 9221; }
+        settings_input_default(&r);
+        settings_input_read("lyask", &r);
+        if (rc == 0 && streq(&r.layout[0], "de") == 0) { rc = 9222; }
+    }
+    else if (got != E_ACCESS_DENIED || streq(&wx.inp.layout[0], "us") == 0) { rc = 9221; }
+    let was: [16]u8;
+    strcopy(&was[0], &wx.inp.layout[0], 16);
+    // no such file: the kernel refuses it
+    if (rc == 0 && (ly_ask(c, "kt-none", &rep) == 0 || streq(&wx.inp.layout[0], &was[0]) == 0)) { rc = 9223; }
+    if (rc == 0 && plat == 1 && ly_kernel("de") == 0) { rc = 9223; }
+    // sixteen bytes with no NUL: no name
+    let req: ds_req;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_INPUT;
+    req.flags = 1;
+    req.w = WIN_IN_REPEAT;
+    req.h = 500;
+    req.buffer = 25;
+    req.layer = 4;
+    let i: u32 = 0;
+    while (i < 32) { req.title[i] = 97; i += 1; }
+    if (rc == 0 && (dsv_input(&wx, c, &req, &rep) != E_INVALID_ARGS || streq(&wx.inp.layout[0], &was[0]) == 0)) { rc = 9224; }
+    // "": the layout there is, said
+    if (rc == 0 && (ly_ask(c, "", &rep) != 0 || streq(&rep.text[0], &was[0]) == 0 || streq(&wx.inp.layout[0], &was[0]) == 0)) { rc = 9225; }
+    // a client not the platform's
+    wx.w.client[c].trust = PROC_TRUST_PUBLISHER;
+    if (rc == 0 && (ly_ask(c, "us", &rep) != E_ACCESS_DENIED || streq(&wx.inp.layout[0], &was[0]) == 0)) { rc = 9226; }
+    wx.w.client[c].trust = PROC_TRUST_PLATFORM;
+    // not saved (no such directory): the kernel's put back
+    if (rc == 0 && plat == 1) {
+        dsv_input_domain(&wx, "kt-nodir/in");
+        if (ly_ask(c, "us", &rep) == 0 || streq(&wx.inp.layout[0], "de") == 0 || ly_kernel("de") == 0) { rc = 9227; }
+        dsv_input_domain(&wx, "lyask");
+    }
+    if (rc == 0 && plat == 1 && (ly_ask(c, "us", &rep) != 0 || ly_kernel("us") == 0)) { rc = 9228; }
+    keyboard_layout(KBLAYOUT_SET, "us");    // whatever happened (refused if not the platform's)
     wx_down();
     return rc;
 }
@@ -6872,8 +7038,9 @@ fn all() -> void {
     test_run("display: the pointer at the user's speed, hand", st_pointer_speed,   30000);
     test_run("settings: Keyboard and Pointer, kept", st_input,                     300000);
     test_run("keys: the layout, stored and asked for", st_layout,               30000);
+    test_run("keys: another layout, asked of the server", st_layout_ask,        30000);
     test_run("display: the system's keys moved and refused", w_keybinds,        30000);
-    test_run("settings: the system's keys, moved and put back", st_sysbinds,     300000);
+    test_run("settings: keys and layouts, moved and put back", st_sysbinds,    300000);
     test_run("keys: an app's set, stored and taken", ck_store,              30000);
     test_run("keys: an app's set, from the server to the app", ck_server, 30000);
     test_run("launcher: an index's keys, the gallery's", ck_index,      30000);

@@ -1,0 +1,137 @@
+# 2.8c5d3c2: the keyboard layout changed while the session runs
+# (DS_OP_INPUT's title: a name, "" for none other; the kernel asked first,
+# its refusal changing nothing; not saved, the kernel's put back), and
+# Settings' Keyboard page, a radio for each file of /System/Keyboard
+# by its `name`.
+# Tests: xtest's "keys: another layout, asked of the server"
+# (st_layout_ask, 9220-9228) and "settings: keys and layouts, moved and
+# put back" (st_sysbinds, 9229-9232).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the server ----
+
+[server-ignores-the-name]
+expect = x: keys: another layout, asked of the server @ step 9221
+expect = x: settings: keys and layouts, moved and put back @ step 9231
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (req.title[0] == 0) { strcopy(&v.layout[0], &s.inp.layout[0], 16); }
+===
+        if (req.title[0] == 0 || 1 == 1) { strcopy(&v.layout[0], &s.inp.layout[0], 16); }
+>>>
+
+[server-never-asks-the-kernel]
+# the server says the new layout, but the keys type the old
+expect = x: keys: another layout, asked of the server @ step 9221
+expect = x: settings: keys and layouts, moved and put back @ step 9231
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+            let lr: i32 = keyboard_layout(KBLAYOUT_SET, &v.layout[0]);
+===
+            let lr: i32 = 0;
+>>>
+
+[kernel-refusal-ignored]
+expect = x: keys: another layout, asked of the server @ step 9223
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+            if (lr != 0) { return lr; }
+===
+            if (lr != 0 && 1 == 0) { return lr; }
+>>>
+
+[unsaved-leaves-the-kernel-changed]
+expect = x: keys: another layout, asked of the server @ step 9227
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+                if (other == 1) { dsv_layout_apply(s); }
+===
+                if (other == 2) { dsv_layout_apply(s); }
+>>>
+
+[name-cut-to-fit]
+# sixteen bytes with no NUL cut to fifteen and taken
+expect = x: keys: another layout, asked of the server @ step 9224
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        else { while (i < 16) { v.layout[i] = req.title[i]; i += 1; } }
+===
+        else { strcopy(&v.layout[0], &req.title[i], 16); }
+>>>
+
+[layout-not-said]
+expect = x: keys: another layout, asked of the server @ step 9221
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    strcopy(&rep.text[0], &s.inp.layout[0], 16);
+    return 0;
+===
+    return 0;
+>>>
+
+# ---- the client and Settings ----
+
+[client-sends-no-name]
+expect = x: settings: keys and layouts, moved and put back @ step 9231
+narrow = yes
+edit = os/std/window.xfxn
+<<<
+    strcopy(&req.title[0], &v.layout[0], 16);
+    let rc: i32 = win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+===
+    let rc: i32 = win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+>>>
+
+[settings-radios-unheard]
+expect = x: settings: keys and layouts, moved and put back @ step 9231
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (id == sg_lay_item[k] && val != 0) {
+===
+        if (id == sg_lay_item[k] + 1 && val != 0) {
+>>>
+
+[defaults-keep-the-layout]
+expect = x: settings: keys and layouts, moved and put back @ step 9232
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    strcopy(&v.layout[0], "us", 16);
+}
+===
+    strcopy(&v.layout[0], "", 16);
+}
+>>>
+
+[titles-not-read]
+expect = x: settings: keys and layouts, moved and put back @ step 9229
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+            if (settings_get_str(&sg_lay_text[0], len as u32, "name", &got[0], 48) == 1 && got[0] != 0) { strcopy(&title[0], &got[0], 48); }
+===
+            if (settings_get_str(&sg_lay_text[0], len as u32, "nome", &got[0], 48) == 1 && got[0] != 0) { strcopy(&title[0], &got[0], 48); }
+>>>
+
+[no-layouts-listed]
+expect = x: settings: keys and layouts, moved and put back @ step 9229
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (dir_entry("/System/Keyboard", i, &st) <= 0) { break; }
+        i = i + 1;
+        if (st.kind == FTYPE_DIR || ln_ends(&st.name[0], ".xkkb") == 0) { continue; }
+        let n: u32 = strlen(&st.name[0]) - 5;
+===
+        if (dir_entry("/System/Keyboards", i, &st) <= 0) { break; }
+        i = i + 1;
+        if (st.kind == FTYPE_DIR || ln_ends(&st.name[0], ".xkkb") == 0) { continue; }
+        let n: u32 = strlen(&st.name[0]) - 5;
+>>>

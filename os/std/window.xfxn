@@ -68,7 +68,7 @@ const DS_OP_ON_TOP: u32 = 17;      // win: its own; flags: 1 on, 0 off; a platfo
 const DS_OP_TITLE: u32 = 18;       // win: its own; title: the new one (2.8c5a1) -> status: 0 or an error
 const DS_OP_OPENED: u32 = 19;      // after WM_EV_OPEN: the command asked of this running app (2.8c5a1) -> status: its length, 0 none; text: it
 const DS_OP_APPEARANCE: u32 = 20;  // w: the scale in quarters (4-16); flags: WIN_LOOK_* (win_look_ok); a platform-signed app's alone (Settings, 2.8c5b1) -> status: 0 or an error
-const DS_OP_INPUT: u32 = 21;       // flags: 1 to change it, 0 to ask; w: WIN_IN_*; h: the repeat's delay (ms); buffer: its rate (a second); layer: the pointer's speed (quarters); changing it a platform-signed app's alone (Settings, 2.8c5d1) -> status: 0 or an error; ev.a, b, c, win: what the server has, as w, h, buffer, layer
+const DS_OP_INPUT: u32 = 21;       // flags: 1 to change it, 0 to ask; w: WIN_IN_*; h: the repeat's delay (ms); buffer: its rate (a second); layer: the pointer's speed (quarters); title: the keyboard layout's name, "" for no other (2.8c5d3c2); changing it a platform-signed app's alone (Settings, 2.8c5d1) -> status: 0 or an error; ev.a, b, c, win: what the server has, as w, h, buffer, layer; text: its layout
 const DS_OP_KEYS: u32 = 22;        // flags: WIN_KEYS_ASK, _SET, _CAPTURE, _STOP; w, h, buffer: the combinations, two in each (WIN_KEYS_*); all but asking a platform-signed app's alone (Settings, 2.8c5d2a) -> status: 0 or an error; ev.a, b, c: what the server has, as w, h, buffer
 const DS_OP_COMMANDS: u32 = 23;    // flags: WIN_CMDS_ASK or _SET; title: the app's program; handle: a win_cmds, mappable writable; setting a platform-signed app's alone (Settings, 2.8c5d2b) -> status: 0 or an error; the memory: what the server has
 
@@ -293,13 +293,15 @@ struct win_input {
     flags: u32,         // WIN_IN_*
     delay: u32,         // ms, 200-1000 in steps of 50
     rate: u32,          // 2-40
-    speed: u32          // quarters, 2-8
+    speed: u32,         // quarters, 2-8
+    layout: [16]u8      // the keyboard layout, a file of /System/Keyboard by its name (2.8c5d3c2); "" asks for none other
 }
 
 // v asked of the server (set 1), or only what it has (set 0): 0 or an error
 // (E_ACCESS_DENIED for a client not platform-signed asking to change it,
 // E_INVALID_ARGS for one the store does not take, or the error saving
-// it, which changes nothing). Either way, on 0 v is what the server has.
+// it, which changes nothing; for a layout the kernel refuses, its error).
+// Either way, on 0 v is what the server has, its layout too.
 fn win_input_ask(w: *win, set: u32, v: *win_input) -> i32 {
     let req: ds_req;
     let rep: ds_rep;
@@ -311,12 +313,14 @@ fn win_input_ask(w: *win, set: u32, v: *win_input) -> i32 {
     req.h = v.delay;
     req.buffer = v.rate;
     req.layer = v.speed;
+    strcopy(&req.title[0], &v.layout[0], 16);
     let rc: i32 = win_call(w, &req, &rep, 0 as *ipc_handle, 0);
     if (rc != 0) { return rc; }
     v.flags = rep.ev.a as u32;
     v.delay = rep.ev.b as u32;
     v.rate = rep.ev.c as u32;
     v.speed = rep.ev.win;
+    strcopy(&v.layout[0], &rep.text[0], 16);
     return 0;
 }
 

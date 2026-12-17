@@ -351,8 +351,10 @@ fn dsv_input_domain(s: *dsv, name: *u8) -> void { strcopy(&s.in_name[0], name, 1
 // DS_OP_INPUT from client c: what the server has, after changing it if
 // req.flags is 1, a platform-signed app's alone (Settings): 0,
 // E_ACCESS_DENIED, E_INVALID_ARGS (one the store does not take:
-// settings_input_ok), or the error saving it, which changes nothing, as
-// the look's (dsv_appearance). rep.ev says what the server has.
+// settings_input_ok), the kernel's refusal of another layout (req.title,
+// "" for none other; 2.8c5d3c2), or the error saving it, which changes
+// nothing, as the look's (dsv_appearance), the kernel's layout put back.
+// rep.ev says what the server has, rep.text its layout.
 fn dsv_input(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
     if (req.flags > 1) { return E_INVALID_ARGS; }
     if (req.flags == 1) {
@@ -362,22 +364,40 @@ fn dsv_input(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
         v.delay = req.h;
         v.rate = req.buffer;
         v.speed = req.layer;
-        strcopy(&v.layout[0], &s.inp.layout[0], 16);    // not DS_OP_INPUT's to change (2.8c5d3c)
+        // the layout asked for, its sixteen bytes as sent (one with no NUL
+        // in them the store refuses), or the one there is
+        let i: u32 = 0;
+        if (req.title[0] == 0) { strcopy(&v.layout[0], &s.inp.layout[0], 16); }
+        else { while (i < 16) { v.layout[i] = req.title[i]; i += 1; } }
         if (settings_input_ok(&v) == 0) { return E_INVALID_ARGS; }
+        // another layout: the kernel's first, which may refuse it (no such
+        // file, or one it does not take whole), changing nothing
+        let other: u32 = 0;
+        if (streq(&v.layout[0], &s.inp.layout[0]) == 0) { other = 1; }
+        if (other == 1) {
+            let lr: i32 = keyboard_layout(KBLAYOUT_SET, &v.layout[0]);
+            if (lr != 0) { return lr; }
+        }
         if (s.in_name[0] != 0) {
             let rc: i32 = settings_input_save(&s.in_name[0], &v);
-            if (rc != 0) { return rc; }
+            if (rc != 0) {
+                // not saved: the kernel's put back as it was
+                if (other == 1) { dsv_layout_apply(s); }
+                return rc;
+            }
         }
         s.inp.flags = v.flags;
         s.inp.delay = v.delay;
         s.inp.rate = v.rate;
         s.inp.speed = v.speed;
+        strcopy(&s.inp.layout[0], &v.layout[0], 16);
         dsv_input_apply(s);
     }
     rep.ev.a = s.inp.flags as i32;
     rep.ev.b = s.inp.delay as i32;
     rep.ev.c = s.inp.rate as i32;
     rep.ev.win = s.inp.speed;
+    strcopy(&rep.text[0], &s.inp.layout[0], 16);
     return 0;
 }
 
