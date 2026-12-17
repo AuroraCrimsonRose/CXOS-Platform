@@ -271,6 +271,7 @@ set(KERNEL_C_SRCS
     ${SRC_DIR}/kernel/drivers/video/bootmoderec.c
     ${SRC_DIR}/kernel/drivers/input/keyboard.c
     ${SRC_DIR}/kernel/drivers/input/keymap.c
+    ${SRC_DIR}/kernel/drivers/input/keylayout.c
     ${SRC_DIR}/kernel/drivers/input/mouse.c
     ${SRC_DIR}/kernel/drivers/input/inputdev.c
     ${SRC_DIR}/kernel/drivers/power/power.c
@@ -853,6 +854,9 @@ set(SERVICE_XOSV
 # The kernel's configuration, checked the same way. Its keys are kconfig.c's:
 # keep them in step with kconfig_parse().
 set(KERNEL_XKCO ${SRC_DIR}/os/config/kernel.xkco)
+# The keyboard layouts (2.8c5d3b), checked the same way. Their keys are
+# drivers/input/keylayout.c's: keep them in step with keylayout_parse().
+set(KEYBOARD_XKKB ${SRC_DIR}/os/config/keyboard/us.xkkb)
 # The apps the launcher offers (2.8c2a), checked the same way. Their keys are
 # std/launch.xfxn's: keep them in step with ln_parse().
 set(APP_XOMF
@@ -870,7 +874,8 @@ if(CXK_HAS_XDATA EQUAL 0)
     set(XDCHECK COMMAND ${CXK} check-xdata --quiet --keys exec,args,start,every,grants ${SERVICE_XOSV}
                 COMMAND ${CXK} check-xdata --quiet --keys kernel_stack_kib,max_threads,max_handles,memory_quota_mib,chaos_permille,chaos_seed,self_tests ${KERNEL_XKCO}
                 COMMAND ${CXK} check-xdata --quiet --keys name,program,icon,keywords ${APP_XOMF}
-                COMMAND ${CXK} check-xdata --quiet --keys program,commands ${APP_XOIN})
+                COMMAND ${CXK} check-xdata --quiet --keys program,commands ${APP_XOIN}
+                COMMAND ${CXK} check-xdata --quiet --keys name,keys ${KEYBOARD_XKKB})
 else()
     message(WARNING "this cxk predates check-xdata - service descriptors will not be checked "
                     "at build time. Republish cxk from the DevKit to enable it.")
@@ -965,6 +970,7 @@ set(CXK_STAGED_SHARED
     --stage System/Services/disabled.xosv=${SRC_DIR}/os/services/disabled.xosv
     --stage System/Services/heartbeat.xosv=${SRC_DIR}/os/services/heartbeat.xosv
     --stage System/Config/kernel.xkco=${KERNEL_XKCO_STAGED}
+    --stage System/Keyboard/us.xkkb=${SRC_DIR}/os/config/keyboard/us.xkkb
     --stage System/Config/ktest.only=${KTEST_ONLY}
 )
 
@@ -979,7 +985,7 @@ add_custom_command(
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
             ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${LAUNCHER_XSEX} ${TASKBAR_XSEX} ${SETTINGS_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
-            ${SERVICE_XOSV} ${KERNEL_XKCO} ${APP_XOMF} ${APP_XOIN} ${LICENCE_TEXTS} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
+            ${SERVICE_XOSV} ${KERNEL_XKCO} ${KEYBOARD_XKKB} ${APP_XOMF} ${APP_XOIN} ${LICENCE_TEXTS} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )
 add_custom_target(cxk_disk ALL DEPENDS ${CXK_DISK})

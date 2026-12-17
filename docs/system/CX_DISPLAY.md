@@ -457,6 +457,22 @@ a second) and five speeds, each with Revert and Defaults for its own
 part; the commands are `keyboard.repeat`, `.faster`, `.slower` and
 `pointer.faster`, `.slower`, `.left-handed`.
 
+Which character a key types is the keyboard layout's (2.8c5d3b), a file
+of `/System/Keyboard` (`us.xkkb`; X Data: a name, then each key as
+`[usage, unshifted, with Shift]`) that the kernel reads and checks whole
+before it is in force (`drivers/input/keylayout.c`); none is compiled in,
+so the kernel reads the US one at boot, and the keys that are the same on
+every keyboard (Enter, Esc, Backspace, Tab, Space, the arrows, the locks)
+are `keymap.c`'s. `input.xuco`'s `layout` names the user's; the display
+server asks the kernel for it when it starts (`SYS_KEYBOARD_LAYOUT`, a
+platform-signed program's alone, as Serenity's `sys$setkeymap` is the
+superuser's), and when the kernel refuses names the layout the kernel has.
+Caps Lock turns a key over when its two characters are a letter and its
+capital, so a layout's own letters (ä, ö) follow it; Ctrl with a letter is
+its control code in the old key buffer by the letter typed, or by the
+key's place on a layout with none. Settings' list of layouts, a second
+layout and AltGr come in 2.8c5d3c.
+
 The system's keys (2.8c5d2a) are the server's too, and the user's to
 move: Settings (Super+,), minimise (Super+B), the next workspace
 (Super+W), the window to it (Super+E), reduce motion (Super+R) and always

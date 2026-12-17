@@ -1,0 +1,279 @@
+# 2.8c5d3b: keyboard layouts as X Data files in /System/Keyboard, read
+# and checked whole by the kernel (drivers/input/keylayout.c), the US
+# layout moved out of keymap.c into us.xkkb; SYS_KEYBOARD_LAYOUT (ABI 46),
+# set by platform-signed programs only; input.xuco's `layout`, asked for
+# by the display server at its start.
+# Tests: the kernel's host tests (keymap.c is pure); the boot's "keyboard
+# layouts: read whole, or refused where", "keyboard layouts: us.xkkb is
+# the US layout, in force", "keyboard: the layout in force, set by the
+# platform", "display server: the session goes on with no window open"
+# (step 2); xtest's "keys: the layout, stored and asked for" (st_layout).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the pure keymap, judged by the host tests (Caps Lock per key: 2.8c5d3a.sab) ----
+
+[ctrl-by-place-only]
+# Ctrl with the key that types y is Ctrl+Z on a QWERTZ layout
+expect = host: keymap_the_layout_says_what_each_key_types
+edit = kernel/drivers/input/keymap.c
+<<<
+        if (a >= 'a' && a <= 'z') o->legacy = a - 'a' + 1;
+===
+        if (0) o->legacy = a - 'a' + 1;
+>>>
+
+[ctrl-none-without-a-latin-letter]
+expect = host: keymap_with_no_layout_only_the_fixed_keys_type
+expect = host: keymap_ctrl_on_a_layout_without_latin_letters_is_by_place
+edit = kernel/drivers/input/keymap.c
+<<<
+        else if (is_letter(code)) o->legacy = code - KC_A + 1;
+===
+        else if (is_letter(code) && 0) o->legacy = code - KC_A + 1;
+>>>
+
+[space-left-to-the-layout]
+expect = host: ps2kbd_plain_keys_and_releases
+expect = host: keymap_with_no_layout_only_the_fixed_keys_type
+expect = host: keymap_what_a_layout_may_set
+expect = host: keymap_every_old_key_has_a_press_that_types_it
+edit = kernel/drivers/input/keymap.c
+<<<
+        case KC_SPACE:     return ' ';
+===
+        case KC_SPACE:     return 0;
+>>>
+
+[caps-lock-key-a-layouts]
+expect = host: keymap_what_a_layout_may_set
+edit = kernel/drivers/input/keymap.c
+<<<
+    if (u >= KC_CAPS && u <= KC_NUMLOCK) return 0;   /* Caps Lock .. Num Lock */
+===
+    if (u >= KC_CAPS + 1 && u <= KC_NUMLOCK) return 0;   /* Caps Lock .. Num Lock */
+>>>
+
+[del-a-layouts-character]
+expect = host: keymap_what_a_layout_may_set
+edit = kernel/drivers/input/keymap.c
+<<<
+    if (c < 0x20 || (c >= 0x7F && c < 0xA0)) return 0;
+===
+    if (c < 0x20 || (c >= 0x80 && c < 0xA0)) return 0;
+>>>
+
+[caps-ascii-only]
+expect = host: keymap_what_a_layout_may_set
+edit = kernel/drivers/input/keymap.c
+<<<
+    if (lo >= 0xE0 && lo <= 0xFE && lo != 0xF7) return up == lo - 0x20;
+===
+    if (lo >= 0xE0 && lo <= 0xFE && lo != 0xF7) return 0;
+>>>
+
+[utf8-overlong-taken]
+expect = host: keymap_a_layout_character_is_one_in_utf8
+edit = kernel/drivers/input/keymap.c
+<<<
+    if (c < least[need]) return 0;
+===
+    if (c < least[0]) return 0;
+>>>
+
+[utf8-surrogate-taken]
+expect = host: keymap_a_layout_character_is_one_in_utf8
+edit = kernel/drivers/input/keymap.c
+<<<
+    if (c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) return 0;
+===
+    if (c > 0x10FFFF) return 0;
+>>>
+
+[utf8-two-taken-as-one]
+expect = host: keymap_a_layout_character_is_one_in_utf8
+edit = kernel/drivers/input/keymap.c
+<<<
+    if (n != need + 1) return 0;               /* one character, whole */
+===
+    if (n < need + 1) return 0;               /* one character, whole */
+>>>
+
+[legacy-unshifted-only]
+expect = host: keymap_every_old_key_has_a_press_that_types_it
+expect = host: keymap_the_layout_says_what_each_key_types
+edit = kernel/drivers/input/keymap.c
+<<<
+        if (l->ch[1][u] == c) { *usage = u; *mods = KEYMOD_SHIFT; return 1; }
+===
+        if (0) { *usage = u; *mods = KEYMOD_SHIFT; return 1; }
+>>>
+
+# ---- the kernel's reader, judged by a boot ----
+
+[key-twice-taken]
+expect = keyboard layouts: read whole, or refused where
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+        if (seen[usage >> 5] & (1u << (usage & 31))) { *why = "a key given twice"; return -1; }
+===
+        if (0) { *why = "a key given twice"; return -1; }
+>>>
+
+[name-optional]
+expect = keyboard layouts: read whole, or refused where
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+    if (!have_name) { *why = "no name"; return -1; }
+===
+    if (!have_name && 0) { *why = "no name"; return -1; }
+>>>
+
+[half-applied]
+# a refusal leaves the caller's table changed
+expect = keyboard layouts: read whole, or refused where
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+    if (!have_keys) { *why = "no keys"; return -1; }
+===
+    if (!have_keys) { *out = l; *why = "no keys"; return -1; }
+>>>
+
+[caps-never-marked]
+expect = keyboard layouts: read whole, or refused where
+expect = keyboard layouts: us.xkkb is the US layout, in force
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+        if (keymap_caps_pair(c0, c1)) l->caps[usage >> 5] |= 1u << (usage & 31);
+===
+        if (0) l->caps[usage >> 5] |= 1u << (usage & 31);
+>>>
+
+[refusal-points-at-the-body]
+expect = keyboard layouts: read whole, or refused where
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+    if (v->kind == XD_LIST) return v->at - 1;
+===
+    if (v->kind == XD_LIST) return v->at;
+>>>
+
+[control-character-taken]
+expect = keyboard layouts: read whole, or refused where
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+    if (!keymap_layout_char(c)) { *why = "a key may not type a control character"; return -1; }
+===
+    if (0) { *why = "a key may not type a control character"; return -1; }
+>>>
+
+# ---- the call ----
+
+[anyone-sets]
+expect = keyboard: the layout in force, set by the platform @ step 2
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+    if (!platform_caller()) {
+===
+    if (!platform_caller() && 0) {
+>>>
+
+[any-name-a-path]
+expect = keyboard: the layout in force, set by the platform @ step 3
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+    if (!keylayout_name_ok(name)) return E_INVALID_ARGS;
+===
+    if (!name[0]) return E_INVALID_ARGS;
+>>>
+
+[refused-file-in-force]
+expect = keyboard: the layout in force, set by the platform @ step 6
+narrow = yes
+edit = kernel/drivers/input/keylayout.c
+<<<
+    if (rc == E_OK) keyboard_layout_set(&l, name);
+===
+    if (rc == E_OK || rc == E_INVALID_ARGS) keyboard_layout_set(&l, name);
+>>>
+
+[name-not-padded]
+# a shorter name after a longer leaves the longer's tail
+expect = keyboard: the layout in force, set by the platform @ step 8
+narrow = yes
+edit = kernel/drivers/input/keyboard.c
+<<<
+    for (; i < KEYBOARD_LAYOUT_NAME; i++) klayout_name[i] = 0;
+===
+    for (; i < KEYBOARD_LAYOUT_NAME && 0; i++) klayout_name[i] = 0;
+>>>
+
+# ---- the display server and the store ----
+
+[server-never-asks]
+expect = display server: the session goes on with no window open @ step 2
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        dsv_layout_apply(s);
+===
+        s.acc_x = s.acc_x + 0;
+>>>
+
+[input-drops-the-layout]
+expect = x: keys: the layout, stored and asked for @ step 9207
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        strcopy(&v.layout[0], &s.inp.layout[0], 16);    // not DS_OP_INPUT's to change (2.8c5d3c)
+===
+        strcopy(&v.layout[0], "us", 16);    // not DS_OP_INPUT's to change (2.8c5d3c)
+>>>
+
+[server-names-its-own]
+# refused, the server goes on naming what it asked for
+expect = x: keys: the layout, stored and asked for @ step 9208
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (keyboard_layout(KBLAYOUT_QUERY, &now[0]) == 0 && now[0] != 0) { strcopy(&s.inp.layout[0], &now[0], 16); }
+===
+        if (keyboard_layout(KBLAYOUT_QUERY, &now[0]) == 0 && now[0] == 1) { strcopy(&s.inp.layout[0], &now[0], 16); }
+>>>
+
+[layout-not-saved]
+expect = x: keys: the layout, stored and asked for @ step 9202
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    n = settings_cat(&body[0], sizeof body, n, &v.layout[0]);
+===
+    n = settings_cat(&body[0], sizeof body, n, "");
+>>>
+
+[capitals-in-a-name]
+expect = x: keys: the layout, stored and asked for @ step 9203
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45)) { return 0; }
+===
+        if (!((c >= 65 && c <= 122) || (c >= 48 && c <= 57) || c == 45)) { return 0; }
+>>>
+
+[bad-name-read]
+expect = x: keys: the layout, stored and asked for @ step 9205
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+        if (settings_layout_ok(&s[0]) == 1) { strcopy(&v.layout[0], &s[0], 16); }
+===
+        strcopy(&v.layout[0], &s[0], 16);
+>>>

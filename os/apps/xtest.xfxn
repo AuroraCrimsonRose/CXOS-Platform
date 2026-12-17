@@ -5530,6 +5530,66 @@ fn st_input(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- the keyboard layout (2.8c5d3b) ----
+
+// input.xuco's `layout`: the US one by default, saved and read back; a
+// name the kernel would refuse (keylayout_name_ok) refused by the store
+// too, and kept out when read; DS_OP_INPUT leaves it as it was; and a
+// server whose ask the kernel refuses (this is no platform program, and
+// there is no such file) names the layout the kernel has.
+fn st_layout(arg: u64) -> i32 {
+    let v: settings_input;
+    let r: settings_input;
+    settings_input_default(&v);
+    if (streq(&v.layout[0], "us") == 0) { return 9200; }
+    strcopy(&v.layout[0], "kt-x2", 16);
+    if (settings_input_save("lytest", &v) != 0) { return 9201; }
+    settings_input_default(&r);
+    settings_input_read("lytest", &r);
+    if (streq(&r.layout[0], "kt-x2") == 0 || r.rate != 25) { return 9202; }
+    strcopy(&v.layout[0], "US", 16);
+    if (settings_input_save("lytest", &v) != E_INVALID_ARGS) { return 9203; }
+    strcopy(&v.layout[0], "../a", 16);
+    if (settings_input_ok(&v) != 0) { return 9203; }
+    v.layout[0] = 0;
+    if (settings_input_ok(&v) != 0) { return 9203; }
+    // fifteen bytes at most, with no NUL to stop at in the sixteenth
+    let i: u32 = 0;
+    while (i < 16) { v.layout[i] = 97; i += 1; }
+    if (settings_input_ok(&v) != 0) { return 9204; }
+    v.layout[15] = 0;
+    if (settings_input_ok(&v) != 1) { return 9204; }
+    if (settings_store("/Shared/Config", "lytest", "xuco", "layout = \"A/B\"\n") != 0) { return 9205; }
+    settings_input_default(&r);
+    settings_input_read("lytest", &r);
+    if (streq(&r.layout[0], "us") == 0) { return 9205; }
+    // the server: a change of the rest saves the layout it has
+    if (st_up() != 0) { return 9206; }
+    dsv_input_domain(&wx, "lytest");
+    strcopy(&wx.inp.layout[0], "kt-x2", 16);
+    let rc: i32 = 0;
+    let c: u32 = wm_client_new(&wx.w);
+    wx.w.client[c].trust = PROC_TRUST_PLATFORM;
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    memzero((&rep) as *u8, sizeof rep);
+    req.op = DS_OP_INPUT;
+    req.flags = 1;
+    req.w = WIN_IN_REPEAT;
+    req.h = 750;
+    req.buffer = 25;
+    req.layer = 4;
+    if (dsv_input(&wx, c, &req, &rep) != 0 || streq(&wx.inp.layout[0], "kt-x2") == 0) { rc = 9207; }
+    settings_input_default(&r);
+    settings_input_read("lytest", &r);
+    if (rc == 0 && (streq(&r.layout[0], "kt-x2") == 0 || r.delay != 750)) { rc = 9207; }
+    // asked for and refused: the server names the kernel's
+    if (rc == 0 && (dsv_layout_apply(&wx) == 0 || streq(&wx.inp.layout[0], "us") == 0)) { rc = 9208; }
+    wx_down();
+    return rc;
+}
+
 // ---- the system's keys (2.8c5d2a) ----
 
 // A combination pressed and let go with Super, held the whole time.
@@ -6810,6 +6870,7 @@ fn all() -> void {
     test_run("settings: Appearance, the whole way", st_appearance,                 600000);
     test_run("display: the pointer at the user's speed, hand", st_pointer_speed,   30000);
     test_run("settings: Keyboard and Pointer, kept", st_input,                     300000);
+    test_run("keys: the layout, stored and asked for", st_layout,               30000);
     test_run("display: the system's keys moved and refused", w_keybinds,        30000);
     test_run("settings: the system's keys, moved and put back", st_sysbinds,     300000);
     test_run("keys: an app's set, stored and taken", ck_store,              30000);

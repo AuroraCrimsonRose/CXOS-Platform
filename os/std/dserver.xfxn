@@ -147,6 +147,7 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     settings_input_default(&s.inp);
     if (width == 0 || width == DSV_VIRTIO_GPU) {
         settings_input_read("input", &s.inp);
+        dsv_layout_apply(s);
         strcopy(&s.in_name[0], "input", 16);
     }
     dsv_input_apply(s);
@@ -314,6 +315,19 @@ fn dsv_input_apply(s: *dsv) -> void {
     else { wm_repeat_set(&s.w, 0, s.inp.rate); }
 }
 
+// Ask the kernel for the keyboard layout s.inp names (SYS_KEYBOARD_LAYOUT,
+// a platform-signed program's alone; 2.8c5d3b): 0, or the kernel's error,
+// and then s.inp names the layout the kernel has, so what the server says
+// is what the keys type.
+fn dsv_layout_apply(s: *dsv) -> i32 {
+    let rc: i32 = keyboard_layout(KBLAYOUT_SET, &s.inp.layout[0]);
+    if (rc != 0) {
+        let now: [16]u8;
+        if (keyboard_layout(KBLAYOUT_QUERY, &now[0]) == 0 && now[0] != 0) { strcopy(&s.inp.layout[0], &now[0], 16); }
+    }
+    return rc;
+}
+
 // The mouse moved (dx, dy) with these buttons: the pointer moves s.inp.speed
 // quarters of that, a part of a pixel kept for the next, and for the left
 // hand the first two buttons are swapped.
@@ -348,6 +362,7 @@ fn dsv_input(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
         v.delay = req.h;
         v.rate = req.buffer;
         v.speed = req.layer;
+        strcopy(&v.layout[0], &s.inp.layout[0], 16);    // not DS_OP_INPUT's to change (2.8c5d3c)
         if (settings_input_ok(&v) == 0) { return E_INVALID_ARGS; }
         if (s.in_name[0] != 0) {
             let rc: i32 = settings_input_save(&s.in_name[0], &v);

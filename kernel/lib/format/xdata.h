@@ -19,8 +19,10 @@
  * nothing checks them - and so must struct xd_val. X lays every field out on
  * a 4-byte boundary, which for five u32s is exactly what C does too.
  *
- * The reader keeps its error position in globals, so it is not reentrant. The
- * kernel reads X Data once, at boot, before anything else could call it.
+ * The reader keeps its error position in globals, so it is not reentrant:
+ * every kernel reader holds the storage lock around its calls (kconfig.c,
+ * drivers/input/keylayout.c), which a load holds anyway for its read, since
+ * a layout is read after boot too (SYS_KEYBOARD_LAYOUT, 2.8c5d3b).
  */
 #ifndef XDATA_H
 #define XDATA_H
@@ -65,5 +67,8 @@ int32_t     xd_entry_at(const char *s, struct xd_val *rec, uint32_t index,
 int32_t     xd_u32(const char *s, struct xd_val *v, uint32_t *out);
 int32_t     xd_bool(const char *s, struct xd_val *v, uint32_t *out);
 int32_t     xd_sym_is(const char *s, struct xd_val *v, const char *name);
+int32_t     xd_item(const char *s, struct xd_val *list, uint32_t index, struct xd_val *out);
+uint32_t    xd_count(const char *s, struct xd_val *v);
+int32_t     xd_str(const char *s, struct xd_val *v, char *buf, uint32_t cap);
 
 #endif

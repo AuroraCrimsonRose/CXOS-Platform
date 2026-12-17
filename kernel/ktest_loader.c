@@ -46,6 +46,7 @@
 #include "proc.h"               /* proc_live */
 #include "drivers/input/inputdev.h" /* input_held */
 #include "drivers/input/keyboard.h"
+#include "drivers/input/keylayout.h"  /* keylayout_asked: the session asks at start (2.8c5d3b) */
 #include "drivers/input/mouse.h"
 #include "fb.h"
 #include "console.h"
@@ -1611,6 +1612,7 @@ int ktest_display_session(void) {
     for (uint32_t i = 0; i < sizeof prog; i++) path[i] = prog[i];
     for (uint32_t i = 0; i < sizeof ds_args; i++) argv[i] = ds_args[i];
     uint32_t live0 = proc_live();
+    uint32_t asked0 = keylayout_asked();
     int32_t ph = -1;
     int step;
     uint8_t bm_saved[16];
@@ -1624,10 +1626,11 @@ int ktest_display_session(void) {
     step = 1; if (ph <= 0) goto done;
 
     /* 2: the server, the wdemo and the taskbar are running, the server with
-       the screen and the keys */
+       the screen and the keys, having asked for the user's layout (2.8c5d3b) */
     uint64_t deadline = timer_now_ns() + 300000 * TIMER_NS_PER_TICK;
     step = 2;
-    while (!(input_held() && fb_screen_held() && proc_live() == live0 + 3)) {
+    while (!(input_held() && fb_screen_held() && proc_live() == live0 + 3
+             && keylayout_asked() > asked0)) {
         if (timer_now_ns() > deadline) goto done;
         if (syscall_dispatch(SYS_SLEEP, 10, 0, 0, 0, 0) != E_OK) goto done;
     }

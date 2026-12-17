@@ -40,7 +40,7 @@ domain kernel
 /// mismatch. Declared in versions.json as `cxex-abi` and checked against this
 /// line; bump both, and the DevKit's stamp, in the one commit that changes the
 /// contract.
-const CXK_ABI_VERSION: u32 = 45
+const CXK_ABI_VERSION: u32 = 46
 
 /// ---- syscall numbers ----
 /// lifecycle 0x00-0x0F (no capability required)
@@ -516,6 +516,17 @@ syscall SYS_SYSTEM_QUERY = 0x98 fn system_query(si: *system_info) -> i32
 /// they return (E_IO); E_NOT_FOUND: this boot has no record to write (no
 /// BOOTCFG area on the boot disk, or a build that writes no disk).
 syscall SYS_BOOT_MODE = 0x99 fn boot_mode(op: u32, width: u32, height: u32, info: *boot_mode_info) -> i32
+/// ebx = op (KBLAYOUT_*), ecx = name -> 0. The keyboard layout in force
+/// (2.8c5d3b): which character each key types, from a file in
+/// /System/Keyboard that the kernel checks whole. KBLAYOUT_QUERY writes the
+/// name in force to name, KBLAYOUT_NAME bytes NUL-padded (all zeros for
+/// none), for anyone. KBLAYOUT_SET reads a name (1 to KBLAYOUT_NAME - 1 of
+/// a-z, 0-9 and '-') and puts /System/Keyboard/<name>.xkkb in force between
+/// two keys: E_INVALID_ARGS for a name not so spelt or a file refused (the
+/// kernel's log says where and why), E_NOT_FOUND for no such file, the
+/// layout in force unchanged by either. SET is for platform-signed programs
+/// (E_ACCESS_DENIED).
+syscall SYS_KEYBOARD_LAYOUT = 0x9A fn keyboard_layout(op: u32, name: *u8) -> i32
 /// files 0xA0-0xBF (privileged: GRANT_DISK). 32 numbers: the 18 calls did not
 /// fit 0x60-0x6F, now the queues'. Paths, offsets and handles: see "files" below.
 /// flags = FOPEN_*, one of FOPEN_READ / FOPEN_WRITE required -> a handle
@@ -1083,6 +1094,11 @@ struct boot_mode_info {
     mode_width: u16[BOOT_MODES_MAX]     /// in the firmware's order
     mode_height: u16[BOOT_MODES_MAX]
 }
+
+/// ---- the keyboard layout in force (SYS_KEYBOARD_LAYOUT) ----
+const KBLAYOUT_QUERY: u32 = 0
+const KBLAYOUT_SET: u32 = 1
+const KBLAYOUT_NAME: u32 = 16    /// a name's bytes with its NUL
 
 /// ---- the processes there are (SYS_PROCESS_QUERY; GRANT_INSPECT) ----
 const PROC_NAME_MAX: u32 = 32

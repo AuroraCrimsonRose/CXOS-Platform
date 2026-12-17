@@ -61,6 +61,7 @@
 #include "ktest.h"
 #include "arch/smp.h"
 #include "kconfig.h"
+#include "drivers/input/keylayout.h"
 #include "klogo.h"
 #include "platform/platform.h"
 #include "logging.h"
@@ -447,6 +448,12 @@ void kmain_late(void) {
        system volume can be read, and before the self-tests or the executive
        create a thread, so every thread is made under the configured limits. */
     if (launch_exec) kconfig_load();
+
+    /* The keyboard's layout, from /System/Keyboard (2.8c5d3b): none is
+       compiled in, so before this, or with no system volume, only the
+       fixed keys type. Before the self-tests and the executive read a key. */
+    if (launch_exec) keylayout_boot();
+    else klog("KEYBOARD", SEV_WARN, "no system volume, no layout: only the fixed keys type");
 
     /* The crash area: a previous boot's panic goes to /System/crash.log, so
        after the system volume is up; before the self-tests, which write the

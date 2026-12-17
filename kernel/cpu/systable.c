@@ -193,6 +193,7 @@ static int decode_power_shutdown(const uintptr_t *a) { (void)a; return syscall_p
 static int decode_power_sleep(const uintptr_t *a) { return syscall_power_sleep((uint32_t)a[0]); }
 static int decode_system_query(const uintptr_t *a) { return syscall_system_query((uint64_t)a[0]); }
 static int decode_boot_mode(const uintptr_t *a) { return syscall_boot_mode((uint32_t)a[0], (uint32_t)a[1], (uint32_t)a[2], (uint64_t)a[3]); }
+static int decode_keyboard_layout(const uintptr_t *a) { return syscall_keyboard_layout((uint32_t)a[0], (uint64_t)a[1]); }
 static int decode_file_open(const uintptr_t *a) { return syscall_file_open((uint64_t)a[0], (uint32_t)a[1]); }
 static int decode_file_close(const uintptr_t *a) { return syscall_file_close((int32_t)a[0]); }
 static int decode_file_read(const uintptr_t *a) {
@@ -363,6 +364,7 @@ const syscall_decoder syscall_table[SYSCALL_TABLE_SIZE] = {
     [SYS_POWER_SLEEP] = decode_power_sleep,
     [SYS_SYSTEM_QUERY] = decode_system_query,
     [SYS_BOOT_MODE] = decode_boot_mode,
+    [SYS_KEYBOARD_LAYOUT] = decode_keyboard_layout,
     [SYS_FILE_OPEN] = decode_file_open,
     [SYS_FILE_CLOSE] = decode_file_close,
     [SYS_FILE_READ] = decode_file_read,

@@ -50,9 +50,30 @@ static void kbuf_push(unsigned char c) {
 void keyboard_attention(void) { input_post_attention(); }
 
 /* One state for every keyboard: a modifier held on one applies to a key on
-   another, as on any system that merges them. Under kbd_lock. */
+   another, as on any system that merges them. Under kbd_lock, with the
+   layout in force (2.8c5d3b): none until keylayout.c gives one, and then
+   only ever a whole one, swapped under the lock between two keys. */
 static struct keymap_state kmap;
 static int kmap_ready;
+static struct keymap_layout klayout;
+static int klayout_set;
+static char klayout_name[KEYBOARD_LAYOUT_NAME];
+
+void keyboard_layout_set(const struct keymap_layout *l, const char *name) {
+    uint32_t f = spin_lock(&kbd_lock);
+    klayout = *l;
+    klayout_set = 1;
+    unsigned i = 0;
+    for (; i + 1 < KEYBOARD_LAYOUT_NAME && name[i]; i++) klayout_name[i] = name[i];
+    for (; i < KEYBOARD_LAYOUT_NAME; i++) klayout_name[i] = 0;
+    spin_unlock(&kbd_lock, f);
+}
+
+void keyboard_layout_name(char out[KEYBOARD_LAYOUT_NAME]) {
+    uint32_t f = spin_lock(&kbd_lock);
+    for (unsigned i = 0; i < KEYBOARD_LAYOUT_NAME; i++) out[i] = klayout_name[i];
+    spin_unlock(&kbd_lock, f);
+}
 
 /* An event to the handle's holder, else the old key to the buffer. */
 static void deliver(const struct key_out *o) {
@@ -64,7 +85,7 @@ void keyboard_key(uint32_t usage, int down) {
     struct key_out o;
     uint32_t f = spin_lock(&kbd_lock);
     if (!kmap_ready) { keymap_init(&kmap); kmap_ready = 1; }
-    int ev = keymap_feed(&kmap, usage, down, &o);
+    int ev = keymap_feed(&kmap, klayout_set ? &klayout : 0, usage, down, &o);
     spin_unlock(&kbd_lock, f);
     if (o.attention) { keyboard_attention(); return; }
     if (ev) deliver(&o);
@@ -74,14 +95,19 @@ void keyboard_key(uint32_t usage, int down) {
 void keyboard_inject(unsigned char c) {
     uint32_t usage, mods;
     struct key_out o;
-    if (!keymap_from_legacy(c, &usage, &mods)) return;
-    keymap_compose(usage, mods, &o);
-    deliver(&o);
+    uint32_t f = spin_lock(&kbd_lock);
+    const struct keymap_layout *l = klayout_set ? &klayout : 0;
+    int have = keymap_from_legacy(l, c, &usage, &mods);
+    if (have) keymap_compose(l, usage, mods, &o);
+    spin_unlock(&kbd_lock, f);
+    if (have) deliver(&o);
 }
 
 void keyboard_inject_key(uint32_t usage, uint32_t mods) {
     struct key_out o;
-    keymap_compose(usage, mods, &o);
+    uint32_t f = spin_lock(&kbd_lock);
+    keymap_compose(klayout_set ? &klayout : 0, usage, mods, &o);
+    spin_unlock(&kbd_lock, f);
     deliver(&o);
 }
 

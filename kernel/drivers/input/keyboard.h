@@ -18,9 +18,19 @@ char keyboard_getchar(void);
    interrupt handler. */
 void keyboard_key(uint32_t usage, int down);
 
+/* The layout in force (2.8c5d3b): l, a whole one, replaces it between two
+   keys, named name (at most KEYBOARD_LAYOUT_NAME - 1 bytes kept). Until a
+   first is given only the fixed keys type (keymap.h). keylayout.c's. */
+struct keymap_layout;
+#define KEYBOARD_LAYOUT_NAME 16
+void keyboard_layout_set(const struct keymap_layout *l, const char *name);
+
+/* Its name, NUL-padded: all zeros while there is none. */
+void keyboard_layout_name(char out[KEYBOARD_LAYOUT_NAME]);
+
 /* For tests: the press that types the old buffer's character c (a control
    code is Ctrl+letter, KEY_SHIFT_UP is Shift+Up), as one event with no state
-   kept, so no release follows. A c no US key types is dropped. */
+   kept, so no release follows. A c no key of the layout types is dropped. */
 void keyboard_inject(unsigned char c);
 
 /* For tests: a press of usage with mods held (KEYMOD_*), one event. */

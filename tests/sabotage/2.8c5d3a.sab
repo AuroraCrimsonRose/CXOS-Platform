@@ -10,20 +10,21 @@ expect = host: keymap_caps_lock_is_in_mods_and_turns_letters_only
 expect = host: ps2kbd_caps_lock_is_letters_only_and_shift_inverts_it
 edit = kernel/drivers/input/keymap.c
 <<<
-    if (is_letter(code) && (locks & KEYMOD_CAPS)) c = shift ? us_lower[code] : us_upper[code];
+        if ((locks & KEYMOD_CAPS) && caps_key(l, code)) level ^= 1;
 ===
-    if ((locks & KEYMOD_CAPS)) c = shift ? us_lower[code] : us_upper[code];
+        if ((locks & KEYMOD_CAPS) && (caps_key(l, code) || 1)) level ^= 1;
 >>>
 
 [keymap-ctrl-letter-off-by-one]
 expect = host: keymap_ctrl_keeps_the_letter_in_the_event
 expect = host: keymap_every_old_key_has_a_press_that_types_it
 expect = host: ps2kbd_ctrl_letter_is_its_control_code
+expect = host: keymap_the_layout_says_what_each_key_types
 edit = kernel/drivers/input/keymap.c
 <<<
-    if ((held & KEYMOD_CTRL) && is_letter(code)) o->legacy = code - KC_A + 1;
+        if (a >= 'a' && a <= 'z') o->legacy = a - 'a' + 1;
 ===
-    if ((held & KEYMOD_CTRL) && is_letter(code)) o->legacy = code - KC_A + 2;
+        if (a >= 'a' && a <= 'z') o->legacy = a - 'a' + 2;
 >>>
 
 # ---- judged by the DevKit's tests: the tool's own checks ----

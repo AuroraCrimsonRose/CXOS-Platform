@@ -69,6 +69,7 @@
 #include "drivers/iowin.h"
 #include "acpi.h"
 #include "keyboard.h"
+#include "keylayout.h"         /* 2.8c5d3b */
 #include "mouse.h"
 #include "platform/ktest_platform.h"
 #include "platform/platform.h"
@@ -3857,6 +3858,104 @@ static int test_kconfig(void) {
         && kc_refused("self_tests = no\n", 13);
 }
 
+
+/* ---- keyboard layouts (2.8c5d3b): /System/Keyboard/<name>.xkkb ----
+ * The reader keylayout.c builds on kconfig's, and keeps its rules: every
+ * refusal is checked for where it points and for leaving the caller's
+ * table and title alone. */
+static int kl_refused(const char *doc, uint32_t want_at) {
+    static struct keymap_layout l;
+    char title[KEYLAYOUT_TITLE];
+    l.ch[0][KC_A] = 0x2603;                    /* sentinels: must survive */
+    title[0] = '#';
+    uint32_t at = 0xFFFFFFFFu;
+    const char *why = 0;
+    if (keylayout_parse(doc, kc_len(doc), &l, title, &at, &why) == 0) return 0;
+    int ok = l.ch[0][KC_A] == 0x2603 && title[0] == '#' && at == want_at && why && why[0];
+    if (!ok) klog_u32("KTEST", SEV_ERR, "layout refusal pointed at byte ", at, LOG_COLOR_VALUE, "");
+    if (!ok) klog_child(doc);
+    return ok;
+}
+
+static int test_keylayout_parse(void) {
+    static struct keymap_layout l;
+    char title[KEYLAYOUT_TITLE];
+    uint32_t at;
+    const char *why;
+    const char *good = "name = \"Test \\\"QWERTZ\\\"\"\n"
+                       "keys = [\n  [0x1C, \"z\", \"Z\"], [0x1D, \"y\", \"Y\"],\n"
+                       "  [0x33, \"\xC3\xB6\", \"\xC3\x96\"],   // \xC3\xB6\n"
+                       "  [0x35, \"^\", \"\"],\n  [0x64, \"<\", \">\"],\n]\n";
+    if (keylayout_parse(good, kc_len(good), &l, title, &at, &why) != 0) return 0;
+    if (l.ch[0][KC_Y] != 'z' || l.ch[1][KC_Y] != 'Z' || l.ch[0][KC_Z] != 'y') return 0;
+    if (l.ch[0][0x33] != 0xF6 || l.ch[1][0x33] != 0xD6) return 0;
+    if (l.ch[0][0x35] != '^' || l.ch[1][0x35] != 0 || l.ch[0][0x64] != '<') return 0;
+    if (l.ch[0][KC_A] != 0 || l.ch[1][KC_A] != 0) return 0;      /* left out: nothing */
+    /* Caps Lock: the letters and their capitals only */
+    uint32_t caps = (1u << (KC_Y & 31)) | (1u << (KC_Z & 31));
+    if (l.caps[0] != caps || l.caps[1] != (1u << (0x33 & 31)) || l.caps[2] != 0 || l.caps[3] != 0) return 0;
+    const char *t = "Test \"QWERTZ\"";
+    for (uint32_t i = 0; i <= kc_len(t); i++) if (title[i] != t[i]) return 0;
+
+    return kl_refused("name = \"x\"\n", 0)                                  /* no keys */
+        && kl_refused("keys = []\n", 0)                                     /* no name */
+        && kl_refused("name = \"x\"\nkeys = []\nkey = []\n", 21)            /* unknown key */
+        && kl_refused("name = x\nkeys = []\n", 7)                           /* a symbol */
+        && kl_refused("name = \"\"\nkeys = []\n", 7)
+        && kl_refused("name = \"123456789012345678901234567890123456789012345678\"\nkeys = []\n", 7)
+        && kl_refused("name = \"x\"\nkeys = {}\n", 18)                      /* not a list */
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\"]]\n", 19)            /* two items */
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"A\", \"\"]]\n", 19)
+        && kl_refused("name = \"x\"\nkeys = [4]\n", 19)
+        && kl_refused("name = \"x\"\nkeys = [[\"4\", \"a\", \"A\"]]\n", 20)  /* usage a string */
+        && kl_refused("name = \"x\"\nkeys = [[0x28, \"a\", \"A\"]]\n", 20)  /* Enter is fixed */
+        && kl_refused("name = \"x\"\nkeys = [[0x2C, \"a\", \"A\"]]\n", 20)  /* Space */
+        && kl_refused("name = \"x\"\nkeys = [[0x3A, \"a\", \"A\"]]\n", 20)  /* F1 */
+        && kl_refused("name = \"x\"\nkeys = [[0x65, \"a\", \"A\"]]\n", 20)  /* past the table */
+        && kl_refused("name = \"x\"\nkeys = [[3, \"a\", \"A\"]]\n", 20)
+        && kl_refused("name = \"x\"\nkeys = [[-4, \"a\", \"A\"]]\n", 20)
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"A\"],\n [4, \"b\", \"B\"]]\n", 36)   /* twice */
+        && kl_refused("name = \"x\"\nkeys = [[4, \"ab\", \"A\"]]\n", 23)    /* two characters */
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"\\t\"]]\n", 28)  /* a control character */
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\", \"\x7F\"]]\n", 28)
+        && kl_refused("name = \"x\"\nkeys = [[4, \"\xC3\", \"A\"]]\n", 23)  /* cut short */
+        && kl_refused("name = \"x\"\nkeys = [[4, a, \"A\"]]\n", 23)         /* a symbol */
+        && kl_refused("name = \"x\"\nkeys = [[4, \"a\" \"A\"]]\n", 27)      /* no separator */
+        && kl_refused("name = \"x\"\nname = \"y\"\nkeys = []\n", 11);       /* given twice */
+}
+
+/* The US layout the disk carries is the one the host tests type with
+   (test_ps2kbd.c's us_lo, us_up), and it is the one the boot put in force. */
+static int test_keylayout_us(void) {
+    static const char lo[] =
+        "abcdefghijklmnopqrstuvwxyz1234567890     -=[]\\ ;'`,./"
+        "                           /*-+ 1234567890.\\";
+    static const char up[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()     _+{}| :\"~<>?"
+        "                           /*-+ 1234567890.|";
+    static char text[KEYLAYOUT_CAP];
+    static struct keymap_layout l;
+    char title[KEYLAYOUT_TITLE];
+    uint32_t at;
+    const char *why;
+    int n = cxfs_read_path(KEYLAYOUT_DIR KEYLAYOUT_BOOT KEYLAYOUT_EXT, text, sizeof text);
+    if (n <= 0) return 0;
+    if (keylayout_parse(text, (uint32_t)n, &l, title, &at, &why) != 0) return 0;
+    for (uint32_t u = 0; u < KEYMAP_USAGES; u++) {
+        uint32_t i = u - KC_A;
+        uint32_t want0 = 0, want1 = 0;
+        if (u >= KC_A && i < sizeof lo - 1 && lo[i] != ' ') { want0 = (unsigned char)lo[i]; want1 = (unsigned char)up[i]; }
+        if (l.ch[0][u] != want0 || l.ch[1][u] != want1) {
+            klog_u32("KTEST", SEV_ERR, "us.xkkb differs at usage ", u, LOG_COLOR_VALUE, "");
+            return 0;
+        }
+        int caps = (l.caps[u >> 5] >> (u & 31)) & 1;
+        if (caps != (u >= KC_A && u <= KC_Z)) return 0;
+    }
+    char now[KEYBOARD_LAYOUT_NAME];
+    keyboard_layout_name(now);
+    return now[0] == 'u' && now[1] == 's' && now[2] == 0;
+}
 /* ---- the thread limit, and the stack size, are live settings ---- */
 static void kc_exit_thread(void) { }
 
@@ -4143,6 +4242,8 @@ void ktest_run(void) {
     KT("double fault on its own stack",     ktest_arch_double_fault_stack());
     KT("thread 0 on a guarded stack",       test_main_stack());
     KT("kernel config (X Data, linked X)",  test_kconfig());
+    KT("keyboard layouts: read whole, or refused where", test_keylayout_parse());
+    KT("keyboard layouts: us.xkkb is the US layout, in force", test_keylayout_us());
     KT("the self-tests' errors are logged as expected", test_log_expected());
     KT("thread limit + stack size",         test_thread_limit());
     KT("thread and pid tables grow past 64", test_thread_table_grows());
@@ -4208,6 +4309,7 @@ void ktest_run(void) {
     KT("processes: each its own, to read and nothing more", usermode_process_self_test());
     KT("system: what it is, to anyone", usermode_system_query_test());
     KT("display: the mode at the next boot, stored and kept", usermode_boot_mode_test());
+    KT("keyboard: the layout in force, set by the platform", usermode_keyboard_layout_test());
     KT("procman: the program against the kernel's count", ktest_procman_program());
     KT("ipc: queued calls, reply tokens, badges", usermode_ipc_test());
     KT("ipc: handles in messages", usermode_ipc_handles_test());

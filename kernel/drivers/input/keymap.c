@@ -9,48 +9,40 @@
 #include "keyboard.h"   /* KEY_* */
 #include "cxk_abi.h"    /* KC_*, KEYMOD_*, KEYEV_* */
 
-/* ---- US QWERTY, by usage: unshifted and shifted. 0 = no character. ---- */
-#define MAP_N 0x65
-static const char us_lower[MAP_N] = {
-    /* 0x00 */ 0, 0, 0, 0,
-    /* 0x04 */ 'a','b','c','d','e','f','g','h','i','j','k','l','m',
-               'n','o','p','q','r','s','t','u','v','w','x','y','z',
-    /* 0x1E */ '1','2','3','4','5','6','7','8','9','0',
-    /* 0x28 */ '\n', 0x1B, '\b', '\t', ' ',
-    /* 0x2D */ '-','=','[',']','\\',
-    /* 0x32 */ 0,           /* non-US # */
-    /* 0x33 */ ';','\'','`',',','.','/',
-    /* 0x39 */ 0,           /* caps lock */
-    /* 0x3A */ 0,0,0,0,0,0,0,0,0,0,0,0,   /* F1-F12 */
-    /* 0x46 */ 0,0,0,       /* print screen, scroll lock, pause */
-    /* 0x49 */ 0,0,0,0,0,0,0,0,0,0,       /* insert .. up */
-    /* 0x53 */ 0,           /* num lock */
-    /* 0x54 */ '/','*','-','+','\n',
-    /* 0x59 */ '1','2','3','4','5','6','7','8','9','0','.',
-    /* 0x64 */ '\\',        /* non-US backslash */
-};
+#define KP_ENTER 0x58
+#define KP_1     0x59
+#define KP_0     0x62
 
-static const char us_upper[MAP_N] = {
-    /* 0x00 */ 0, 0, 0, 0,
-    /* 0x04 */ 'A','B','C','D','E','F','G','H','I','J','K','L','M',
-               'N','O','P','Q','R','S','T','U','V','W','X','Y','Z',
-    /* 0x1E */ '!','@','#','$','%','^','&','*','(',')',
-    /* 0x28 */ '\n', 0x1B, '\b', '\t', ' ',
-    /* 0x2D */ '_','+','{','}','|',
-    /* 0x32 */ 0,
-    /* 0x33 */ ':','"','~','<','>','?',
-    /* 0x39 */ 0,
-    /* 0x3A */ 0,0,0,0,0,0,0,0,0,0,0,0,
-    /* 0x46 */ 0,0,0,
-    /* 0x49 */ 0,0,0,0,0,0,0,0,0,0,
-    /* 0x53 */ 0,
-    /* 0x54 */ '/','*','-','+','\n',
-    /* 0x59 */ '1','2','3','4','5','6','7','8','9','0','.',
-    /* 0x64 */ '|',
-};
+/* The keys that type the same on every keyboard, whatever the layout. */
+static uint32_t fixed_char(uint32_t u) {
+    switch (u) {
+        case KC_ENTER: case KP_ENTER: return '\n';
+        case KC_ESC:       return 0x1B;
+        case KC_BACKSPACE: return '\b';
+        case KC_TAB:       return '\t';
+        case KC_SPACE:     return ' ';
+        default:           return 0;
+    }
+}
 
-#define KP_1   0x59
-#define KP_0   0x62
+int keymap_layout_key(uint32_t u) {
+    if (u < KC_A || u >= KEYMAP_USAGES) return 0;
+    if (fixed_char(u)) return 0;
+    if (u >= KC_CAPS && u <= KC_NUMLOCK) return 0;   /* Caps Lock .. Num Lock */
+    return 1;
+}
+
+int keymap_layout_char(uint32_t c) {
+    if (c < 0x20 || (c >= 0x7F && c < 0xA0)) return 0;
+    if (c >= 0xD800 && c <= 0xDFFF) return 0;        /* surrogates */
+    return c <= 0x10FFFF;
+}
+
+int keymap_caps_pair(uint32_t lo, uint32_t up) {
+    if (lo >= 'a' && lo <= 'z') return up == lo - 0x20;
+    if (lo >= 0xE0 && lo <= 0xFE && lo != 0xF7) return up == lo - 0x20;
+    return 0;
+}
 
 static int is_letter(uint32_t u) { return u >= KC_A && u <= KC_Z; }
 
@@ -92,8 +84,13 @@ static unsigned legacy_nav(uint32_t code, uint32_t held) {
     }
 }
 
+static int caps_key(const struct keymap_layout *l, uint32_t u) {
+    return (l->caps[u >> 5] >> (u & 31)) & 1;
+}
+
 /* What a press of usage gives with these modifiers and locks. */
-static void compose(uint32_t usage, uint32_t held, uint32_t locks, struct key_out *o) {
+static void compose(const struct keymap_layout *l, uint32_t usage, uint32_t held,
+                    uint32_t locks, struct key_out *o) {
     uint32_t code = usage;
     if ((locks & KEYMOD_NUM) == 0 && usage >= KP_1 && usage <= KC_KP_PERIOD) {
         uint32_t nav = keypad_nav(usage);
@@ -107,17 +104,24 @@ static void compose(uint32_t usage, uint32_t held, uint32_t locks, struct key_ou
     if (mod_bit(usage) || usage == KC_CAPS || usage == KC_NUMLOCK) return;
     unsigned nav = legacy_nav(code, held);
     if (nav) { o->legacy = nav; return; }
-    if (code >= MAP_N) return;
-    int shift = (held & KEYMOD_SHIFT) != 0;
-    char c = shift ? us_upper[code] : us_lower[code];
-    if (!c) return;
-    /* Caps Lock turns letters over and nothing else */
-    if (is_letter(code) && (locks & KEYMOD_CAPS)) c = shift ? us_lower[code] : us_upper[code];
-    if ((unsigned char)c >= 0x20 && (unsigned char)c < 0x7F) o->ch = (unsigned char)c;
-    o->legacy = (unsigned char)c;
+    uint32_t c = fixed_char(code);
+    if (!c && l && keymap_layout_key(code)) {
+        int level = (held & KEYMOD_SHIFT) != 0;
+        /* Caps Lock turns letters over and nothing else */
+        if ((locks & KEYMOD_CAPS) && caps_key(l, code)) level ^= 1;
+        c = l->ch[level][code];
+    }
+    if (keymap_layout_char(c)) o->ch = c;
+    if (c < 0x80) o->legacy = c;
     /* Ctrl+letter is the control code in the old buffer, as it always was
-       from both drivers (Ctrl+C is 3); the event keeps the letter */
-    if ((held & KEYMOD_CTRL) && is_letter(code)) o->legacy = code - KC_A + 1;
+       from both drivers (Ctrl+C is 3): the letter typed, or on a layout
+       whose letter keys type no Latin letter (or with none), the key's
+       place; the event keeps the character */
+    if (held & KEYMOD_CTRL) {
+        uint32_t a = c | 0x20;
+        if (a >= 'a' && a <= 'z') o->legacy = a - 'a' + 1;
+        else if (is_letter(code)) o->legacy = code - KC_A + 1;
+    }
 }
 
 void keymap_init(struct keymap_state *s) {
@@ -134,7 +138,8 @@ static uint32_t held_of(const struct keymap_state *s) {
 
 uint32_t keymap_mods(const struct keymap_state *s) { return held_of(s) | s->locks; }
 
-int keymap_feed(struct keymap_state *s, uint32_t usage, int down, struct key_out *out) {
+int keymap_feed(struct keymap_state *s, const struct keymap_layout *l,
+                uint32_t usage, int down, struct key_out *out) {
     if (usage > 0xFF || usage < KC_A) return 0;
     uint32_t bit = 1u << (usage & 31);
     uint32_t *w = &s->down[usage >> 5];
@@ -142,7 +147,7 @@ int keymap_feed(struct keymap_state *s, uint32_t usage, int down, struct key_out
     if (!down) {
         if (!was) return 0;          /* nothing held to let go of */
         *w &= ~bit;
-        compose(usage, held_of(s), s->locks, out);
+        compose(l, usage, held_of(s), s->locks, out);
         out->mods |= KEYEV_RELEASE;
         out->ch = 0;
         out->legacy = 0;
@@ -153,7 +158,7 @@ int keymap_feed(struct keymap_state *s, uint32_t usage, int down, struct key_out
     if (!was && usage == KC_CAPS) s->locks ^= KEYMOD_CAPS;
     if (!was && usage == KC_NUMLOCK) s->locks ^= KEYMOD_NUM;
     uint32_t held = held_of(s);
-    compose(usage, held, s->locks, out);
+    compose(l, usage, held, s->locks, out);
     if ((usage == KC_DELETE || usage == KC_KP_PERIOD)
         && (held & (KEYMOD_CTRL | KEYMOD_ALT)) == (KEYMOD_CTRL | KEYMOD_ALT)) {
         /* the combination, once a press however long it is held */
@@ -165,16 +170,19 @@ int keymap_feed(struct keymap_state *s, uint32_t usage, int down, struct key_out
     return 1;
 }
 
-void keymap_compose(uint32_t usage, uint32_t mods, struct key_out *out) {
-    compose(usage, mods & KEYMOD_HELD, KEYMOD_NUM, out);
+void keymap_compose(const struct keymap_layout *l, uint32_t usage, uint32_t mods,
+                    struct key_out *out) {
+    compose(l, usage, mods & KEYMOD_HELD, KEYMOD_NUM, out);
 }
 
-int keymap_from_legacy(unsigned c, uint32_t *usage, uint32_t *mods) {
+int keymap_from_legacy(const struct keymap_layout *l, unsigned c,
+                       uint32_t *usage, uint32_t *mods) {
     *mods = 0;
     switch (c) {
         case '\b': *usage = KC_BACKSPACE; return 1;
         case '\t': *usage = KC_TAB; return 1;
         case '\n': *usage = KC_ENTER; return 1;
+        case ' ':  *usage = KC_SPACE; return 1;
         case 0x1B: *usage = KC_ESC; return 1;
         case KEY_UP:    *usage = KC_UP; return 1;
         case KEY_DOWN:  *usage = KC_DOWN; return 1;
@@ -188,11 +196,43 @@ int keymap_from_legacy(unsigned c, uint32_t *usage, uint32_t *mods) {
         case KEY_SHIFT_DN: *usage = KC_DOWN; *mods = KEYMOD_SHIFT; return 1;
         default: break;
     }
-    if (c >= 1 && c <= 26) { *usage = KC_A + c - 1; *mods = KEYMOD_CTRL; return 1; }
+    if (c >= 1 && c <= 26) {
+        /* the key that types the letter, with Ctrl: by its place if none does */
+        *usage = KC_A + c - 1;
+        *mods = KEYMOD_CTRL;
+        if (!l) return 1;
+        for (uint32_t u = KC_A; u < KEYMAP_USAGES; u++)
+            if (keymap_layout_key(u) && l->ch[0][u] == 'a' + c - 1) { *usage = u; break; }
+        return 1;
+    }
+    if (!l) return 0;
     /* the main block before the keypad, so '1' is the 1 key */
-    for (uint32_t u = KC_A; u < MAP_N; u++) {
-        if ((unsigned char)us_lower[u] == c) { *usage = u; return 1; }
-        if ((unsigned char)us_upper[u] == c) { *usage = u; *mods = KEYMOD_SHIFT; return 1; }
+    for (uint32_t u = KC_A; u < KEYMAP_USAGES; u++) {
+        if (!keymap_layout_key(u)) continue;
+        if (l->ch[0][u] == c) { *usage = u; return 1; }
+        if (l->ch[1][u] == c) { *usage = u; *mods = KEYMOD_SHIFT; return 1; }
     }
     return 0;
+}
+
+int keymap_utf8_one(const char *s, uint32_t n, uint32_t *cp) {
+    const unsigned char *u = (const unsigned char *)s;
+    if (n == 0) return 0;
+    uint32_t c, need;
+    if (u[0] < 0x80)              { c = u[0];        need = 0; }
+    else if ((u[0] & 0xE0) == 0xC0) { c = u[0] & 0x1F; need = 1; }
+    else if ((u[0] & 0xF0) == 0xE0) { c = u[0] & 0x0F; need = 2; }
+    else if ((u[0] & 0xF8) == 0xF0) { c = u[0] & 0x07; need = 3; }
+    else return 0;
+    if (n != need + 1) return 0;               /* one character, whole */
+    for (uint32_t i = 1; i <= need; i++) {
+        if ((u[i] & 0xC0) != 0x80) return 0;
+        c = (c << 6) | (u[i] & 0x3F);
+    }
+    /* the shortest form only, so one character has one spelling */
+    static const uint32_t least[4] = { 0, 0x80, 0x800, 0x10000 };
+    if (c < least[need]) return 0;
+    if (c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) return 0;
+    *cp = c;
+    return 1;
 }

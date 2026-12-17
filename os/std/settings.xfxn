@@ -348,8 +348,11 @@ fn settings_ui_save(name: *u8, u: *settings_ui) -> i32 {
 // in steps of 50; `repeat_rate`, how many times a second it does then, 2
 // to 40; `pointer_speed`, a percentage of the mouse's own movement, 50 to
 // 200 in steps of 25; `buttons`, "right" or "left", the hand the buttons
-// are for (left: the right button is the primary). The display server reads
-// it when it starts, repeats keys and moves its pointer so
+// are for (left: the right button is the primary); `layout` (2.8c5d3b),
+// the keyboard layout, a file of /System/Keyboard by its name ("us": its
+// .xkkb), 1 to 15 of a-z, 0-9 and '-' (the kernel's rule,
+// SYS_KEYBOARD_LAYOUT). The display server reads it when it starts,
+// repeats keys, moves its pointer and asks the kernel for the layout so
 // (std/dserver.xfxn), and writes it when Settings' Keyboard and Pointer
 // pages change it.
 
@@ -360,16 +363,32 @@ struct settings_input {
     flags: u32,         // SETTINGS_IN_*
     delay: u32,         // ms before a held key repeats
     rate: u32,          // repeats a second
-    speed: u32          // the pointer's speed in quarters, 2-8 (4: as the mouse moves)
+    speed: u32,         // the pointer's speed in quarters, 2-8 (4: as the mouse moves)
+    layout: [16]u8      // the keyboard layout's name, NUL-terminated (KBLAYOUT_NAME)
 }
 
 // The defaults: keys repeat after 500 ms, 25 times a second; the pointer as
-// the mouse moves it, for the right hand.
+// the mouse moves it, for the right hand; the US layout.
 fn settings_input_default(v: *settings_input) -> void {
     v.flags = SETTINGS_IN_REPEAT;
     v.delay = 500;
     v.rate = 25;
     v.speed = 4;
+    strcopy(&v.layout[0], "us", 16);
+}
+
+// 1 if name is one a layout may have: 1 to 15 of a-z, 0-9 and '-', as the
+// kernel takes it (keylayout_name_ok).
+fn settings_layout_ok(name: *u8) -> u32 {
+    let i: u32 = 0;
+    while (name[i] != 0) {
+        if (i >= 15) { return 0; }
+        let c: u8 = name[i];
+        if (!((c >= 97 && c <= 122) || (c >= 48 && c <= 57) || c == 45)) { return 0; }
+        i += 1;
+    }
+    if (i == 0) { return 0; }
+    return 1;
 }
 
 // 1 if v is one the store takes.
@@ -378,7 +397,7 @@ fn settings_input_ok(v: *settings_input) -> u32 {
     if (v.delay < 200 || v.delay > 1000 || v.delay % 50 != 0) { return 0; }
     if (v.rate < 2 || v.rate > 40) { return 0; }
     if (v.speed < 2 || v.speed > 8) { return 0; }
-    return 1;
+    return settings_layout_ok(&v.layout[0]);
 }
 
 // s as a number if it is all digits, one to four of them; else 0.
@@ -425,6 +444,9 @@ fn settings_input_read(name: *u8, v: *settings_input) -> void {
         let p: u32 = settings_in_num(&s[0]);
         if (p >= 50 && p <= 200 && p % 25 == 0) { t.speed = p / 25; }
     }
+    if (settings_get_str(&text[0], n as u32, "layout", &s[0], sizeof s) == 1) {
+        if (settings_layout_ok(&s[0]) == 1) { strcopy(&v.layout[0], &s[0], 16); }
+    }
     v.flags = t.flags; v.delay = t.delay; v.rate = t.rate; v.speed = t.speed;
 }
 
@@ -451,6 +473,8 @@ fn settings_input_save(name: *u8, v: *settings_input) -> i32 {
     n = settings_cat(&body[0], sizeof body, n, "\"\nbuttons = \"");
     if ((v.flags & SETTINGS_IN_LEFT) != 0) { n = settings_cat(&body[0], sizeof body, n, "left"); }
     else { n = settings_cat(&body[0], sizeof body, n, "right"); }
+    n = settings_cat(&body[0], sizeof body, n, "\"\nlayout = \"");
+    n = settings_cat(&body[0], sizeof body, n, &v.layout[0]);
     n = settings_cat(&body[0], sizeof body, n, "\"");
     return settings_store("/Shared/Config", name, "xuco", &body[0]);
 }

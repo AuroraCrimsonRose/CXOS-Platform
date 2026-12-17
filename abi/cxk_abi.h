@@ -15,7 +15,7 @@
  * hash it was built against and the loader refuses one that differs, so a
  * program never runs against numbers or layouts it was not compiled for.
  */
-#define CXK_ABI_HASH { 0xac, 0x97, 0xeb, 0x81, 0x60, 0x16, 0x20, 0xca, 0x91, 0x8e, 0x86, 0xce, 0xf4, 0x52, 0x14, 0xde, 0x56, 0xc5, 0xab, 0x62, 0x14, 0x1c, 0x7a, 0x43, 0x63, 0x1c, 0x10, 0xac, 0xbf, 0x3d, 0x42, 0x23 }
+#define CXK_ABI_HASH { 0xe8, 0x71, 0x25, 0xe7, 0xdf, 0x50, 0x41, 0x84, 0x44, 0x34, 0xed, 0x3d, 0xa3, 0x7b, 0xfb, 0x66, 0xaa, 0x7d, 0xb6, 0xa5, 0x1c, 0xc2, 0x18, 0x08, 0xc0, 0xcf, 0x0b, 0x52, 0x43, 0x68, 0xde, 0xa4 }
 
 /*
  * CXK ABI v1 - the PUBLIC contract shared by the kernel, the .xoex executive,
@@ -44,7 +44,7 @@
  * line; bump both, and the DevKit's stamp, in the one commit that changes the
  * contract.
  */
-#define CXK_ABI_VERSION          45
+#define CXK_ABI_VERSION          46
 
 /*
  * ---- syscall numbers ----
@@ -748,6 +748,20 @@
 #define SYS_BOOT_MODE            0x99
 
 /*
+ * ebx = op (KBLAYOUT_*), ecx = name -> 0. The keyboard layout in force
+ * (2.8c5d3b): which character each key types, from a file in
+ * /System/Keyboard that the kernel checks whole. KBLAYOUT_QUERY writes the
+ * name in force to name, KBLAYOUT_NAME bytes NUL-padded (all zeros for
+ * none), for anyone. KBLAYOUT_SET reads a name (1 to KBLAYOUT_NAME - 1 of
+ * a-z, 0-9 and '-') and puts /System/Keyboard/<name>.xkkb in force between
+ * two keys: E_INVALID_ARGS for a name not so spelt or a file refused (the
+ * kernel's log says where and why), E_NOT_FOUND for no such file, the
+ * layout in force unchanged by either. SET is for platform-signed programs
+ * (E_ACCESS_DENIED).
+ */
+#define SYS_KEYBOARD_LAYOUT      0x9A
+
+/*
  * files 0xA0-0xBF (privileged: GRANT_DISK). 32 numbers: the 18 calls did not
  * fit 0x60-0x6F, now the queues'. Paths, offsets and handles: see "files" below.
  * flags = FOPEN_*, one of FOPEN_READ / FOPEN_WRITE required -> a handle
@@ -1439,6 +1453,11 @@ struct boot_mode_info {
     uint16_t mode_width[BOOT_MODES_MAX];        /* in the firmware's order */
     uint16_t mode_height[BOOT_MODES_MAX];
 };
+
+/* ---- the keyboard layout in force (SYS_KEYBOARD_LAYOUT) ---- */
+#define KBLAYOUT_QUERY           0
+#define KBLAYOUT_SET             1
+#define KBLAYOUT_NAME            16             /* a name's bytes with its NUL */
 
 /* ---- the processes there are (SYS_PROCESS_QUERY; GRANT_INSPECT) ---- */
 #define PROC_NAME_MAX            32

@@ -10,6 +10,7 @@
 #include "vmregion.h"
 #include "proc.h"
 #include "cxfs.h"
+#include "disk.h"             /* storage_lock: the X Data reader's */
 #include "logging.h"
 #include "color.h"
 #include "format.h"
@@ -47,8 +48,8 @@ static int setting(const char *s, struct xd_val *v, uint32_t lo, uint32_t hi,
     return 0;
 }
 
-int kconfig_parse(const char *s, uint32_t len, struct kconfig *out,
-                  uint32_t *err_at, const char **why) {
+static int parse(const char *s, uint32_t len, struct kconfig *out,
+                 uint32_t *err_at, const char **why) {
     int32_t rc = xd_check(s, len);
     if (rc != XD_OK) { *err_at = xd_err_at; *why = xd_strerror(rc); return rc; }
 
@@ -94,6 +95,16 @@ int kconfig_parse(const char *s, uint32_t len, struct kconfig *out,
 
     *out = c;
     return 0;
+}
+
+/* The X Data reader keeps its place in globals (xdata.h): one reader at a
+   time, under the storage lock, as keylayout.c's. */
+int kconfig_parse(const char *s, uint32_t len, struct kconfig *out,
+                  uint32_t *err_at, const char **why) {
+    storage_lock();
+    int rc = parse(s, len, out, err_at, why);
+    storage_unlock();
+    return rc;
 }
 
 /* "line N: why" for the log */

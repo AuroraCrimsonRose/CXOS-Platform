@@ -946,6 +946,18 @@ operations leave it.
   stores it, holds no grant that fits (the display server's appearance
   calls are gated the same way, `DS_OP_APPEARANCE`). The trial is
   `system/CX_DISPLAY.md` §8.
+- **The keyboard layout in force** (`CXK_ABI_VERSION` 46, step 2.8c5d3b):
+  `SYS_KEYBOARD_LAYOUT` (0x9A). `KBLAYOUT_QUERY` gives the name in force,
+  for anyone; `KBLAYOUT_SET` names a file in `/System/Keyboard`, which the
+  kernel reads and checks whole before it replaces the layout between two
+  keys (`drivers/input/keylayout.c`), for **platform-signed** programs
+  only, as `SYS_BOOT_MODE`'s stores are: which character every key types
+  is everybody's input. The display server sets the one the user chose
+  (`input.xuco`'s `layout`). A name, not a table, crosses the call, so the
+  kernel reads only its own system volume: Serenity's `sys$setkeymap`
+  takes the whole map from user space and checks it there
+  (`Kernel/Syscalls/keymap.cpp`); here the file the kernel reads is the
+  check's only input.
 - **The Phase 2 review's two mediums** (`CXK_ABI_VERSION` 40, review
   2026-11-11): no layout changes, two meanings. `SYS_INPUT_OPEN` needs
   `GRANT_FRAMEBUFFER` beside `GRANT_INPUT`. Every foreground `run` program

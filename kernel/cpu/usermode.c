@@ -49,6 +49,7 @@
 
 #include "ipc.h"
 #include "keyboard.h"
+#include "keylayout.h"        /* SYS_KEYBOARD_LAYOUT's test (2.8c5d3b) */
 #include "inputdev.h"
 #include "mouse.h"
 #include "power.h"
@@ -8025,6 +8026,95 @@ done:
     }
     mine->trust = trust0;
     if (!ok) klog_u32("KTEST", SEV_ERR, "boot mode test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    dh_end(&e);
+    return ok;
+}
+
+/* SYS_KEYBOARD_LAYOUT (2.8c5d3b): anyone asks the name in force; only a
+   platform-signed caller sets one, only by a name that is a file under
+   /System/Keyboard, and a refused or missing one changes nothing. Ends
+   with us in force, as the boot left it. 1 = pass. */
+static int kl_put(uintptr_t at, const char *s) {
+    char *d = (char *)ktest_umem(at);
+    uint32_t i = 0;
+    for (; s[i]; i++) d[i] = s[i];
+    d[i] = 0;
+    return 1;
+}
+
+static int kl_now_is(const char *want) {
+    char now[KBLAYOUT_NAME];
+    keyboard_layout_name(now);
+    uint32_t i = 0;
+    for (; want[i]; i++) if (now[i] != want[i]) return 0;
+    for (; i < KBLAYOUT_NAME; i++) if (now[i]) return 0;
+    return 1;
+}
+
+int usermode_keyboard_layout_test(void) {
+    struct dh_env e;
+    if (!dh_begin(&e)) return 0;
+    struct proc *mine = thread_proc(e.me);
+    uint32_t trust0 = mine->trust;
+    char *q = (char *)ktest_umem(PT_INFO);
+    int step = 0, ok = 0;
+    int bad = -1;
+
+    /* 1: with no grant and no signer, the name in force, NUL-padded */
+    thread_set_caps(e.me, 0);
+    mine->trust = PROC_TRUST_UNSIGNED;
+    for (uint32_t i = 0; i < KBLAYOUT_NAME; i++) q[i] = (char)0xA5;
+    step = 1; if (syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_QUERY, PT_INFO, 0, 0, 0) != E_OK
+                  || q[0] != 'u' || q[1] != 's' || q[2] != 0 || q[KBLAYOUT_NAME - 1] != 0) goto done;
+    /* 2: setting is the platform's alone */
+    kl_put(PT_INFO, "us");
+    step = 2; if (syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_SET, PT_INFO, 0, 0, 0) != E_ACCESS_DENIED) goto done;
+    mine->trust = PROC_TRUST_PLATFORM;
+    /* 3: a name that could leave the directory, or is not one, is refused */
+    const char *names[] = { "", "US", "../Config/kernel", "us.xkkb", "a/b", "u s",
+                            "0123456789abcdef" /* 16: no room for its NUL */ };
+    step = 3;
+    for (unsigned i = 0; i < sizeof names / sizeof names[0]; i++) {
+        kl_put(PT_INFO, names[i]);
+        if (syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_SET, PT_INFO, 0, 0, 0) != E_INVALID_ARGS) goto done;
+    }
+    /* 4: one that is a name but no file */
+    kl_put(PT_INFO, "kt-none");
+    step = 4; if (syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_SET, PT_INFO, 0, 0, 0) != E_NOT_FOUND
+                  || !kl_now_is("us")) goto done;
+    /* 5: bad addresses */
+    step = 5; if (syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_QUERY, (uintptr_t)&ok, 0, 0, 0) != E_BAD_ADDRESS
+                  || syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_SET, (uintptr_t)&ok, 0, 0, 0) != E_BAD_ADDRESS
+                  || syscall_dispatch(SYS_KEYBOARD_LAYOUT, 2, PT_INFO, 0, 0, 0) != E_INVALID_ARGS) goto done;
+#if CXK_ALLOW_DISK_WRITE
+    /* 6: a file there that is refused changes nothing; one that is taken is
+       in force, and the keys type by it */
+    int dir = cxfs_resolve("/System/Keyboard", 0);
+    step = 6; if (dir < 0) goto done;
+    bad = cxfs_create_entry((uint32_t)dir, "kt-bad.xkkb", CXFS_TYPE_FILE);
+    static const char refused[] = "name = \"kt\"\nkeys = [[0x28, \"a\", \"A\"]]\n";
+    if (bad < 0 || cxfs_write_file((uint32_t)bad, refused, sizeof refused - 1) != 0) goto done;
+    kl_put(PT_INFO, "kt-bad");
+    if (syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_SET, PT_INFO, 0, 0, 0) != E_INVALID_ARGS
+        || !kl_now_is("us")) goto done;
+    static const char taken[] = "name = \"kt\"\nkeys = [[0x04, \"q\", \"Q\"]]\n";
+    step = 7; if (cxfs_write_file((uint32_t)bad, taken, sizeof taken - 1) != 0
+                  || syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_SET, PT_INFO, 0, 0, 0) != E_OK
+                  || !kl_now_is("kt-bad")) goto done;
+#endif
+    /* 8: us again */
+    kl_put(PT_INFO, "us");
+    step = 8; if (syscall_dispatch(SYS_KEYBOARD_LAYOUT, KBLAYOUT_SET, PT_INFO, 0, 0, 0) != E_OK
+                  || !kl_now_is("us")) goto done;
+    ok = 1;
+
+done:
+    if (!kl_now_is("us")) {
+        if (keylayout_load(KEYLAYOUT_BOOT) != E_OK) ok = 0;
+    }
+    if (bad >= 0) cxfs_delete_entry((uint32_t)bad);
+    mine->trust = trust0;
+    if (!ok) klog_u32("KTEST", SEV_ERR, "keyboard layout test failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
     dh_end(&e);
     return ok;
 }

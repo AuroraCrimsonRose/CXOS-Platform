@@ -14,10 +14,41 @@
 
 #include <string.h>
 
+/* The US layout as /System/Keyboard/us.xkkb gives it, for these tests: the
+   kernel has none of its own (2.8c5d3b), and the host cannot read X Data,
+   so the boot's self-tests hold the file to what it gives
+   (keylayout_us_test). By usage from 0x04, a space for nothing. */
+static const char us_lo[] =
+    "abcdefghijklmnopqrstuvwxyz1234567890     -=[]\\ ;'`,./"
+    "                           /*-+ 1234567890.\\";
+static const char us_up[] =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ!@#$%^&*()     _+{}| :\"~<>?"
+    "                           /*-+ 1234567890.|";
+
+static void layout_from(struct keymap_layout *l, const char *lo, const char *up) {
+    memset(l, 0, sizeof *l);
+    for (uint32_t i = 0; lo[i]; i++) {
+        uint32_t u = KC_A + i;
+        if (lo[i] == ' ' || !keymap_layout_key(u)) continue;
+        l->ch[0][u] = (unsigned char)lo[i];
+        l->ch[1][u] = (unsigned char)up[i];
+        if (keymap_caps_pair(l->ch[0][u], l->ch[1][u])) l->caps[u >> 5] |= 1u << (u & 31);
+    }
+}
+
+static const struct keymap_layout *us(void) {
+    static struct keymap_layout l;
+    static int made;
+    if (!made) { layout_from(&l, us_lo, us_up); made = 1; }
+    return &l;
+}
+
 struct kb {
     struct ps2kbd_state p;
     struct keymap_state m;
     int ready;
+    const struct keymap_layout *l;   /* 0: US */
+    int none;                        /* 1: no layout at all */
     struct key_out ev[32];   /* the events of the last run */
     int nev;
 };
@@ -35,7 +66,7 @@ static const unsigned *run(struct kb *s, const uint8_t *sc, int n) {
         int down;
         if (!ps2kbd_decode(&s->p, sc[i], &u, &down)) continue;
         struct key_out o;
-        int ev = keymap_feed(&s->m, u, down, &o);
+        int ev = keymap_feed(&s->m, s->none ? 0 : s->l ? s->l : us(), u, down, &o);
         if (o.attention && k < 31) out[k++] = KEY_ATTENTION;
         if (ev && s->nev < 32) s->ev[s->nev++] = o;
         if (ev && o.legacy && !(o.mods & KEYEV_RELEASE) && k < 31) out[k++] = o.legacy;
@@ -216,17 +247,123 @@ KH_TEST(keymap_every_old_key_has_a_press_that_types_it) {
     for (unsigned i = 0; i < sizeof cs / sizeof cs[0]; i++) {
         uint32_t u, m;
         struct key_out o;
-        KH_CHECK_EQ(keymap_from_legacy(cs[i], &u, &m), 1);
-        keymap_compose(u, m, &o);
+        KH_CHECK_EQ(keymap_from_legacy(us(), cs[i], &u, &m), 1);
+        keymap_compose(us(), u, m, &o);
         KH_CHECK_EQ(o.legacy, cs[i]);
     }
     for (unsigned c = 1; c < 0x7F; c++) {
         uint32_t u, m;
         struct key_out o;
         if (c == '\r' || (c > 26 && c < 0x20 && c != 0x1B)) continue;
-        KH_CHECK_EQ(keymap_from_legacy(c, &u, &m), 1);
-        keymap_compose(u, m, &o);
+        KH_CHECK_EQ(keymap_from_legacy(us(), c, &u, &m), 1);
+        keymap_compose(us(), u, m, &o);
         KH_CHECK_EQ(o.legacy, c);
         if (c >= 0x20) KH_CHECK_EQ(o.ch, c);
     }
+}
+
+/* ---- layouts as data (2.8c5d3b) ---- */
+
+KH_TEST(keymap_with_no_layout_only_the_fixed_keys_type) {
+    struct kb s = { 0 };
+    s.none = 1;
+    /* a, Enter, Space, Tab, Up, Ctrl+C */
+    const unsigned *o = RUN(&s, 0x1E, 0x9E, 0x1C, 0x39, 0x0F, 0xE0, 0x48, 0x1D, 0x2E);
+    KH_CHECK_EQ(o[0], '\n'); KH_CHECK_EQ(o[1], ' '); KH_CHECK_EQ(o[2], '\t');
+    KH_CHECK_EQ(o[3], (unsigned)KEY_UP);
+    KH_CHECK_EQ(o[4], (unsigned)KEY_CTRL_C);     /* by the key's place */
+    KH_CHECK_EQ(o[5], 0u);
+    KH_CHECK_EQ(s.ev[0].code, KC_A);             /* the key is still an event */
+    KH_CHECK_EQ(s.ev[0].ch, 0u);
+    uint32_t u, m;
+    KH_CHECK_EQ(keymap_from_legacy(0, 'a', &u, &m), 0);
+    KH_CHECK_EQ(keymap_from_legacy(0, ' ', &u, &m), 1);
+    KH_CHECK_EQ(u, KC_SPACE);
+}
+
+/* US with Y and Z swapped and ö on the ; key, as a QWERTZ keyboard has */
+static const struct keymap_layout *qwertz(void) {
+    static struct keymap_layout l;
+    layout_from(&l, us_lo, us_up);
+    l.ch[0][KC_Y] = 'z'; l.ch[1][KC_Y] = 'Z';
+    l.ch[0][KC_Z] = 'y'; l.ch[1][KC_Z] = 'Y';
+    l.ch[0][0x33] = 0xF6; l.ch[1][0x33] = 0xD6;
+    l.caps[0x33 >> 5] |= 1u << (0x33 & 31);
+    return &l;
+}
+
+KH_TEST(keymap_the_layout_says_what_each_key_types) {
+    struct kb s = { 0 };
+    s.l = qwertz();
+    /* the Z key, the Y key, the ; key; Caps on: the ; key; Caps off */
+    const unsigned *o = RUN(&s, 0x2C, 0x15, 0x27, 0x3A, 0xBA, 0x27, 0x3A, 0xBA);
+    KH_CHECK_EQ(o[0], 'y'); KH_CHECK_EQ(o[1], 'z');
+    KH_CHECK_EQ(o[2], 0u);                       /* ö has no old-buffer byte */
+    KH_CHECK_EQ(s.ev[0].code, KC_Z); KH_CHECK_EQ(s.ev[0].ch, 'y');
+    KH_CHECK_EQ(s.ev[1].ch, 'z');
+    KH_CHECK_EQ(s.ev[2].ch, 0xF6u);
+    KH_CHECK_EQ(s.ev[5].ch, 0xD6u);              /* Caps turns ö over too */
+    /* Ctrl with the key that types y is Ctrl+Y */
+    o = RUN(&s, 0x1D, 0x2C, 0x9D);
+    KH_CHECK_EQ(o[0], 25u);
+    /* and the old buffer's z is typed by the Y key */
+    uint32_t u, m;
+    KH_CHECK_EQ(keymap_from_legacy(qwertz(), 'z', &u, &m), 1);
+    KH_CHECK_EQ(u, KC_Y); KH_CHECK_EQ(m, 0u);
+    KH_CHECK_EQ(keymap_from_legacy(qwertz(), 'Y', &u, &m), 1);
+    KH_CHECK_EQ(u, KC_Z); KH_CHECK_EQ(m, KEYMOD_SHIFT);
+    KH_CHECK_EQ(keymap_from_legacy(qwertz(), 26, &u, &m), 1);   /* Ctrl+Z */
+    KH_CHECK_EQ(u, KC_Y); KH_CHECK_EQ(m, KEYMOD_CTRL);
+}
+
+KH_TEST(keymap_ctrl_on_a_layout_without_latin_letters_is_by_place) {
+    struct keymap_layout l;
+    memset(&l, 0, sizeof l);
+    l.ch[0][KC_C] = 0x0441; l.ch[1][KC_C] = 0x0421;  /* Cyrillic es */
+    struct kb s = { 0 };
+    s.l = &l;
+    const unsigned *o = RUN(&s, 0x2E, 0x1D, 0x2E);
+    KH_CHECK_EQ(o[0], (unsigned)KEY_CTRL_C); KH_CHECK_EQ(o[1], 0u);
+    KH_CHECK_EQ(s.ev[0].ch, 0x0441u);
+    KH_CHECK_EQ(s.ev[2].ch, 0x0441u);
+}
+
+KH_TEST(keymap_what_a_layout_may_set) {
+    /* the fixed keys and the ones past the table are not a layout's */
+    uint32_t no[] = { 0x00, 0x03, KC_ENTER, KC_ESC, KC_BACKSPACE, KC_TAB, KC_SPACE,
+                      KC_CAPS, KC_F1, KC_F12, KC_UP, KC_NUMLOCK, 0x58, 0x65, 0xE0 };
+    for (unsigned i = 0; i < sizeof no / sizeof no[0]; i++) KH_CHECK_EQ(keymap_layout_key(no[i]), 0);
+    uint32_t yes[] = { KC_A, KC_Z, KC_1, KC_0, KC_MINUS, 0x32, KC_SLASH, 0x54, 0x57, 0x59, 0x63, 0x64 };
+    for (unsigned i = 0; i < sizeof yes / sizeof yes[0]; i++) KH_CHECK_EQ(keymap_layout_key(yes[i]), 1);
+    /* characters: no control character, no surrogate, nothing past Unicode */
+    KH_CHECK_EQ(keymap_layout_char(0x1F), 0); KH_CHECK_EQ(keymap_layout_char(0x20), 1);
+    KH_CHECK_EQ(keymap_layout_char(0x7E), 1); KH_CHECK_EQ(keymap_layout_char(0x7F), 0);
+    KH_CHECK_EQ(keymap_layout_char(0x9F), 0); KH_CHECK_EQ(keymap_layout_char(0xA0), 1);
+    KH_CHECK_EQ(keymap_layout_char(0xD800), 0); KH_CHECK_EQ(keymap_layout_char(0xDFFF), 0);
+    KH_CHECK_EQ(keymap_layout_char(0x10FFFF), 1); KH_CHECK_EQ(keymap_layout_char(0x110000), 0);
+    /* Caps Lock's pairs */
+    KH_CHECK_EQ(keymap_caps_pair('a', 'A'), 1); KH_CHECK_EQ(keymap_caps_pair('z', 'Z'), 1);
+    KH_CHECK_EQ(keymap_caps_pair('a', 'B'), 0); KH_CHECK_EQ(keymap_caps_pair('1', '!'), 0);
+    KH_CHECK_EQ(keymap_caps_pair('A', 'a'), 0);
+    KH_CHECK_EQ(keymap_caps_pair(0xE4, 0xC4), 1); KH_CHECK_EQ(keymap_caps_pair(0xFE, 0xDE), 1);
+    KH_CHECK_EQ(keymap_caps_pair(0xF7, 0xD7), 0); KH_CHECK_EQ(keymap_caps_pair(0xFF, 0xDF), 0);
+}
+
+KH_TEST(keymap_a_layout_character_is_one_in_utf8) {
+    uint32_t c = 0;
+    KH_CHECK_EQ(keymap_utf8_one("a", 1, &c), 1); KH_CHECK_EQ(c, 'a');
+    KH_CHECK_EQ(keymap_utf8_one("\xC3\xA4", 2, &c), 1); KH_CHECK_EQ(c, 0xE4u);
+    KH_CHECK_EQ(keymap_utf8_one("\xE2\x82\xAC", 3, &c), 1); KH_CHECK_EQ(c, 0x20ACu);
+    KH_CHECK_EQ(keymap_utf8_one("\xF0\x9F\x98\x80", 4, &c), 1); KH_CHECK_EQ(c, 0x1F600u);
+    KH_CHECK_EQ(keymap_utf8_one("", 0, &c), 0);
+    KH_CHECK_EQ(keymap_utf8_one("ab", 2, &c), 0);              /* two */
+    KH_CHECK_EQ(keymap_utf8_one("\xC3", 1, &c), 0);            /* cut short */
+    KH_CHECK_EQ(keymap_utf8_one("\xC3\xA4" "a", 3, &c), 0);    /* one and more */
+    KH_CHECK_EQ(keymap_utf8_one("\xC1\xA1", 2, &c), 0);        /* overlong a */
+    KH_CHECK_EQ(keymap_utf8_one("\xE0\x80\xA1", 3, &c), 0);    /* overlong */
+    KH_CHECK_EQ(keymap_utf8_one("\xED\xA0\x80", 3, &c), 0);    /* a surrogate */
+    KH_CHECK_EQ(keymap_utf8_one("\xF4\x90\x80\x80", 4, &c), 0); /* past U+10FFFF */
+    KH_CHECK_EQ(keymap_utf8_one("\xA4", 1, &c), 0);            /* a continuation */
+    KH_CHECK_EQ(keymap_utf8_one("\xC3" "a", 2, &c), 0);        /* not continued */
+    KH_CHECK_EQ(keymap_utf8_one("\xF8\x88\x80\x80\x80", 5, &c), 0);
 }
