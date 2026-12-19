@@ -496,7 +496,10 @@ Defaults (the US layout) put it back with the rest of the page.
 The time zone, the hours and the hardware clock are the server's as well
 (2.8c5e3b1, `system/CX_TIME.md`): `DS_OP_TIME` asks or changes them,
 the zone's name in `ds_req.arg` and back in `ds_rep.text`, both
-`DS_TEXT_LEN` (48) bytes; Settings' Date & Time page asks.
+`DS_TEXT_LEN` (48) bytes; Settings' Date & Time page asks. The reply also
+says the hours the zone's region shows, and the local time now; flags 2
+sets the clock to a local date and time (2.8c5e3b2), which the server
+turns into UTC in its zone and gives the kernel (`CLOCK_OP_SET`).
 
 The system's keys (2.8c5d2a) are the server's too, and the user's to
 move: Settings (Super+,), minimise (Super+B), the next workspace

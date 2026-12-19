@@ -227,4 +227,75 @@ public class TzTests
         });
         Assert.Contains(why, ex.Message);
     }
+
+    // ---- the region's hours (2.8c5e3b2) ----
+
+    private static readonly Lazy<(TzHours.Data Data, List<(string Zone, string Country)> Tab)> Hours = new(() => (
+        TzHours.ReadTimeData(File.ReadAllText(Path.Combine(Requires.Repo(), "vendor", "cldr", "timeData.json"))),
+        TzHours.ReadZoneTab(File.ReadAllText(Path.Combine(Requires.Repo(), "vendor", "tzdata", "zone1970.tab")))));
+
+    [Fact]
+    public void Each_zone_shows_its_first_countrys_hours_and_the_rest_the_worlds()
+    {
+        var (d, tab) = Hours.Value;
+        Assert.Equal("49", d.Version);
+        Assert.Equal(24, d.World);
+        var joined = TzHours.Join(d, tab);
+        Assert.Equal(312, joined.Count);
+        Assert.Equal(joined.Select(z => z.Zone).OrderBy(n => n, StringComparer.Ordinal), joined.Select(z => z.Zone));
+        var by = joined.ToDictionary(z => z.Zone, z => z.Hours);
+        Assert.Equal(12, by["America/New_York"]);
+        Assert.Equal(12, by["Asia/Kolkata"]);
+        Assert.Equal(12, by["Australia/Sydney"]);
+        Assert.Equal(24, by["Europe/London"]);
+        Assert.Equal(24, by["Asia/Tokyo"]);           // JP prefers H
+        Assert.Equal(24, by["Europe/Zurich"]);        // CH,DE,LI: Switzerland's
+        Assert.Equal(24, by["Antarctica/Casey"]);     // AQ: CLDR has none, the world's
+        Assert.Equal(145, joined.Count(z => z.Hours == 12));
+        var (zones, world) = TzHours.Read(TzHours.Write(d, joined));
+        Assert.Equal(24, world);
+        Assert.Equal(by, zones);
+    }
+
+    [Theory]
+    [InlineData("[]", "no supplemental.timeData")]
+    [InlineData("{'supplemental':{'timeData':{'US':{'_preferred':'h'}}}}", "no hours for the world (001)")]
+    [InlineData("{'supplemental':{'timeData':{'001':{'_preferred':'H'},'US':{'_preferred':'B'}}}}", "US prefers 'B'")]
+    [InlineData("{'supplemental':{'timeData':{'001':{'_allowed':'H'}}}}", "001 has no _preferred")]
+    [InlineData("{not json", "not JSON")]
+    public void Time_data_cldr_does_not_write_is_refused(string json, string why) =>
+        Assert.Contains(J(why), Assert.Throws<InvalidDataException>(() => TzHours.ReadTimeData(J(json))).Message);
+
+    // ' a JSON string's quote
+    private static string J(string s) => s.Replace('\'', '"');
+
+    [Fact]
+    public void Time_data_keys_that_are_a_locales_not_a_regions_are_passed_over()
+    {
+        var d = TzHours.ReadTimeData(J("{'supplemental':{'timeData':{'001':{'_preferred':'H'},'en-001':{'_preferred':'B'},'JP':{'_preferred':'K'}}}}"));
+        Assert.Equal(12, d.Regions["JP"]);
+        Assert.Single(d.Regions);
+    }
+
+    [Theory]
+    [InlineData("US|+404251-0740023~", "2 columns")]
+    [InlineData("us|+404251-0740023|America/New_York~", "does not start with a country")]
+    [InlineData("US|+404251-0740023|America/../York~", "not a zone's name")]
+    [InlineData("US|+1|A/b~CA|+2|A/b~", "A/b listed twice")]
+    [InlineData("# nothing~", "no zones")]
+    public void A_zone_table_line_out_of_form_is_refused(string text, string why) =>
+        Assert.Contains(why, Assert.Throws<InvalidDataException>(() => TzHours.ReadZoneTab(Lines(text))).Message);
+
+    [Theory]
+    [InlineData("A/b|12~", "no world's hours first")]
+    [InlineData("*|24~A/b|13~", "hours not 12 or 24")]
+    [InlineData("*|24~A/b 12~", "a line with no tab")]
+    [InlineData("*|24~A/b|12", "a line with no end")]
+    [InlineData("*|24~../b|12~", "not a zone's name")]
+    [InlineData("# only~", "no world's hours first")]
+    public void An_hours_table_out_of_form_is_refused(string text, string why) =>
+        Assert.Equal(why, Assert.Throws<InvalidDataException>(() => TzHours.Read(System.Text.Encoding.ASCII.GetBytes(Lines(text)))).Message);
+
+    // "|" a tab, "~" a line's end
+    private static string Lines(string s) => s.Replace('|', '\t').Replace('~', '\n');
 }

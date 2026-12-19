@@ -15,7 +15,7 @@ namespace CXEX.CLI.Commands;
 /// <summary>
 /// `cxk tz build` - the tz database's sources (vendor/tzdata) to a file per
 /// zone, &lt;out&gt;/&lt;Area&gt;/&lt;City&gt;.xtz, and every link in &lt;out&gt;/links.xtzl
-/// (roadmap 2.8c5e2).
+/// (roadmap 2.8c5e2); with --hours, &lt;out&gt;/hours.tab from CLDR (2.8c5e3b2).
 /// </summary>
 public class TzBuildCommand : Command<TzBuildCommand.Settings>
 {
@@ -32,6 +32,10 @@ public class TzBuildCommand : Command<TzBuildCommand.Settings>
         [CommandOption("--list")]
         [Description("Also write the zones' names, one a line, to this file")]
         public string? List { get; set; }
+
+        [CommandOption("--hours")]
+        [Description("CLDR's timeData.json: also write <out>/hours.tab, each zone1970.tab zone's region's hours (2.8c5e3b2)")]
+        public string? Hours { get; set; }
     }
 
     protected override int Execute(CommandContext context, Settings settings, CancellationToken cancellationToken)
@@ -55,9 +59,18 @@ public class TzBuildCommand : Command<TzBuildCommand.Settings>
                 maxFile = Math.Max(maxFile, b.Length);
             }
             File.WriteAllBytes(Path.Combine(settings.Out, "links.xtzl"), Xtzl.Write(links));
+            string hoursSaid = "";
+            if (settings.Hours is not null)
+            {
+                var d = TzHours.ReadTimeData(File.ReadAllText(settings.Hours));
+                var joined = TzHours.Join(d, TzHours.ReadZoneTab(File.ReadAllText(Path.Combine(settings.Source, "zone1970.tab"))));
+                byte[] hb = TzHours.Write(d, joined);
+                File.WriteAllBytes(Path.Combine(settings.Out, "hours.tab"), hb);
+                hoursSaid = $", hours.tab ({joined.Count(z => z.Hours == 12)} of {joined.Count} zones 12-hour, {hb.Length} bytes)";
+            }
             if (settings.List is not null)
                 File.WriteAllText(settings.List, string.Join("\n", src.Zones.Select(z => z.Name).OrderBy(n => n, StringComparer.Ordinal)) + "\n");
-            AnsiConsole.MarkupLine($"[green]{src.Zones.Count}[/] zones ({bytes} bytes, largest {maxFile}, most transitions {maxTrans}), {links.Count} links -> [cyan]{Markup.Escape(settings.Out)}[/]");
+            AnsiConsole.MarkupLine($"[green]{src.Zones.Count}[/] zones ({bytes} bytes, largest {maxFile}, most transitions {maxTrans}), {links.Count} links{hoursSaid} -> [cyan]{Markup.Escape(settings.Out)}[/]");
             return 0;
         }
         catch (Exception ex) when (ex is FormatException or InvalidDataException or IOException)

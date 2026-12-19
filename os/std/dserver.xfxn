@@ -103,7 +103,10 @@ struct dsv {
     // kernel was last told the hardware clock keeps (dsv_time_tick): how
     // many times, its answer, and when to look again (ms on the monotonic
     // clock, 0 never). Only the real screen's server tells the kernel
-    // (tm_live); a test's works it out alone.
+    // (tm_live); a test's works it out alone. 2.8c5e3b2: the hours the
+    // zone's region shows (tz_hours: 12 or 24), and the clock set by hand
+    // (DS_OP_TIME flags 2): how many times, and the last moment it was set
+    // to, seconds since 1970 UTC (a test's server sets no kernel's clock).
     tm: settings_time,
     tm_name: [16]u8,
     tm_live: u32,
@@ -111,7 +114,10 @@ struct dsv {
     rtc_told: i32,
     rtc_tells: u32,
     rtc_rc: i32,
-    tm_due: u64
+    tm_due: u64,
+    tm_region: u32,
+    tm_sets: u32,
+    tm_set_s: i64
 }
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
@@ -170,6 +176,7 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_keys_load(s, "keys"); }
     if (width == 0 || width == DSV_VIRTIO_GPU) { strcopy(&s.cmds_name[0], "commands", 16); }
     settings_time_default(&s.tm);
+    dsv_time_region(s);
     if (width == 0 || width == DSV_VIRTIO_GPU) {
         dsv_time_load(s, "time");
         s.tm_live = 1;
@@ -187,6 +194,14 @@ fn dsv_time_load(s: *dsv, name: *u8) -> void {
     strcopy(&s.tm_name[0], name, 16);
     settings_time_read(&s.tm_name[0], &s.tm);
     tz_load(&s.zone, &s.tm.zone[0]);
+    dsv_time_region(s);
+}
+
+// The hours the zone's region shows (2.8c5e3b2), from /System/Zones/hours.tab
+// by the zone's own name (a link's is its zone's): UTC's with no zone.
+fn dsv_time_region(s: *dsv) -> void {
+    if (s.zone.size == 0) { s.tm_region = tz_hours("Etc/UTC"); }
+    else { s.tm_region = tz_hours(tz_name(&s.zone)); }
 }
 
 // The seconds a hardware clock is ahead of UTC at wall_s (seconds since
@@ -236,8 +251,9 @@ fn dsv_time_now(s: *dsv, first: u32) -> void {
 global dsv_zone_new: tz_zone;   // a zone asked for, read before it is taken
 
 // DS_OP_TIME from client c (2.8c5e3b1): the zone, the hours and the
-// hardware clock the server has, after changing them if req.flags is 1, a
-// platform-signed app's alone (Settings): 0, E_ACCESS_DENIED,
+// hardware clock the server has, after changing them if req.flags is 1, or
+// setting the clock if it is 2 (dsv_time_set), a platform-signed app's
+// alone (Settings): 0, E_ACCESS_DENIED,
 // E_INVALID_ARGS (one the store does not take: settings_time_ok),
 // E_NOT_FOUND (a zone /System/Zones has no file for, as tz_load reads it),
 // or the error saving it, which changes nothing, as the look's
@@ -245,11 +261,17 @@ global dsv_zone_new: tz_zone;   // a zone asked for, read before it is taken
 // no NUL in them the store refuses), "" for the one there is. Taken, the
 // kernel is told the hardware clock's offset at once if it holds another
 // (dsv_time_now). rep.text says the zone the server has, rep.ev.a and b
-// its hours and flags.
+// its hours and flags, rep.ev.c the hours its region shows (2.8c5e3b2),
+// rep.win and rep.freed the local date and time now in it, days since
+// 1970 and seconds into the day (both 0 while the time is not known).
 fn dsv_time(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
-    if (req.flags > 1) { return E_INVALID_ARGS; }
+    if (req.flags > 2) { return E_INVALID_ARGS; }
+    if (req.flags != 0 && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+    if (req.flags == 2) {
+        let rc: i32 = dsv_time_set(s, req.w, req.h);
+        if (rc != 0) { return rc; }
+    }
     if (req.flags == 1) {
-        if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
         let v: settings_time;
         v.hours = req.w;
         v.flags = req.h;
@@ -266,12 +288,46 @@ fn dsv_time(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
         strcopy(&s.tm.zone[0], &v.zone[0], 48);
         s.tm.hours = v.hours;
         s.tm.flags = v.flags;
-        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); dsv_time_region(s); }
         dsv_time_now(s, 0);
     }
     strcopy(&rep.text[0], &s.tm.zone[0], DS_TEXT_LEN);
     rep.ev.a = s.tm.hours as i32;
     rep.ev.b = s.tm.flags as i32;
+    rep.ev.c = s.tm_region as i32;
+    let ci: clock_info;
+    memzero((&ci) as *u8, sizeof ci);
+    if (clock_read(&ci) == 0 && ci.wall_ns != 0) {
+        let t: i64 = (ci.wall_ns / NS_PER_S) as i64;
+        let local: i64 = t + tz_utoff(&s.zone, tz_lookup(&s.zone, t)) as i64;
+        if (s.zone.size == 0) { local = t; }
+        rep.win = (local / 86400) as u32;
+        rep.freed = (local % 86400) as u32;
+    }
+    return 0;
+}
+
+// The clock set by hand (2.8c5e3b2): to the local time days (since 1970)
+// and secs (into the day) name in the server's zone (tz_utc_of: the earlier
+// of two, past a skip as far as into it) -> 0, E_INVALID_ARGS (secs past a
+// day), E_OUT_OF_RANGE (a moment the kernel's clock does not take,
+// CLOCK_SET_MIN to CLOCK_SET_MAX), or the kernel's refusal. The real
+// screen's server sets the kernel's clock (the server is platform-signed);
+// a test's keeps the moment alone. The hardware clock's offset is worked
+// out again at once, and its next look is from the new time.
+fn dsv_time_set(s: *dsv, days: u32, secs: u32) -> i32 {
+    if (secs >= 86400) { return E_INVALID_ARGS; }
+    let local: i64 = (days as i64) * 86400 + (secs as i64);
+    let t: i64 = local;
+    if (s.zone.size != 0) { t = tz_utc_of(&s.zone, local); }
+    if (t < (CLOCK_SET_MIN / NS_PER_S) as i64 || t > (CLOCK_SET_MAX / NS_PER_S) as i64) { return E_OUT_OF_RANGE; }
+    if (s.tm_live == 1) {
+        let rc: i32 = clock_set(CLOCK_OP_SET, ((t as u64) * NS_PER_S) as i64);
+        if (rc != 0) { return rc; }
+    }
+    s.tm_sets += 1;
+    s.tm_set_s = t;
+    dsv_time_now(s, 0);
     return 0;
 }
 

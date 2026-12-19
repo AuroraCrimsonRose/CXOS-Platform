@@ -24,9 +24,9 @@ expect = x: time: asked of the server @ step 9253
 narrow = yes
 edit = os/std/dserver.xfxn
 <<<
-        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); dsv_time_region(s); }
 ===
-        if (other == 2) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+        if (other == 2) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); dsv_time_region(s); }
 >>>
 
 [offset-not-worked-out-again]
@@ -34,10 +34,10 @@ expect = x: time: asked of the server @ step 9253
 narrow = yes
 edit = os/std/dserver.xfxn
 <<<
-        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); dsv_time_region(s); }
         dsv_time_now(s, 0);
 ===
-        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); dsv_time_region(s); }
 >>>
 
 [zone-with-no-file-taken]
@@ -67,7 +67,7 @@ narrow = yes
 edit = os/std/dserver.xfxn
 <<<
 fn dsv_time(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
-    if (req.flags > 1) { return E_INVALID_ARGS; }
+    if (req.flags > 2) { return E_INVALID_ARGS; }
 ===
 fn dsv_time(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
 >>>
@@ -88,10 +88,9 @@ expect = x: time: asked of the server @ step 9258
 narrow = yes
 edit = os/std/dserver.xfxn
 <<<
-        if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
-        let v: settings_time;
+    if (req.flags != 0 && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
 ===
-        let v: settings_time;
+    if (req.flags == 2 && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
 >>>
 
 [unsaved-taken]

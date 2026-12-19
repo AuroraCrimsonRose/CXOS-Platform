@@ -89,3 +89,82 @@ fn tt_zones(arg: u64) -> i32 {
     if (tz_parse(&tt_y, &tt_bad[0], n, "America/New_York", 16) as usize != 0 || !tt_new_york(&tt_y)) { return 9240; }
     return 0;
 }
+
+// ---- local time to UTC, and the region's hours (2.8c5e3b2) ----
+
+global tt_hb: [8200]u8;
+
+// s (a C string, "|" a tab, "~" a line's end) into tt_hb -> its length
+fn tt_tab(s: *u8) -> u32 {
+    let n: u32 = 0;
+    while (s[n] != 0) {
+        let c: u8 = s[n];
+        if (c == '|') { c = 9; }
+        if (c == '~') { c = 10; }
+        tt_hb[n] = c;
+        n += 1;
+    }
+    return n;
+}
+
+fn tt_hours_is(s: *u8, name: *u8, want: u32) -> bool {
+    return tz_hours_parse(&tt_hb[0], tt_tab(s), name, strlen(name)) == want;
+}
+
+// Every step-th second of New York from t to end, as its wall clock reads
+// it, back to itself by tz_utc_of, but the repeated hour's second time,
+// which comes back as its first, an hour before.
+fn tt_back(t0: i64, end: i64, step: i64) -> bool {
+    let t: i64 = t0;
+    while (t < end) {
+        let local: i64 = t + tz_utoff(&tt_z, tz_lookup(&tt_z, t)) as i64;
+        let back: i64 = tz_utc_of(&tt_z, local);
+        if (back != t && !(back == t - 3600 && t >= tt_utc(2026, 11, 1, 6) && t < tt_utc(2026, 11, 1, 7))) { return false; }
+        t = t + step;
+    }
+    return true;
+}
+
+// 9268: tz_utc_of, the local time a person sets to the moment: New York's
+// skipped hour (02:30 on 10 March 2030 lands at 03:30 EDT) and repeated one
+// (01:30 on 3 November 2030 is the earlier, EDT), Lord Howe's half hour
+// repeated and skipped, a plain summer day, and 2026 in New York (every
+// six hours, and the days of both changes every quarter hour) back to
+// itself but the repeated hour's second. 9270: tz_hours, the hours from
+// /System/Zones/hours.tab (New York, Kolkata 12; Tokyo, London 24; UTC and a zone CLDR has no region
+// for the world's), and 9271 every table out of form refused.
+fn tt_local(arg: u64) -> i32 {
+    if (tz_load(&tt_z, "America/New_York") as usize != 0) { return 9268; }
+    if (tz_utc_of(&tt_z, tt_utc(2030, 3, 10, 2) + 1800) != tt_utc(2030, 3, 10, 7) + 1800) { return 9268; }
+    if (tz_utc_of(&tt_z, tt_utc(2030, 11, 3, 1) + 1800) != tt_utc(2030, 11, 3, 5) + 1800) { return 9268; }
+    if (tz_utc_of(&tt_z, tt_utc(2030, 11, 3, 2) + 1800) != tt_utc(2030, 11, 3, 7) + 1800) { return 9268; }
+    if (tz_utc_of(&tt_z, tt_utc(2030, 6, 15, 8) + 1800) != tt_utc(2030, 6, 15, 12) + 1800) { return 9268; }
+    if (!tt_back(tt_utc(2026, 1, 1, 0), tt_utc(2027, 1, 1, 0), 6 * 3600)) { return 9268; }
+    if (!tt_back(tt_utc(2026, 3, 7, 0), tt_utc(2026, 3, 10, 0), 900)) { return 9268; }
+    if (!tt_back(tt_utc(2026, 10, 31, 0), tt_utc(2026, 11, 3, 0), 900)) { return 9268; }
+    let c: tz_civil;
+    if (tz_load(&tt_y, "Australia/Lord_Howe") as usize != 0) { return 9269; }
+    // 01:45 on 5 April 2026 twice: at +11 (14:45 UTC the day before), then +10:30
+    if (tz_utc_of(&tt_y, tt_utc(2026, 4, 5, 1) + 2700) != tt_utc(2026, 4, 4, 14) + 2700) { return 9269; }
+    // 02:15 on 4 October 2026 skipped: at +10:30, 15:45 UTC the day before (02:45 at +11)
+    if (tz_utc_of(&tt_y, tt_utc(2026, 10, 4, 2) + 900) != tt_utc(2026, 10, 3, 15) + 2700) { return 9269; }
+    tz_local(&tt_y, tt_utc(2026, 10, 3, 15) + 2700, &c);
+    if (c.hour != 2 || c.min != 45) { return 9269; }
+
+    if (tz_hours("America/New_York") != 12 || tz_hours("Asia/Kolkata") != 12) { return 9270; }
+    if (tz_hours("Asia/Tokyo") != 24 || tz_hours("Europe/London") != 24) { return 9270; }
+    if (tz_hours("Etc/UTC") != 24 || tz_hours("Antarctica/Casey") != 24) { return 9270; }
+
+    if (!tt_hours_is("# x~*|12~A/b|24~", "A/b", 24) || !tt_hours_is("# x~*|12~A/b|24~", "A/c", 12)) { return 9271; }
+    if (!tt_hours_is("A/b|12~", "A/b", 0) || !tt_hours_is("*|24~A/b|13~", "A/b", 0)) { return 9271; }
+    if (!tt_hours_is("*|24~A/b 12~", "A/b", 0) || !tt_hours_is("*|24~A/b|12", "A/b", 0)) { return 9271; }
+    if (!tt_hours_is("*|24~../b|12~", "A/b", 0) || !tt_hours_is("# only~", "A/b", 0)) { return 9271; }
+    if (!tt_hours_is("**|24~", "A/b", 0) || !tt_hours_is("*|24~|12~", "A/b", 0)) { return 9271; }
+    let i: u32 = 0;
+    while (i < 8193) { tt_hb[i] = '#'; i += 1; }
+    tt_hb[8192] = 10;
+    if (tz_hours_parse(&tt_hb[0], 8193, "A/b", 3) != 0) { return 9271; }
+    tt_hb[0] = '*'; tt_hb[1] = 9; tt_hb[2] = '2'; tt_hb[3] = '4'; tt_hb[4] = 10; tt_hb[8191] = 10;
+    if (tz_hours_parse(&tt_hb[0], 8192, "A/b", 3) == 0) { return 9271; }
+    return 0;
+}

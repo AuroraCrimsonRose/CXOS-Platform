@@ -71,7 +71,7 @@ const DS_OP_APPEARANCE: u32 = 20;  // w: the scale in quarters (4-16); flags: WI
 const DS_OP_INPUT: u32 = 21;       // flags: 1 to change it, 0 to ask; w: WIN_IN_*; h: the repeat's delay (ms); buffer: its rate (a second); layer: the pointer's speed (quarters); title: the keyboard layout's name, "" for no other (2.8c5d3c2); changing it a platform-signed app's alone (Settings, 2.8c5d1) -> status: 0 or an error; ev.a, b, c, win: what the server has, as w, h, buffer, layer; text: its layout
 const DS_OP_KEYS: u32 = 22;        // flags: WIN_KEYS_ASK, _SET, _CAPTURE, _STOP; w, h, buffer: the combinations, two in each (WIN_KEYS_*); all but asking a platform-signed app's alone (Settings, 2.8c5d2a) -> status: 0 or an error; ev.a, b, c: what the server has, as w, h, buffer
 const DS_OP_COMMANDS: u32 = 23;    // flags: WIN_CMDS_ASK or _SET; title: the app's program; handle: a win_cmds, mappable writable; setting a platform-signed app's alone (Settings, 2.8c5d2b) -> status: 0 or an error; the memory: what the server has
-const DS_OP_TIME: u32 = 24;        // flags: 1 to change it, 0 to ask; arg: the zone's name, "" for no other; w: the hours (0 the region's, 12, 24); h: WIN_TM_*; changing it a platform-signed app's alone (Settings, 2.8c5e3b1) -> status: 0 or an error; text: the zone the server has; ev.a, b: its hours and WIN_TM_*
+const DS_OP_TIME: u32 = 24;        // flags: 1 to change it, 0 to ask, 2 to set the clock (2.8c5e3b2); arg: the zone's name, "" for no other; w: the hours (0 the region's, 12, 24), or for 2 the local date (days since 1970); h: WIN_TM_*, or for 2 the local time (seconds into the day); changing or setting a platform-signed app's alone (Settings, 2.8c5e3b1) -> status: 0 or an error; text: the zone the server has; ev.a, b, c: its hours, WIN_TM_* and the hours its region shows; win, freed: the local date and time now (days, seconds; 0 not known)
 
 const DS_TEXT_LEN: u32 = 48;       // ds_req.arg and ds_rep.text: a command (WM_TITLE_LEN of it) or a zone's name (TZ_NAME, 2.8c5e3b1)
 
@@ -338,7 +338,10 @@ const WIN_TM_LOCAL: u32 = 1;
 struct win_time {
     zone: [48]u8,       // TZ_NAME, NUL within it; "" asks for no other
     hours: u32,         // 0, 12 or 24
-    flags: u32          // WIN_TM_*
+    flags: u32,         // WIN_TM_*
+    region: u32,        // the server's: the hours the zone's region shows, 12 or 24 (2.8c5e3b2)
+    day: u32,           // the server's: the local date now, days since 1970, and the
+    secs: u32           // time, seconds into it (both 0 while the time is not known)
 }
 
 // v asked of the server (set 1), or only what it has (set 0): 0 or an error
@@ -347,14 +350,29 @@ struct win_time {
 // with no file, or the error saving it, which changes nothing). Either way,
 // on 0 v is what the server has.
 fn win_time_ask(w: *win, set: u32, v: *win_time) -> i32 {
+    return win_time_call(w, set, v.hours, v.flags, v);
+}
+
+// The clock set to the local time day (days since 1970) and secs (seconds
+// into it) name in the server's zone (2.8c5e3b2): 0 or an error
+// (E_ACCESS_DENIED for a client not platform-signed, E_INVALID_ARGS for
+// secs past a day, E_OUT_OF_RANGE for a moment before 2000 or past 2099,
+// as the kernel's clock takes them). Either way, on 0 v is what the server
+// has, its local time now the time set.
+fn win_time_set(w: *win, day: u32, secs: u32, v: *win_time) -> i32 {
+    memzero(&v.zone[0], 48);
+    return win_time_call(w, 2, day, secs, v);
+}
+
+fn win_time_call(w: *win, set: u32, a: u32, b: u32, v: *win_time) -> i32 {
     let req: ds_req;
     let rep: ds_rep;
     memzero((&req) as *u8, sizeof req);
     memzero((&rep) as *u8, sizeof rep);
     req.op = DS_OP_TIME;
     req.flags = set;
-    req.w = v.hours;
-    req.h = v.flags;
+    req.w = a;
+    req.h = b;
     memcpy(&req.arg[0], &v.zone[0], DS_TEXT_LEN);
     let rc: i32 = win_call(w, &req, &rep, 0 as *ipc_handle, 0);
     if (rc != 0) { return rc; }
@@ -362,6 +380,9 @@ fn win_time_ask(w: *win, set: u32, v: *win_time) -> i32 {
     strcopy(&v.zone[0], &rep.text[0], DS_TEXT_LEN);
     v.hours = rep.ev.a as u32;
     v.flags = rep.ev.b as u32;
+    v.region = rep.ev.c as u32;
+    v.day = rep.win;
+    v.secs = rep.freed;
     return 0;
 }
 

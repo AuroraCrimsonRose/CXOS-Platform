@@ -69,3 +69,69 @@ fn tz_load(z: *tz_zone, name: *u8) -> *u8 {
     }
     return tz_parse(z, &zn_raw[0], got as u32, zn, zl);
 }
+
+// ---- the hours each zone's region shows (2.8c5e3b2) ----
+// /System/Zones/hours.tab, written by cxk tz build (TzHours.cs) from CLDR's
+// preferred hours per region (vendor/cldr/timeData.json) and the first
+// country zone1970.tab names for each zone: '#' lines, then "*", a tab and
+// the world's hours (CLDR's 001), then a line per zone, its name, a tab and
+// 12 or 24, every line ending LF.
+
+const ZN_HOURS_MAX: u32 = 8192;     // TzHours.FileMax; 6407 bytes from CLDR 49 and tzdata 2026f
+global zn_hours: [8193]u8;          // ZN_HOURS_MAX + 1: one more says "too long"
+
+// 12 or 24 for "12" or "24" at b[at..at+n], else 0.
+fn zn_hours_of(b: *u8, at: u32, n: u32) -> u32 {
+    if (n != 2) { return 0; }
+    if (b[at] == '1' && b[at + 1] == '2') { return 12; }
+    if (b[at] == '2' && b[at + 1] == '4') { return 24; }
+    return 0;
+}
+
+// The hours zone `name` (nl bytes) shows, as the table src (n bytes) gives
+// them: its own line's, else the world's -> 12 or 24, or 0 for a table out
+// of form, checked whole first as TzHours.Read checks it (too long, a line
+// with no end, no tab, hours not 12 or 24, no world's hours first, not a
+// zone's name).
+fn tz_hours_parse(src: *u8, n: u32, name: *u8, nl: u32) -> u32 {
+    if (n > ZN_HOURS_MAX) { return 0; }
+    let world: u32 = 0;
+    let found: u32 = 0;
+    let at: u32 = 0;
+    while (at < n) {
+        let end: u32 = at;
+        while (end < n && src[end] != 10) { end += 1; }
+        if (end == n) { return 0; }
+        if (src[at] != '#') {
+            let tab: u32 = at;
+            while (tab < end && src[tab] != 9) { tab += 1; }
+            if (tab == at || tab == end) { return 0; }
+            let h: u32 = zn_hours_of(src, tab + 1, end - tab - 1);
+            if (h == 0) { return 0; }
+            if (world == 0) {
+                if (tab - at != 1 || src[at] != '*') { return 0; }
+                world = h;
+            } else {
+                if (!tz_name_ok(&src[at], tab - at)) { return 0; }
+                if (found == 0 && tz_cmp(&src[at], tab - at, name, nl) == 0) { found = h; }
+            }
+        }
+        at = end + 1;
+    }
+    if (world == 0) { return 0; }
+    if (found != 0) { return found; }
+    return world;
+}
+
+// The hours zone `name` (a zone's own name, as tz_name gives it) shows:
+// 12 or 24. 24, the world's, when the table cannot be read or is out of
+// form, or name is too long.
+fn tz_hours(name: *u8) -> u32 {
+    let nl: u32 = 0;
+    while (nl < TZ_NAME && name[nl] != 0) { nl += 1; }
+    let got: i32 = file_slurp("/System/Zones/hours.tab", &zn_hours[0], ZN_HOURS_MAX + 1);
+    if (got < 0 || nl == TZ_NAME) { return 24; }
+    let h: u32 = tz_hours_parse(&zn_hours[0], got as u32, name, nl);
+    if (h == 0) { return 24; }
+    return h;
+}

@@ -762,6 +762,13 @@ fn sg_in_change(id: u32, val: i32) -> void {
 // Defaults (UTC, the region's hours, a clock keeping UTC) put back all
 // three. No option has a command of its own: Settings shows at most
 // SG_CROWS (32) commands on its Shortcuts page, and has 31.
+//
+// c5e3b2: a line under the hours says the hours the zone's region shows
+// (the server's, from CLDR), and the date and time are set by hand: two
+// fields, the date as 2027-03-14 and the time as 13:30 (or 13:30:15), in
+// the zone in force, filled with the server's local time when the window
+// opens and after each setting, and a button the server is asked by
+// (win_time_set); a line under them says why a date or time was not taken.
 
 const SG_REGIONS: u32 = 10;         // the last is UTC
 const SG_CITIES: u32 = 16;          // the city rows
@@ -792,6 +799,14 @@ global sg_tm_revert: u32;
 global sg_tm_defaults: u32;
 global sg_tm: win_time;             // as the server last said it
 global sg_tm_was: win_time;         // as Settings found it, for Revert
+const SG_TM_REGION_CAP: u32 = 96;   // the line saying the region's hours
+global sg_tm_region: u32;           // that line and its text
+global sg_tm_region_t: u32;
+global sg_tm_date: u32;             // the fields and the button setting the clock (c5e3b2)
+global sg_tm_tod: u32;
+global sg_tm_set: u32;
+global sg_tm_said: u32;             // the line under them, and its text
+global sg_tm_said_t: u32;
 
 // Region k's name in a zone's (and its row's key).
 fn sg_reg_name(k: u32) -> *u8 {
@@ -834,12 +849,18 @@ fn sg_tm_default(v: *win_time) -> void {
     strcopy(&v.zone[0], "Etc/UTC", 48);
     v.hours = 0;
     v.flags = 0;
+    v.region = 24;      // UTC's, until the server says
+    v.day = 0;
+    v.secs = 0;
 }
 fn sg_tm_copy(dst: *win_time, src: *win_time) -> void {
     memzero(&dst.zone[0], 48);
     strcopy(&dst.zone[0], &src.zone[0], 48);
     dst.hours = src.hours;
     dst.flags = src.flags;
+    dst.region = src.region;
+    dst.day = src.day;
+    dst.secs = src.secs;
 }
 
 // Zone k of the table, by its name.
@@ -1082,6 +1103,10 @@ fn sg_time(page: u32) -> u32 {
         tk_set_group(&sg_ui, sg_hours_r[k], 7);
         k = k + 1;
     }
+    sg_tm_region = tk_add(&sg_ui, page, TK_LABEL, 0 as *u8);
+    sg_tm_region_t = tk_keep_text(&sg_ui, &blank[0]);
+    if (sg_tm_region == 0 || sg_tm_region_t == TK_NONE || tk_show_text(&sg_ui, sg_tm_region, sg_tm_region_t) != 0) { return 1; }
+    tk_set_flags(&sg_ui, sg_tm_region, TK_F_MUTED, 0);
     if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-time-clock") == 0) { return 1; }
     let crow: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
     if (crow == 0) { return 1; }
@@ -1091,6 +1116,18 @@ fn sg_time(page: u32) -> u32 {
     if (sg_clock_r[0] == 0 || sg_clock_r[1] == 0) { return 1; }
     tk_set_group(&sg_ui, sg_clock_r[0], 8);
     tk_set_group(&sg_ui, sg_clock_r[1], 8);
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-time-set") == 0) { return 1; }
+    let srow: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (srow == 0) { return 1; }
+    tk_set_spacing(&sg_ui, srow, 4, 0);
+    sg_tm_date = tk_add_key(&sg_ui, srow, TK_TEXTFIELD, "settings-time-date");
+    sg_tm_tod = tk_add_key(&sg_ui, srow, TK_TEXTFIELD, "settings-time-of-day");
+    sg_tm_set = tk_add_key(&sg_ui, srow, TK_BUTTON, "settings-time-set-button");
+    if (sg_tm_date == 0 || sg_tm_tod == 0 || sg_tm_set == 0) { return 1; }
+    sg_tm_said = tk_add(&sg_ui, page, TK_LABEL, 0 as *u8);
+    sg_tm_said_t = tk_keep_text(&sg_ui, &blank[0]);
+    if (sg_tm_said == 0 || sg_tm_said_t == TK_NONE || tk_show_text(&sg_ui, sg_tm_said, sg_tm_said_t) != 0) { return 1; }
+    tk_set_flags(&sg_ui, sg_tm_said, TK_F_MUTED | TK_F_HIDDEN, 0);
     if (sg_note(page, "settings-time-note") != 0) { return 1; }
     if (sg_two_buttons(page, &sg_tm_revert, &sg_tm_defaults) != 0) { return 1; }
     sg_zones_load();
@@ -1122,7 +1159,111 @@ fn sg_tm_show() -> void {
     if ((sg_tm.flags & WIN_TM_LOCAL) != 0) { local = 1; }
     sg_check(sg_clock_r[0], 1 - local);
     sg_check(sg_clock_r[1], local);
+    tk_look(&sg_ui, "settings-time-hours-region", "hours", sg_tm.region as i32, &t[0], &mn);
+    tk_rewrite_text(&sg_ui, sg_tm_region_t, SG_TM_REGION_CAP, &t[0]);
     sg_tz_pick();
+}
+
+// n as d digits at t[at], zeros first.
+fn sg_digits(t: *u8, at: u32, n: u32, d: u32) -> void {
+    let v: u32 = n;
+    let i: u32 = d;
+    while (i > 0) { i = i - 1; t[at + i] = (48 + v % 10) as u8; v = v / 10; }
+}
+
+// The fields made to say the server's local time now, as it last said it
+// (left as they are while it does not know the time).
+fn sg_tm_fields() -> void {
+    if (sg_tm.day == 0 && sg_tm.secs == 0) { return; }
+    let c: tz_civil;
+    tz_date_of(sg_tm.day as i64, &c);
+    let t: [16]u8;
+    sg_digits(&t[0], 0, c.year as u32, 4);
+    t[4] = 45;
+    sg_digits(&t[0], 5, c.month, 2);
+    t[7] = 45;
+    sg_digits(&t[0], 8, c.day, 2);
+    t[10] = 0;
+    tk_set_field_text(&sg_ui, sg_tm_date, &t[0]);
+    sg_digits(&t[0], 0, sg_tm.secs / 3600, 2);
+    t[2] = 58;
+    sg_digits(&t[0], 3, (sg_tm.secs / 60) % 60, 2);
+    t[5] = 0;
+    tk_set_field_text(&sg_ui, sg_tm_tod, &t[0]);
+}
+
+// The number of exactly d digits at s[at], or -1.
+fn sg_num(s: *u8, at: u32, d: u32) -> i32 {
+    let v: i32 = 0;
+    let i: u32 = 0;
+    while (i < d) {
+        let ch: u8 = s[at + i];
+        if (ch < 48 || ch > 57) { return 0 - 1; }
+        v = v * 10 + (ch - 48) as i32;
+        i = i + 1;
+    }
+    return v;
+}
+
+// The date field as days since 1970: "YYYY-MM-DD", a real day of 2000 to
+// 2099 -> the days, or -1.
+fn sg_tm_day_of(s: *u8) -> i64 {
+    if (strlen(s) != 10 || s[4] != 45 || s[7] != 45) { return 0 - 1; }
+    let y: i32 = sg_num(s, 0, 4);
+    let m: i32 = sg_num(s, 5, 2);
+    let d: i32 = sg_num(s, 8, 2);
+    if (y < 2000 || y > 2099 || m < 1 || m > 12 || d < 1) { return 0 - 1; }
+    if ((d as u32) > tz_month_days(y as i64, m as u32)) { return 0 - 1; }
+    return tz_days(y as i64, m as u32, d as u32);
+}
+
+// The time field as seconds into the day: "H:MM", "HH:MM" or "HH:MM:SS"
+// -> the seconds, or -1.
+fn sg_tm_secs_of(s: *u8) -> i32 {
+    let n: u32 = strlen(s);
+    let at: u32 = 0;
+    let h: i32 = 0 - 1;
+    if (n >= 4 && s[1] == 58) { h = sg_num(s, 0, 1); at = 2; }
+    else if (n >= 5 && s[2] == 58) { h = sg_num(s, 0, 2); at = 3; }
+    if (h < 0 || h > 23) { return 0 - 1; }
+    let m: i32 = sg_num(s, at, 2);
+    if (m < 0 || m > 59) { return 0 - 1; }
+    let sec: i32 = 0;
+    if (n == at + 5 && s[at + 2] == 58) { sec = sg_num(s, at + 3, 2); }
+    else if (n != at + 2) { return 0 - 1; }
+    if (sec < 0 || sec > 59) { return 0 - 1; }
+    return h * 3600 + m * 60 + sec;
+}
+
+// The line under the fields saying key, or hidden for "".
+fn sg_tm_say(key: *u8) -> void {
+    if (key[0] == 0) { tk_set_flags(&sg_ui, sg_tm_said, TK_F_HIDDEN, 0); return; }
+    let t: [512]u8;         // TK_MSG_BYTES
+    let mn: u8 = TK_MN_NONE;
+    tk_look(&sg_ui, key, 0 as *u8, 0, &t[0], &mn);
+    tk_rewrite_text(&sg_ui, sg_tm_said_t, SG_TM_SAID_CAP, &t[0]);
+    tk_set_flags(&sg_ui, sg_tm_said, 0, TK_F_HIDDEN);
+}
+
+// The button: the clock set to the fields' date and time, in the zone in
+// force; the fields then say the server's time, or the line why not.
+fn sg_tm_set_clock() -> void {
+    let df: *u8 = tk_field_text(&sg_ui, sg_tm_date);
+    let tf: *u8 = tk_field_text(&sg_ui, sg_tm_tod);
+    if (df == (0 as *u8) || tf == (0 as *u8)) { return; }
+    let day: i64 = sg_tm_day_of(df);
+    let secs: i32 = sg_tm_secs_of(tf);
+    if (day < 0 || secs < 0) { sg_tm_say("settings-time-set-bad"); return; }
+    let v: win_time;
+    let rc: i32 = win_time_set(&sg_win.w, day as u32, secs as u32, &v);
+    if (rc != 0) {
+        if (rc == E_OUT_OF_RANGE) { sg_tm_say("settings-time-set-bad"); }
+        else { sg_tm_say("settings-time-set-refused"); }
+        return;
+    }
+    sg_tm_copy(&sg_tm, &v);
+    sg_tm_say("");
+    sg_tm_fields();
 }
 
 // The window is open: what the server has, kept for Revert, its region shown.
@@ -1132,6 +1273,7 @@ fn sg_tm_start() -> void {
     if (win_time_ask(&sg_win.w, 0, &v) == 0) { sg_tm_copy(&sg_tm, &v); }
     sg_tm_copy(&sg_tm_was, &sg_tm);
     sg_tm_show();
+    sg_tm_fields();
     sg_tz_region(sg_region_of(&sg_tm.zone[0]));
 }
 
@@ -1152,6 +1294,7 @@ fn sg_tm_ask(v: *win_time) -> void {
 // Revert or Defaults: the zone, hours and clock as found, or the defaults,
 // the zone's region shown.
 fn sg_tm_button(id: u32) -> void {
+    if (id == sg_tm_set) { sg_tm_set_clock(); return; }
     if (id != sg_tm_revert && id != sg_tm_defaults) { return; }
     let v: win_time;
     if (id == sg_tm_revert) { sg_tm_copy(&v, &sg_tm_was); } else { sg_tm_default(&v); }

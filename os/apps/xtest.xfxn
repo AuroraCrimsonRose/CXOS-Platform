@@ -5725,7 +5725,14 @@ fn tq_saved(name: *u8, zone: *u8, hours: u32, clock: u32) -> u32 {
 // held, said, saved and the zone read, the clock's offset worked out
 // again at once. A zone with no file, a name the store refuses, hours or
 // a clock there are none of, a client not the platform's, and one that
-// cannot be saved change nothing; "" keeps the zone.
+// cannot be saved change nothing; "" keeps the zone. 9272 (2.8c5e3b2): the
+// reply says the hours the zone's region shows (UTC 24, New York by a
+// link's name 12, Kolkata 12, Tokyo 24) and the local date and time now;
+// 9273: the clock set by hand, flags 2, at the local time asked in the
+// zone, a skipped and a repeated hour as tz_utc_of takes them, the first
+// and last seconds the kernel's clock takes; 9274: a second past a day,
+// a moment either side of those, and a client not the platform's refused,
+// nothing set.
 fn st_time_ask(arg: u64) -> i32 {
     if (WIN_TM_LOCAL != SETTINGS_TM_LOCAL) { return 9252; }
     if (st_up() != 0) { return 9252; }
@@ -5750,7 +5757,7 @@ fn st_time_ask(arg: u64) -> i32 {
     // not a name, 48 bytes with no NUL, 13 hours, a clock bit there is none of
     if (rc == 0 && tq_ask(c, 1, "../Config/kernel", 24, 0, &rep) != E_INVALID_ARGS) { rc = 9256; }
     if (rc == 0 && (tq_ask(c, 1, "Asia/Tokyo", 13, 0, &rep) != E_INVALID_ARGS || tq_ask(c, 1, "Asia/Tokyo", 24, 2, &rep) != E_INVALID_ARGS
-        || tq_ask(c, 2, "Asia/Tokyo", 24, 0, &rep) != E_INVALID_ARGS)) { rc = 9256; }
+        || tq_ask(c, 3, "Asia/Tokyo", 24, 0, &rep) != E_INVALID_ARGS)) { rc = 9256; }
     if (rc == 0) {
         let req: ds_req;
         memzero((&req) as *u8, sizeof req);
@@ -5773,8 +5780,62 @@ fn st_time_ask(arg: u64) -> i32 {
     dsv_time_domain(&wx, "kt-nodir/tm");
     if (rc == 0 && (tq_ask(c, 1, "Europe/Dublin", 24, 0, &rep) == 0 || streq(&wx.tm.zone[0], "Japan") == 0
         || wx.tm.hours != 12 || dsv_rtc_offset(&wx.zone, 1, 0, 0) != 32400)) { rc = 9259; }
+    dsv_time_domain(&wx, "tqask");
+    if (rc == 0 && (tq_ask(c, 0, "", 0, 0, &rep) != 0 || rep.ev.c != 24 || wx.tm_region != 24)) { rc = 9272; }
+    if (rc == 0 && (tq_ask(c, 1, "US/Eastern", 0, 0, &rep) != 0 || rep.ev.c != 12 || wx.tm_region != 12)) { rc = 9272; }
+    if (rc == 0 && (tq_ask(c, 1, "Asia/Kolkata", 0, 0, &rep) != 0 || rep.ev.c != 12)) { rc = 9272; }
+    if (rc == 0 && (tq_ask(c, 1, "Asia/Tokyo", 0, 0, &rep) != 0 || rep.ev.c != 24)) { rc = 9272; }
+    if (rc == 0 && (tq_ask(c, 1, "Etc/UTC", 0, 0, &rep) != 0 || rep.ev.c != 24)) { rc = 9272; }
+    // the local date and time now, as the kernel's clock says it (in UTC here)
+    if (rc == 0) {
+        let ci: clock_info;
+        memzero((&ci) as *u8, sizeof ci);
+        if (clock_read(&ci) != 0 || ci.wall_ns == 0) { rc = 9272; }
+        let now: i64 = (ci.wall_ns / NS_PER_S) as i64;
+        let said: i64 = (rep.win as i64) * 86400 + (rep.freed as i64);
+        if (rc == 0 && (rep.freed >= 86400 || said > now || now - said > 60)) { rc = 9272; }
+    }
+    // set in New York: a summer morning; 02:30 skipped (03:30 EDT); 01:30 twice (EDT's)
+    if (rc == 0 && tq_ask(c, 1, "America/New_York", 0, 0, &rep) != 0) { rc = 9273; }
+    if (rc == 0 && (tq_set(c, 22080, 8 * 3600 + 1800) != 0 || wx.tm_sets != 1 || wx.tm_set_s != tq_utc(22080, 12 * 3600 + 1800))) { rc = 9273; }
+    if (rc == 0 && (tq_set(c, 21983, 2 * 3600 + 1800) != 0 || wx.tm_set_s != tq_utc(21983, 7 * 3600 + 1800))) { rc = 9273; }
+    if (rc == 0 && (tq_set(c, 22221, 1 * 3600 + 1800) != 0 || wx.tm_set_s != tq_utc(22221, 5 * 3600 + 1800))) { rc = 9273; }
+    // 19:00 on 31 December 1999 in New York is 2000's first second; 18:59:59 on 31 December 2099 the last
+    if (rc == 0 && (tq_set(c, 10956, 19 * 3600) != 0 || wx.tm_set_s != 946684800)) { rc = 9273; }
+    if (rc == 0 && (tq_set(c, 47481, 19 * 3600 - 1) != 0 || wx.tm_set_s != 4102444799 || wx.tm_sets != 5)) { rc = 9273; }
+    if (rc == 0 && (tq_set(c, 10956, 19 * 3600 - 1) != E_OUT_OF_RANGE || tq_set(c, 47481, 19 * 3600) != E_OUT_OF_RANGE)) { rc = 9274; }
+    if (rc == 0 && tq_set(c, 22080, 86400) != E_INVALID_ARGS) { rc = 9274; }
+    wx.w.client[c].trust = PROC_TRUST_PUBLISHER;
+    if (rc == 0 && tq_set(c, 22080, 3600) != E_ACCESS_DENIED) { rc = 9274; }
+    wx.w.client[c].trust = PROC_TRUST_PLATFORM;
+    if (rc == 0 && (wx.tm_sets != 5 || wx.tm_set_s != 4102444799)) { rc = 9274; }
     wx_down();
     return rc;
+}
+
+// The clock asked to be set from client c to local day, secs (DS_OP_TIME flags 2).
+fn tq_set(c: u32, day: u32, secs: u32) -> i32 {
+    let rep: ds_rep;
+    let req: ds_req;
+    memzero((&req) as *u8, sizeof req);
+    memzero((&rep) as *u8, sizeof rep);
+    req.op = DS_OP_TIME;
+    req.flags = 2;
+    req.w = day;
+    req.h = secs;
+    return dsv_time(&wx, c, &req, &rep);
+}
+
+fn tq_utc(day: u32, secs: u32) -> i64 { return (day as i64) * 86400 + (secs as i64); }
+
+// 1 once the server has set the clock sets times in all, or 0 after a long time.
+fn tq_set_until(sets: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (wx.tm_sets >= sets) { return 1; }
+    }
+    return 0;
 }
 
 // 1 once the server has zone, hours and clock, or 0 after a long time.
@@ -5792,7 +5853,10 @@ fn tq_until(zone: *u8, hours: u32, clock: u32) -> u32 {
 // line saying there are more; Asia chosen, its own listed, "tok" found, Tokyo chosen: in
 // force and saved; a find with no city says so; the 12-hour radio and the
 // clock keeping local time asked and saved, the offset Tokyo's; Revert
-// puts back what it found; Defaults: UTC.
+// puts back what it found; Defaults: UTC. 9275 (2.8c5e3b2): the line
+// saying the region's hours (Dublin's 24 when it opens), the date and
+// time typed and set (Tokyo's 08:30 on 15 June 2030, 23:30 UTC the day
+// before); 9276: a time that is none said so, nothing set.
 fn st_timepage(arg: u64) -> i32 {
     if (st_up() != 0) { return 9260; }
     dsv_ui_load(&wx);
@@ -5807,6 +5871,7 @@ fn st_timepage(arg: u64) -> i32 {
     if (rc == 0 && (st_has_line(&st_clip[0], "Time zone: Europe/Dublin") == 0 || st_has_line(&st_clip[0], "Europe") == 0
         || st_has_line(&st_clip[0], "Dublin") == 0 || st_has_line(&st_clip[0], "London") == 1
         || st_has_line(&st_clip[0], "More cities have that in their name: type more of one.") == 0)) { rc = 9261; }
+    if (rc == 0 && st_has_line(&st_clip[0], "This region shows the time of day in 24 hours.") == 0) { rc = 9275; }
     // from the sidebar: the regions, up three to Asia; the field; the cities
     if (rc == 0) {
         st_settle();
@@ -5853,6 +5918,35 @@ fn st_timepage(arg: u64) -> i32 {
         sa_key(KC_SPACE, 32);
         if (tq_until("Asia/Tokyo", 12, WIN_TM_LOCAL) == 0 || tq_saved("tqpage", "Asia/Tokyo", 12, SETTINGS_TM_LOCAL) == 0
             || wx.rtc_told != 32400) { rc = 9264; }
+    }
+    // past local time: the date, the time, Set the clock
+    if (rc == 0) {
+        let sets: u32 = wx.tm_sets;
+        st_settle();
+        sa_key(KC_TAB, 9);
+        sa_key_mods(KC_A, 97, KEYMOD_CTRL);
+        tr_keys_of("2030-06-15");
+        st_settle();
+        sa_key(KC_TAB, 9);
+        sa_key_mods(KC_A, 97, KEYMOD_CTRL);
+        tr_keys_of("08:30");
+        st_settle();
+        sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        if (tq_set_until(sets + 1) == 0 || wx.tm_set_s != tq_utc(22080, 8 * 3600 + 1800) - 32400) { rc = 9275; }
+    }
+    // back to the time: 25:00 is none; said, nothing set
+    if (rc == 0) {
+        st_settle();
+        sa_key_mods(KC_TAB, 9, KEYMOD_SHIFT);
+        sa_key_mods(KC_A, 97, KEYMOD_CTRL);
+        tr_keys_of("25:00");
+        sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        st_settle();
+        rc = st_clip_by(0);
+        if (rc == 0 && (st_has_line(&st_clip[0], "Write the date as 2027-03-14 and the time as 13:30, from 2000 to 2099.") == 0
+            || wx.tm_set_s != tq_utc(22080, 8 * 3600 + 1800) - 32400)) { rc = 9276; }
     }
     // Revert: as it found them
     if (rc == 0) {
@@ -7313,6 +7407,7 @@ fn all() -> void {
     test_run("signers: a vault, read as the kernel does", kt_vault,                  30000);
     test_run("licences: the index, read as About reads it", lt_index,               30000);
     test_run("time zones: read whole, UTC to local",    tt_zones,                   60000);
+    test_run("time zones: local to UTC, region hours",  tt_local,                   60000);
     test_run("time: the zone and the hardware clock's offset", st_time,          60000);
     test_run("settings: Super+, asks for it",           ln_super_comma,             30000);
     test_run("launcher: Super, a search, Enter",        ln_window,                  300000);

@@ -729,18 +729,20 @@ set(LOCALE_FILES ${GALLERY_EN} ${GALLERY_QPS} ${SETTINGS_EN} ${PLURALS_XPLT})
 # reads them whole. The list file is the rule's output, so the directory is
 # rebuilt whole whenever the data or cxk changes. zone1970.tab goes beside
 # them as it is: the zones by country, for Settings' Date & Time page to
-# list (2.8c5e3b1).
+# list (2.8c5e3b1). hours.tab: each of its zones's region's hours, 12 or 24,
+# from CLDR's timeData.json (vendor/cldr, Unicode License v3; 2.8c5e3b2).
 set(TZDATA_DIR  ${SRC_DIR}/vendor/tzdata)
+set(CLDR_TIMEDATA ${SRC_DIR}/vendor/cldr/timeData.json)
 file(GLOB TZDATA_FILES ${TZDATA_DIR}/*)
 set(ZONES_DIR   ${BUILD_DIR}/zones)
 set(ZONES_LIST  ${BUILD_DIR}/zones.list)
 add_custom_command(
     OUTPUT ${ZONES_LIST}
     COMMAND ${CMAKE_COMMAND} -E rm -rf ${ZONES_DIR}
-    COMMAND ${CXK} tz build ${TZDATA_DIR} -o ${ZONES_DIR} --list ${ZONES_LIST}
+    COMMAND ${CXK} tz build ${TZDATA_DIR} -o ${ZONES_DIR} --list ${ZONES_LIST} --hours ${CLDR_TIMEDATA}
     COMMAND ${CMAKE_COMMAND} -E copy ${TZDATA_DIR}/zone1970.tab ${ZONES_DIR}/zone1970.tab
-    DEPENDS ${TZDATA_FILES} ${CXK}
-    COMMENT "TZ vendor/tzdata -> zones/<Area>/<City>.xtz, links.xtzl, zone1970.tab"
+    DEPENDS ${TZDATA_FILES} ${CLDR_TIMEDATA} ${CXK}
+    COMMENT "TZ vendor/tzdata -> zones/<Area>/<City>.xtz, links.xtzl, hours.tab, zone1970.tab"
 )
 
 # ---- the desktop's background: JPEG -> QOI, staged to /System/Backgrounds ----

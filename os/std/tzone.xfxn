@@ -377,6 +377,36 @@ fn tz_local(z: *tz_zone, t: i64, c: *tz_civil) -> u32 {
     return ty;
 }
 
+// The moment, seconds since 1970 UTC, that the local time `local` (seconds
+// since 1970 as the wall clock in z reads them) names. Every moment it can
+// name lies within an offset's reach (25 hours) of local, so the offsets
+// in force at either end of that reach are the ones that can apply when
+// no two changes are closer than 50 hours; a moment between two closer
+// ones is found from the offset the earlier gives. A local time two
+// moments have (the hour a clock goes back) is the earlier; one none has
+// (the hour a clock skips) is taken at the offset before the skip, so it
+// lands as far past the skip as it was into it, as mktime does for a time
+// of unknown summer time.
+fn tz_utc_of(z: *tz_zone, local: i64) -> i64 {
+    let reach: i64 = TZ_UTOFF_MAX as i64;
+    let before: i32 = tz_utoff(z, tz_lookup(z, local - reach));
+    let after: i32 = tz_utoff(z, tz_lookup(z, local + reach));
+    let tb: i64 = local - before as i64;
+    let ta: i64 = local - after as i64;
+    let okb: bool = tz_utoff(z, tz_lookup(z, tb)) == before;
+    let oka: bool = tz_utoff(z, tz_lookup(z, ta)) == after;
+    if (okb && oka) {
+        if (ta < tb) { return ta; }
+        return tb;
+    }
+    if (okb) { return tb; }
+    if (oka) { return ta; }
+    let mid: i32 = tz_utoff(z, tz_lookup(z, tb));
+    let tm: i64 = local - mid as i64;
+    if (tz_utoff(z, tz_lookup(z, tm)) == mid) { return tm; }
+    return tb;
+}
+
 // ---- the links table: XTZL, every old name and the zone it ends at ----
 
 const TZL_MAGIC: u32 = 0x4C5A5458;   // 'X','T','Z','L'

@@ -1,0 +1,206 @@
+# 2.8c5e3b2: the hours each zone's region shows, from CLDR (cxk tz build
+# --hours, /System/Zones/hours.tab, tz_hours), the local time set by hand
+# (tz_utc_of; DS_OP_TIME flags 2, win_time_set), and Settings' Date & Time
+# page saying the region's hours and setting the clock.
+# Tests: TzTests (host); xtest's "time zones: local to UTC, region hours"
+# (tt_local), "time: asked of the server" (st_time_ask) and "settings:
+# Date & Time, the whole way" (st_timepage).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the DevKit ----
+
+[k-not-twelve-hours]
+expect = dotnet: CXEX.Tests.Unit.TzTests.Time_data_keys_that_are_a_locales_not_a_regions_are_passed_over
+edit = devkit/CXEX.Build/Time/TzHours.cs
+<<<
+        "h" or "K" => 12,
+===
+        "h" => 12,
+>>>
+
+[unlisted-country-not-the-worlds]
+expect = dotnet: CXEX.Tests.Unit.TzTests.Each_zone_shows_its_first_countrys_hours_and_the_rest_the_worlds
+edit = devkit/CXEX.Build/Time/TzHours.cs
+<<<
+        zones.Select(z => (z.Zone, d.Regions.TryGetValue(z.Country, out int h) ? h : d.World))
+===
+        zones.Select(z => (z.Zone, d.Regions.TryGetValue(z.Country, out int h) ? h : 12))
+>>>
+
+# ---- the library: red in the server's test too, so alone ----
+
+[repeated-hour-the-later]
+expect = x: time zones: local to UTC, region hours @ step 9268
+expect = x: time: asked of the server @ step 9273
+narrow = yes
+edit = os/std/tzone.xfxn
+<<<
+        if (ta < tb) { return ta; }
+===
+        if (ta > tb) { return ta; }
+>>>
+
+[skipped-hour-at-the-offset-after]
+expect = x: time zones: local to UTC, region hours @ step 9268
+expect = x: time: asked of the server @ step 9273
+narrow = yes
+edit = os/std/tzone.xfxn
+<<<
+    if (tz_utoff(z, tz_lookup(z, tm)) == mid) { return tm; }
+    return tb;
+===
+    if (tz_utoff(z, tz_lookup(z, tm)) == mid) { return tm; }
+    return ta;
+>>>
+
+[a-zones-own-line-passed-over]
+expect = x: time zones: local to UTC, region hours @ step 9270
+expect = x: time: asked of the server @ step 9272
+narrow = yes
+edit = os/std/zones.xfxn
+<<<
+                if (found == 0 && tz_cmp(&src[at], tab - at, name, nl) == 0) { found = h; }
+===
+                if (found == 0 && tz_cmp(&src[at], tab - at, name, nl) == 0) { found = 0; }
+>>>
+
+[world-not-first-taken]
+expect = x: time zones: local to UTC, region hours @ step 9271
+narrow = yes
+group = h1
+edit = os/std/zones.xfxn
+<<<
+                if (tab - at != 1 || src[at] != '*') { return 0; }
+===
+                if (tab == at) { return 0; }
+>>>
+
+[name-out-of-form-taken]
+expect = x: time zones: local to UTC, region hours @ step 9271
+narrow = yes
+group = h2
+edit = os/std/zones.xfxn
+<<<
+                if (!tz_name_ok(&src[at], tab - at)) { return 0; }
+===
+>>>
+
+# ---- the server ----
+
+[region-not-said]
+expect = x: time: asked of the server @ step 9272
+expect = x: settings: Date & Time, the whole way @ step 9275
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    rep.ev.c = s.tm_region as i32;
+===
+>>>
+
+[region-kept-from-the-old-zone]
+expect = x: time: asked of the server @ step 9272
+narrow = yes
+group = h1
+edit = os/std/dserver.xfxn
+<<<
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); dsv_time_region(s); }
+===
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+>>>
+
+[local-time-now-not-said]
+expect = x: time: asked of the server @ step 9272
+narrow = yes
+group = h2
+edit = os/std/dserver.xfxn
+<<<
+        rep.freed = (local % 86400) as u32;
+===
+        rep.freed = 0;
+>>>
+
+[set-in-utc-not-the-zone]
+expect = x: time: asked of the server @ step 9273
+expect = x: settings: Date & Time, the whole way @ step 9275
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (s.zone.size != 0) { t = tz_utc_of(&s.zone, local); }
+===
+    if (s.zone.size == 99999) { t = tz_utc_of(&s.zone, local); }
+>>>
+
+[moment-outside-the-kernels-clock-taken]
+expect = x: time: asked of the server @ step 9274
+narrow = yes
+group = h3
+edit = os/std/dserver.xfxn
+<<<
+    if (t < (CLOCK_SET_MIN / NS_PER_S) as i64 || t > (CLOCK_SET_MAX / NS_PER_S) as i64) { return E_OUT_OF_RANGE; }
+===
+>>>
+
+[second-past-a-day-taken]
+expect = x: time: asked of the server @ step 9274
+narrow = yes
+group = h4
+edit = os/std/dserver.xfxn
+<<<
+    if (secs >= 86400) { return E_INVALID_ARGS; }
+===
+>>>
+
+[anyone-sets-the-clock]
+expect = x: time: asked of the server @ step 9274
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (req.flags != 0 && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+===
+    if (req.flags == 1 && s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+>>>
+
+# ---- the page ----
+
+[region-line-never-written]
+expect = x: settings: Date & Time, the whole way @ step 9275
+narrow = yes
+group = h1
+edit = os/apps/settings_app.xfxn
+<<<
+    tk_rewrite_text(&sg_ui, sg_tm_region_t, SG_TM_REGION_CAP, &t[0]);
+===
+>>>
+
+[date-a-day-late]
+expect = x: settings: Date & Time, the whole way @ step 9275
+narrow = yes
+group = h2
+edit = os/apps/settings_app.xfxn
+<<<
+    return tz_days(y as i64, m as u32, d as u32);
+===
+    return tz_days(y as i64, m as u32, (d + 1) as u32);
+>>>
+
+[hour-past-23-taken]
+expect = x: settings: Date & Time, the whole way @ step 9276
+narrow = yes
+group = h3
+edit = os/apps/settings_app.xfxn
+<<<
+    if (h < 0 || h > 23) { return 0 - 1; }
+===
+    if (h < 0) { return 0 - 1; }
+>>>
+
+[set-button-unheard]
+expect = x: settings: Date & Time, the whole way @ step 9275
+narrow = yes
+group = h4
+edit = os/apps/settings_app.xfxn
+<<<
+    if (id == sg_tm_set) { sg_tm_set_clock(); return; }
+===
+    if (id == sg_tm_set + 100000) { sg_tm_set_clock(); return; }
+>>>
