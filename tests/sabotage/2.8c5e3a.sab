@@ -1,0 +1,190 @@
+# 2.8c5e3a: the time zone and the hardware clock: time.xuco (`zone`,
+# `hours`, `hardware_clock`), read by the display server at its start,
+# which tells the kernel how far the hardware clock is ahead of UTC
+# (SYS_CLOCK_SET's CLOCK_OP_RTC_OFFSET) then and at each look a minute
+# apart when the kernel holds another (a summer-time change).
+# Tests: the boot's "display server: the session goes on with no window
+# open" (steps 2 and 9); xtest's "time: the zone and the hardware clock's
+# offset" (st_time).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the server and the kernel ----
+
+[server-never-tells]
+expect = display server: the session goes on with no window open @ step 2
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        dsv_time_now(s, 1);
+===
+        s.tm_due = 0;
+>>>
+
+[server-never-looks-again]
+expect = display server: the session goes on with no window open @ step 9
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (s.tm_live == 1 && s.tm_due != 0 && time_now_ms() >= s.tm_due) { dsv_time_now(s, 0); }
+===
+    if (s.tm_live == 1 && s.tm_due != 0 && time_now_ms() >= s.tm_due + 600000) { dsv_time_now(s, 0); }
+>>>
+
+# ---- the offset ----
+
+[local-clock-ignored]
+expect = x: time: the zone and the hardware clock's offset @ step 9245
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (local == 0 || z.size == 0) { return 0; }
+===
+    if (local == 0 || z.size == 0 || local == 1) { return 0; }
+>>>
+
+[as-read-taken-for-utc]
+expect = x: time: the zone and the hardware clock's offset @ step 9246
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (as_read == 1) { t = wall_s - (tz_utoff(z, tz_lookup(z, wall_s)) as i64); }
+===
+    if (as_read == 2) { t = wall_s - (tz_utoff(z, tz_lookup(z, wall_s)) as i64); }
+>>>
+
+[as-read-the-wrong-way]
+expect = x: time: the zone and the hardware clock's offset @ step 9246
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (as_read == 1) { t = wall_s - (tz_utoff(z, tz_lookup(z, wall_s)) as i64); }
+===
+    if (as_read == 1) { t = wall_s + (tz_utoff(z, tz_lookup(z, wall_s)) as i64); }
+>>>
+
+# ---- the look each minute ----
+
+[tells-every-look]
+expect = x: time: the zone and the hardware clock's offset @ step 9248
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (s.rtc_tells != 0 && off == kern_off) { return; }
+===
+    if (s.rtc_tells != 0 && off == kern_off + 1) { return; }
+>>>
+
+[tells-once]
+expect = x: time: the zone and the hardware clock's offset @ step 9249
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (s.rtc_tells != 0 && off == kern_off) { return; }
+===
+    if (s.rtc_tells != 0) { return; }
+>>>
+
+[minds-its-own-not-the-kernels]
+# the offset told last, not the kernel's: anyone's change stays
+expect = x: time: the zone and the hardware clock's offset @ step 9249
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (s.rtc_tells != 0 && off == kern_off) { return; }
+===
+    if (s.rtc_tells != 0 && off == s.rtc_told) { return; }
+>>>
+
+[looks-a-minute-on-not-at-the-minute]
+expect = x: time: the zone and the hardware clock's offset @ step 9248
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    s.tm_due = now_ms + (60000 - wall_ms % 60000) + DSV_TM_LATE;
+===
+    s.tm_due = now_ms + 60000 + DSV_TM_LATE + (wall_ms - wall_ms);
+>>>
+
+[unknown-time-told]
+expect = x: time: the zone and the hardware clock's offset @ step 9250
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    if (wall_ns == 0) { s.tm_due = now_ms + 60000; return; }
+===
+    if (wall_ns == 1) { s.tm_due = now_ms + 60000; return; }
+>>>
+
+[test-server-tells-the-kernel]
+# a test's server would move the kernel's offset; its answer is not 0
+# as an untold one is (the xtest is platform-signed: it is taken)
+expect = x: time: the zone and the hardware clock's offset @ step 9247
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        s.tm_live = 1;
+        dsv_time_now(s, 1);
+===
+        dsv_time_now(s, 1);
+>>>
+edit = os/std/dserver.xfxn
+<<<
+    settings_time_default(&s.tm);
+===
+    settings_time_default(&s.tm);
+    s.tm_live = 1;
+>>>
+
+# ---- the store ----
+
+[zone-not-saved]
+expect = x: time: the zone and the hardware clock's offset @ step 9242
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    n = settings_cat(&body[0], sizeof body, n, &v.zone[0]);
+===
+    n = settings_cat(&body[0], sizeof body, n, "Etc/UTC");
+>>>
+
+[local-not-read]
+expect = x: time: the zone and the hardware clock's offset @ step 9242
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+        if (streq(&s[0], "local") == 1) { v.flags = v.flags | SETTINGS_TM_LOCAL; }
+===
+        if (streq(&s[0], "locale") == 1) { v.flags = v.flags | SETTINGS_TM_LOCAL; }
+>>>
+
+[any-zone-name-stored]
+expect = x: time: the zone and the hardware clock's offset @ step 9243
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    if (!tz_name_ok(&v.zone[0], n)) { return 0; }
+===
+    if (n == 0) { return 0; }
+>>>
+
+[no-nul-taken]
+expect = x: time: the zone and the hardware clock's offset @ step 9243
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+    while (n < 48 && v.zone[n] != 0) { n += 1; }
+    if (n >= 48) { return 0; }
+===
+    while (n < 47 && v.zone[n] != 0) { n += 1; }
+    if (n >= 48) { return 0; }
+>>>
+
+[any-zone-name-read]
+expect = x: time: the zone and the hardware clock's offset @ step 9244
+narrow = yes
+edit = os/std/settings.xfxn
+<<<
+        if (tz_name_ok(&s[0], k)) { strcopy(&v.zone[0], &s[0], 48); }
+===
+        if (k > 0) { strcopy(&v.zone[0], &s[0], 48); }
+>>>

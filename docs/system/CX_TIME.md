@@ -4,7 +4,8 @@
 The kernel keeps one wall clock, in UTC (`kernel/CX_SYSCALLS_IPC.md`, "The
 wall clock"; roadmap 2.8c5e1). Everything local to a place, its offset, its
 summer time and its abbreviation, is the X library's, from the tz database
-(roadmap 2.8c5e2). The Date & Time page and the taskbar's clock are 2.8c5e3.
+(roadmap 2.8c5e2). The session's zone and the hardware clock's offset are
+2.8c5e3a; the Date & Time page 2.8c5e3b, the taskbar's clock 2.8c5e3c.
 
 ## The tz database
 
@@ -68,6 +69,29 @@ reads from the disk: `tz_load(&zone, "Europe/Dublin")` takes a zone's name
 or a link's, and refuses a name not made as the database makes them, so
 none reaches outside `/System/Zones`.
 
+## The session's zone and the hardware clock
+
+`/Shared/Config/time.xuco` (`std/settings.xfxn`, `settings_time`):
+`zone`, a zone's name or a link's (`tz_name_ok`; default `Etc/UTC`);
+`hours`, `auto`, `12` or `24` (`auto`: as the region shows them, 2.8c5e3b);
+`hardware_clock`, `utc` (the default) or `local`, for a machine shared with
+Windows, which keeps the PC's clock in local time. A value the store
+would refuse is kept out when read.
+
+The display server reads it at its start (`dsv_time_load`) and keeps the
+kernel told how far the hardware clock is ahead of UTC (`SYS_CLOCK_SET`,
+`CLOCK_OP_RTC_OFFSET`; the server is platform-signed): 0 for a clock
+keeping UTC or a zone with no file, else the zone's offset now
+(`dsv_rtc_offset`). Its first look tells the kernel whatever it holds,
+since the kernel's first offset says what the boot's reading meant; a
+clock still as the boot read it (`CLOCK_SRC_RTC`, no offset told) is local
+time taken for UTC, so the moment is the reading less the zone's offset
+there, wrong only within an offset of a change. Then it looks again just
+past each minute of the wall clock (every change since 1970 is on a
+minute), and tells the kernel again when it holds another offset: a
+summer-time change, or anyone else's (`dsv_time_tick`). A test's server
+works the offset out and tells no kernel (`tm_live`).
+
 ## How it is held
 
 - **zic and zdump** (`TzZdumpDiffTests`, CI container): the host's zic
@@ -86,3 +110,9 @@ none reaches outside `/System/Zones`.
 - **Boot** (xtest "time zones: read whole, UTC to local", 9233-9240): the
   files the install put on the disk, by name and by link, every link's
   zone read whole, a broken copy refused.
+- **The session** (2.8c5e3a): xtest "time: the zone and the hardware
+  clock's offset" (9241-9251) holds `time.xuco`, the offset in Tokyo, Ireland
+  and New York (as read), and the look each minute with made-up times;
+  the kernel's "display server: the session goes on with no window open"
+  sees the real server tell the kernel at its start (step 2), and put
+  back an offset the kernel was given within its next minute (step 9).

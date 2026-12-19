@@ -43,6 +43,7 @@ import "file.xfxn";
 import "xdata.xfxn";
 import "string.xfxn";
 import "fmt.xfxn";
+import "tzone.xfxn";       // 2.8c5e3a: a zone's name, as the tz database makes them
 
 const SETTINGS_MAX: u32 = 2048;      // largest settings document
 const SETTINGS_SLOTS: u32 = 2;
@@ -1025,5 +1026,90 @@ fn settings_top_save(name: *u8, t: *settings_top) -> i32 {
         i += 1;
     }
     n = settings_cat(&body[0], sizeof body, n, "\n]");
+    return settings_store("/Shared/Config", name, "xuco", &body[0]);
+}
+
+// ---- the time zone and the hardware clock (roadmap 2.8c5e3a) ----
+//
+// /Shared/Config/<name>.<slot>.xuco, name "time" (a test's own otherwise):
+// `zone`, the time zone, a zone's name or a link's as the tz database
+// makes them ("Europe/Dublin"; std/zones.xfxn finds it in /System/Zones),
+// at most 47 bytes (tz_name_ok); `hours`, "auto", "12" or "24", how the
+// time of day is shown ("auto": as the region does, the Date & Time page's
+// to say, 2.8c5e3b); `hardware_clock`, "utc" or "local", the time the PC's
+// own clock keeps (local for a machine shared with Windows, which keeps it
+// so). The display server reads it when it starts and tells the kernel how
+// far the hardware clock is ahead of UTC then and at each summer-time
+// change (std/dserver.xfxn, dsv_time_tick; SYS_CLOCK_SET's
+// CLOCK_OP_RTC_OFFSET).
+
+const SETTINGS_TM_LOCAL: u32 = 1;       // the hardware clock keeps local time
+
+struct settings_time {
+    zone: [48]u8,       // TZ_NAME, NUL-terminated
+    hours: u32,         // 0 auto, 12 or 24
+    flags: u32          // SETTINGS_TM_*
+}
+
+// The defaults: UTC, the hours as the region shows them, a hardware clock
+// keeping UTC.
+fn settings_time_default(v: *settings_time) -> void {
+    strcopy(&v.zone[0], "Etc/UTC", 48);
+    v.hours = 0;
+    v.flags = 0;
+}
+
+// 1 if v is one the store takes: a name the tz database could have, with
+// its NUL within the 48 bytes.
+fn settings_time_ok(v: *settings_time) -> u32 {
+    if ((v.flags & (0 - 1 - SETTINGS_TM_LOCAL)) != 0) { return 0; }
+    if (v.hours != 0 && v.hours != 12 && v.hours != 24) { return 0; }
+    let n: u32 = 0;
+    while (n < 48 && v.zone[n] != 0) { n += 1; }
+    if (n >= 48) { return 0; }
+    if (!tz_name_ok(&v.zone[0], n)) { return 0; }
+    return 1;
+}
+
+// What domain name saved into v: each field left as it was if not saved,
+// or not one the store takes.
+fn settings_time_read(name: *u8, v: *settings_time) -> void {
+    let text: [512]u8;
+    let seq: u32 = 0;
+    let n: i32 = settings_load("/Shared/Config", name, "xuco", &text[0], sizeof text, &seq);
+    if (n <= 0) { return; }
+    let s: [48]u8;
+    if (settings_get_str(&text[0], n as u32, "zone", &s[0], sizeof s) == 1) {
+        let k: u32 = strlen(&s[0]);
+        if (tz_name_ok(&s[0], k)) { strcopy(&v.zone[0], &s[0], 48); }
+    }
+    if (settings_get_str(&text[0], n as u32, "hours", &s[0], sizeof s) == 1) {
+        if (streq(&s[0], "auto") == 1) { v.hours = 0; }
+        else if (streq(&s[0], "12") == 1) { v.hours = 12; }
+        else if (streq(&s[0], "24") == 1) { v.hours = 24; }
+    }
+    if (settings_get_str(&text[0], n as u32, "hardware_clock", &s[0], sizeof s) == 1) {
+        if (streq(&s[0], "local") == 1) { v.flags = v.flags | SETTINGS_TM_LOCAL; }
+        else if (streq(&s[0], "utc") == 1) { v.flags = v.flags & (0 - 1 - SETTINGS_TM_LOCAL); }
+    }
+}
+
+// v saved as domain name: 0, E_INVALID_ARGS (not settings_time_ok), or the
+// store's error.
+fn settings_time_save(name: *u8, v: *settings_time) -> i32 {
+    if (settings_time_ok(v) == 0) { return E_INVALID_ARGS; }
+    let body: [160]u8;
+    let n: u32 = 0;
+    body[0] = 0;
+    n = settings_cat(&body[0], sizeof body, n, "zone = \"");
+    n = settings_cat(&body[0], sizeof body, n, &v.zone[0]);
+    n = settings_cat(&body[0], sizeof body, n, "\"\nhours = \"");
+    if (v.hours == 12) { n = settings_cat(&body[0], sizeof body, n, "12"); }
+    else if (v.hours == 24) { n = settings_cat(&body[0], sizeof body, n, "24"); }
+    else { n = settings_cat(&body[0], sizeof body, n, "auto"); }
+    n = settings_cat(&body[0], sizeof body, n, "\"\nhardware_clock = \"");
+    if ((v.flags & SETTINGS_TM_LOCAL) != 0) { n = settings_cat(&body[0], sizeof body, n, "local"); }
+    else { n = settings_cat(&body[0], sizeof body, n, "utc"); }
+    n = settings_cat(&body[0], sizeof body, n, "\"");
     return settings_store("/Shared/Config", name, "xuco", &body[0]);
 }

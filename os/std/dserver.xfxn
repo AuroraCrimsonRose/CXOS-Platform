@@ -20,6 +20,7 @@ import "window.xfxn";
 import "time.xfxn";
 import "fontfile.xfxn";     // 2.8a′4: the UI faces it shares
 import "settings.xfxn";
+import "zones.xfxn";        // 2.8c5e3a: the zone, for the hardware clock's offset
 
 const DSV_KEY_EP: u64 = 1;
 const DSV_KEY_INPUT: u64 = 2;
@@ -95,7 +96,22 @@ struct dsv {
     // 2.8c5d2b: the settings domain apps' own commands are kept in
     // ("commands", each app's "commands-<program>"; a virtual screen's: none
     // until a test names one)
-    cmds_name: [16]u8
+    cmds_name: [16]u8,
+    // 2.8c5e3a: the time zone and the hardware clock, as the settings domain
+    // tm_name holds them ("time"; a virtual screen's: none until a test
+    // names one), the zone loaded (size 0: none, so UTC), and the offset the
+    // kernel was last told the hardware clock keeps (dsv_time_tick): how
+    // many times, its answer, and when to look again (ms on the monotonic
+    // clock, 0 never). Only the real screen's server tells the kernel
+    // (tm_live); a test's works it out alone.
+    tm: settings_time,
+    tm_name: [16]u8,
+    tm_live: u32,
+    zone: tz_zone,
+    rtc_told: i32,
+    rtc_tells: u32,
+    rtc_rc: i32,
+    tm_due: u64
 }
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
@@ -153,7 +169,68 @@ fn dsv_init(s: *dsv, width: u32, height: u32, cursor_w: u32, cursor_h: u32) -> i
     dsv_input_apply(s);
     if (width == 0 || width == DSV_VIRTIO_GPU) { dsv_keys_load(s, "keys"); }
     if (width == 0 || width == DSV_VIRTIO_GPU) { strcopy(&s.cmds_name[0], "commands", 16); }
+    settings_time_default(&s.tm);
+    if (width == 0 || width == DSV_VIRTIO_GPU) {
+        dsv_time_load(s, "time");
+        s.tm_live = 1;
+        dsv_time_now(s, 1);
+    }
     return 0;
+}
+
+// ---- the time zone and the hardware clock (2.8c5e3a) ----
+
+// Take the zone and the hardware clock's time from settings domain name
+// (/Shared/Config), and the zone from /System/Zones: none (UTC) if it
+// cannot be read.
+fn dsv_time_load(s: *dsv, name: *u8) -> void {
+    strcopy(&s.tm_name[0], name, 16);
+    settings_time_read(&s.tm_name[0], &s.tm);
+    tz_load(&s.zone, &s.tm.zone[0]);
+}
+
+// The seconds a hardware clock is ahead of UTC at wall_s (seconds since
+// 1970 UTC) in zone z: 0 for one keeping UTC (local 0) or with no zone,
+// else the zone's offset then. as_read 1: wall_s is the hardware clock as
+// the boot read it, local time taken for UTC, so the moment is wall_s less
+// the offset there (wrong only within an offset of a change, as any
+// reading of a clock kept in local time is).
+fn dsv_rtc_offset(z: *tz_zone, local: u32, wall_s: i64, as_read: u32) -> i32 {
+    if (local == 0 || z.size == 0) { return 0; }
+    let t: i64 = wall_s;
+    if (as_read == 1) { t = wall_s - (tz_utoff(z, tz_lookup(z, wall_s)) as i64); }
+    return tz_utoff(z, tz_lookup(z, t));
+}
+
+const DSV_TM_LATE: u64 = 50;    // ms past the minute: a slewed wall clock may lag the monotonic one
+
+// At wall_ns (0: the time is not known), with the kernel holding kern_off
+// as the hardware clock's offset, and now_ms on the monotonic clock: the
+// kernel told the offset if this is the server's first look or it holds
+// another (a summer-time change, or anyone else's), and the next look due
+// just past the wall clock's next minute, when a change can come (every
+// change since 1970 is on a minute). as_read as dsv_rtc_offset takes it.
+fn dsv_time_tick(s: *dsv, wall_ns: u64, kern_off: i32, now_ms: u64, as_read: u32) -> void {
+    if (wall_ns == 0) { s.tm_due = now_ms + 60000; return; }
+    let wall_ms: u64 = wall_ns / NS_PER_MS;
+    s.tm_due = now_ms + (60000 - wall_ms % 60000) + DSV_TM_LATE;
+    let off: i32 = dsv_rtc_offset(&s.zone, s.tm.flags & SETTINGS_TM_LOCAL, (wall_ns / NS_PER_S) as i64, as_read);
+    if (s.rtc_tells != 0 && off == kern_off) { return; }
+    s.rtc_told = off;
+    s.rtc_tells += 1;
+    if (s.tm_live == 1) { s.rtc_rc = clock_set(CLOCK_OP_RTC_OFFSET, off as i64); }
+}
+
+// dsv_time_tick at the kernel's wall clock now. first 1: the server's first
+// look, when a clock still as the boot read it (from the hardware clock,
+// no offset told yet) is local time taken for UTC.
+fn dsv_time_now(s: *dsv, first: u32) -> void {
+    let ci: clock_info;
+    memzero((&ci) as *u8, sizeof ci);
+    if (clock_read(&ci) != 0) { ci.wall_ns = 0; }
+    let as_read: u32 = 0;
+    if (first == 1 && ci.source == CLOCK_SRC_RTC && ci.rtc_offset == 0) { as_read = 1; }
+    dsv_time_tick(s, ci.wall_ns, ci.rtc_offset, time_now_ms(), as_read);
 }
 
 // ---- always on top, remembered per app (2.8c3b) ----
@@ -1216,6 +1293,7 @@ fn dsv_settle(s: *dsv) -> void {
     // compose is not followed at once by another.
     dsv_list_settle(s);
     dsv_top_settle(s);
+    if (s.tm_live == 1 && s.tm_due != 0 && time_now_ms() >= s.tm_due) { dsv_time_now(s, 0); }
     if (s.comp.damage.n == 0) { dsv_compose(s); }
     else if (time_now_ms() >= s.next_frame) {
         dsv_compose(s);

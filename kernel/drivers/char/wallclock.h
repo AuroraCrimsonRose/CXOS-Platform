@@ -31,6 +31,10 @@ uint64_t wallclock_now_s(void);
 void     wallclock_info(struct clock_info *ci);
 /* SYS_CLOCK_SET once the caller is known to be allowed: E_OK or E_*. */
 int      wallclock_op(uint32_t op, int64_t value);
+/* How many CLOCK_OP_RTC_OFFSETs have been taken since boot: the session's
+   self-test sees its display server tell the hardware clock's offset
+   (2.8c5e3a). */
+uint32_t wallclock_offsets_told(void);
 
 /* For the self-tests: the state as it is, and put back exactly (the hardware
    clock written to match). */

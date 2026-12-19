@@ -5591,6 +5591,102 @@ fn st_layout(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- the time zone and the hardware clock (2.8c5e3a) ----
+
+// time.xuco: UTC by default, the hours as the region shows them, a hardware
+// clock keeping UTC; a zone, 12 hours and a local clock saved and read
+// back; a name the tz database could not have, hours other than 12 or 24
+// and an unknown flag refused by the store, and kept out when read; the
+// hardware clock's offset in a zone without summer time, Ireland's
+// around a change, and New York's as a boot reads a local clock; and a
+// server's look each minute telling it at the start, then only when the
+// kernel holds another (the change, or anyone's; a test's server tells
+// no kernel), none for a time not known, and UTC for a zone with no file.
+fn st_time(arg: u64) -> i32 {
+    let v: settings_time;
+    let r: settings_time;
+    settings_time_default(&v);
+    if (streq(&v.zone[0], "Etc/UTC") == 0 || v.hours != 0 || v.flags != 0 || settings_time_ok(&v) != 1) { return 9241; }
+    strcopy(&v.zone[0], "Europe/Dublin", 48);
+    v.hours = 12;
+    v.flags = SETTINGS_TM_LOCAL;
+    if (settings_time_save("tmtest", &v) != 0) { return 9242; }
+    settings_time_default(&r);
+    settings_time_read("tmtest", &r);
+    if (streq(&r.zone[0], "Europe/Dublin") == 0 || r.hours != 12 || r.flags != SETTINGS_TM_LOCAL) { return 9242; }
+    strcopy(&v.zone[0], "../Config/kernel", 48);
+    if (settings_time_save("tmtest", &v) != E_INVALID_ARGS) { return 9243; }
+    strcopy(&v.zone[0], "Asia/Tokyo", 48);
+    v.hours = 13;
+    if (settings_time_ok(&v) != 0) { return 9243; }
+    v.hours = 24;
+    v.flags = 2;
+    if (settings_time_ok(&v) != 0) { return 9243; }
+    v.flags = 0;
+    // forty-seven bytes at most, with no NUL to stop at in the forty-eighth
+    let i: u32 = 0;
+    while (i < 48) { v.zone[i] = 97; i += 1; }
+    if (settings_time_ok(&v) != 0) { return 9243; }
+    v.zone[47] = 0;
+    if (settings_time_ok(&v) != 1) { return 9243; }
+    if (settings_store("/Shared/Config", "tmtest", "xuco",
+        "zone = \"Asia/../Tokyo\"\nhours = \"13\"\nhardware_clock = \"both\"\n") != 0) { return 9244; }
+    settings_time_default(&r);
+    settings_time_read("tmtest", &r);
+    if (streq(&r.zone[0], "Etc/UTC") == 0 || r.hours != 0 || r.flags != 0) { return 9244; }
+
+    // the offset: Tokyo's nine hours all year, none for a clock keeping UTC
+    // or with no zone; Ireland's an hour from 01:00 UTC on 28 March 2027
+    let t: i64 = tt_utc(2027, 3, 28, 1);
+    if (tz_load(&tt_z, "Asia/Tokyo") as usize != 0) { return 9245; }
+    if (dsv_rtc_offset(&tt_z, 1, t, 0) != 32400 || dsv_rtc_offset(&tt_z, 0, t, 0) != 0
+        || dsv_rtc_offset(&tt_z, 1, t + 32400, 1) != 32400) { return 9245; }
+    tt_y.size = 0;
+    if (dsv_rtc_offset(&tt_y, 1, t, 0) != 0) { return 9245; }
+    if (tz_load(&tt_z, "Europe/Dublin") as usize != 0) { return 9246; }
+    if (dsv_rtc_offset(&tt_z, 1, t - 1, 0) != 0 || dsv_rtc_offset(&tt_z, 1, t, 0) != 3600) { return 9246; }
+    // as read: New York's clock at 04:00 on 14 March 2027 is summer time
+    // (08:00 UTC), though 04:00 UTC was not; at 01:00 it is winter
+    let u: i64 = tt_utc(2027, 3, 14, 7);
+    if (tz_load(&tt_y, "America/New_York") as usize != 0) { return 9246; }
+    if (dsv_rtc_offset(&tt_y, 1, u - 10800, 1) != 0 - 14400 || dsv_rtc_offset(&tt_y, 1, u - 10800, 0) != 0 - 18000
+        || dsv_rtc_offset(&tt_y, 1, u - 21600, 1) != 0 - 18000) { return 9246; }
+
+    // the server's look each minute
+    if (st_up() != 0) { return 9247; }
+    let rc: i32 = 0;
+    strcopy(&v.zone[0], "Europe/Dublin", 48);
+    v.hours = 0;
+    v.flags = SETTINGS_TM_LOCAL;
+    if (settings_time_save("tmtest", &v) != 0) { rc = 9247; }
+    dsv_time_load(&wx, "tmtest");
+    if (rc == 0 && (wx.zone.size == 0 || wx.tm_live != 0 || wx.rtc_tells != 0)) { rc = 9247; }
+    let ns: u64 = (t as u64) * NS_PER_S;
+    // 90 s before the change: told, and the next look 30 s on (and 50 ms)
+    dsv_time_tick(&wx, ns - 90 * NS_PER_S, 0, 1000, 0);
+    if (rc == 0 && (wx.rtc_tells != 1 || wx.rtc_told != 0 || wx.tm_due != 1000 + 30000 + 50)) { rc = 9248; }
+    dsv_time_tick(&wx, ns - 1500 * NS_PER_MS, 0, 31050, 0);
+    if (rc == 0 && (wx.rtc_tells != 1 || wx.tm_due != 31050 + 1500 + 50)) { rc = 9248; }
+    dsv_time_tick(&wx, ns + 50 * NS_PER_MS, 0, 32600, 0);
+    if (rc == 0 && (wx.rtc_tells != 2 || wx.rtc_told != 3600 || wx.rtc_rc != 0)) { rc = 9249; }
+    dsv_time_tick(&wx, ns + 60 * NS_PER_S, 3600, 92600, 0);
+    if (rc == 0 && wx.rtc_tells != 2) { rc = 9249; }
+    // the kernel's moved by anyone else: put back
+    dsv_time_tick(&wx, ns + 61 * NS_PER_S, 0, 93600, 0);
+    if (rc == 0 && (wx.rtc_tells != 3 || wx.rtc_told != 3600)) { rc = 9249; }
+    // a time not known: nothing told, a look again in a minute
+    dsv_time_tick(&wx, 0, 0, 100000, 0);
+    if (rc == 0 && (wx.rtc_tells != 3 || wx.tm_due != 160000)) { rc = 9250; }
+    // a zone with no file: UTC, so the clock's offset back to none
+    strcopy(&v.zone[0], "Nowhere/Land", 48);
+    if (rc == 0 && settings_time_save("tmtest", &v) != 0) { rc = 9251; }
+    dsv_time_load(&wx, "tmtest");
+    dsv_time_tick(&wx, ns + 120 * NS_PER_S, 3600, 152600, 0);
+    if (rc == 0 && (wx.zone.size != 0 || wx.rtc_tells != 4 || wx.rtc_told != 0)) { rc = 9251; }
+    wx_down();
+    return rc;
+}
+
 // ---- the system's keys (2.8c5d2a) ----
 
 // A combination pressed and let go with Super, held the whole time.
@@ -7030,6 +7126,7 @@ fn all() -> void {
     test_run("signers: a vault, read as the kernel does", kt_vault,                  30000);
     test_run("licences: the index, read as About reads it", lt_index,               30000);
     test_run("time zones: read whole, UTC to local",    tt_zones,                   60000);
+    test_run("time: the zone and the hardware clock's offset", st_time,          60000);
     test_run("settings: Super+, asks for it",           ln_super_comma,             30000);
     test_run("launcher: Super, a search, Enter",        ln_window,                  300000);
     test_run("settings: Super+, the launcher, its index", st_window,                300000);

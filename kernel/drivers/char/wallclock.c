@@ -14,6 +14,9 @@
 
 static spinlock_t wall_lock = SPINLOCK_INIT(LR_WALL);
 static struct wall clock;   /* zeroed: CLOCK_SRC_NONE until wallclock_init */
+static uint32_t told;       /* CLOCK_OP_RTC_OFFSETs taken */
+
+uint32_t wallclock_offsets_told(void) { return __atomic_load_n(&told, __ATOMIC_RELAXED); }
 
 /* Write the hardware clock with `s`, seconds as it keeps them. */
 static void rtc_put(int64_t s) {
@@ -85,6 +88,7 @@ int wallclock_op(uint32_t op, int64_t value) {
         else wall_slew(&clock, mono, value);
     } else {
         write = wall_rtc_offset(&clock, mono, (int32_t)value);
+        __atomic_add_fetch(&told, 1, __ATOMIC_RELAXED);
     }
     /* nothing to write while the time is not known */
     if (rc != E_OK || clock.source == CLOCK_SRC_NONE) write = 0;

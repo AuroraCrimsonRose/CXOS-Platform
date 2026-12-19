@@ -2022,6 +2022,16 @@ language work in `language/CX_X_PLAN.md`.
      the X reader to the DevKit's on every zone, link and refusal (CI
      container), and a boot reading the installed files
      (`system/CX_TIME.md`).
+     **c5e3 goes in three** (2026-12-19): **c5e3a** the session's zone and
+     the hardware clock's offset, **c5e3b** the Date & Time page, **c5e3c**
+     the taskbar's clock.
+     **c5e3a done** (2026-12-19): `/Shared/Config/time.xuco` (`zone`,
+     `hours`, `hardware_clock` utc or local); the display server reads it
+     at its start and keeps the kernel told the hardware clock's offset
+     (`CLOCK_OP_RTC_OFFSET`): at its first look (a clock still as the boot
+     read it taken as local time), then just past each minute whenever
+     the kernel holds another, a summer-time change or anyone's
+     (`system/CX_TIME.md`).
 **Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands (**done**: `2.8c5b1-buttons.sab`); the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite (**measured, nothing cheap to cut**, 2026-12-13: 13 s guest at 150 % in `st_appearance`; the server ~20 s of CPU, each frame ~2.7 s to compose with Settings' window greyed as not answering past `WM_HANG_MS` while it draws, the window-size call 1.85 s; Settings ~8 s, its glyphs rasterised again ~3.3 s and its whole window painted ~2.9 s; hidden pages are not measured, layout ~0; the costs are compose and paint speed in general, not the scale's; **the deadline raised to 1300 s**, seen to bite at 900 s, `2.8c5b1-deadline.sab`).
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),

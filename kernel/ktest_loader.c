@@ -47,6 +47,7 @@
 #include "drivers/input/inputdev.h" /* input_held */
 #include "drivers/input/keyboard.h"
 #include "drivers/input/keylayout.h"  /* keylayout_asked: the session asks at start (2.8c5d3b) */
+#include "drivers/char/wallclock.h"  /* wallclock_offsets_told: and tells the clock's offset (2.8c5e3a) */
 #include "drivers/input/mouse.h"
 #include "fb.h"
 #include "console.h"
@@ -1613,6 +1614,7 @@ int ktest_display_session(void) {
     for (uint32_t i = 0; i < sizeof ds_args; i++) argv[i] = ds_args[i];
     uint32_t live0 = proc_live();
     uint32_t asked0 = keylayout_asked();
+    uint32_t told0 = wallclock_offsets_told();
     int32_t ph = -1;
     int step;
     uint8_t bm_saved[16];
@@ -1626,13 +1628,29 @@ int ktest_display_session(void) {
     step = 1; if (ph <= 0) goto done;
 
     /* 2: the server, the wdemo and the taskbar are running, the server with
-       the screen and the keys, having asked for the user's layout (2.8c5d3b) */
+       the screen and the keys, having asked for the user's layout (2.8c5d3b)
+       and told the kernel the hardware clock's offset (2.8c5e3a) */
     uint64_t deadline = timer_now_ns() + 300000 * TIMER_NS_PER_TICK;
     step = 2;
     while (!(input_held() && fb_screen_held() && proc_live() == live0 + 3
-             && keylayout_asked() > asked0)) {
+             && keylayout_asked() > asked0 && wallclock_offsets_told() > told0)) {
         if (timer_now_ns() > deadline) goto done;
         if (syscall_dispatch(SYS_SLEEP, 10, 0, 0, 0, 0) != E_OK) goto done;
+    }
+
+    /* 9 (2.8c5e3a): the server looks again each minute, and puts back an
+       offset the kernel holds that is not the zone's (UTC here: no time
+       domain is saved in a test boot), as it does at a summer-time change */
+    step = 9;
+    {
+        if (wallclock_op(CLOCK_OP_RTC_OFFSET, 3600) != E_OK) goto done;
+        uint32_t told1 = wallclock_offsets_told();
+        struct clock_info ci;
+        do {
+            if (timer_now_ns() > deadline) goto done;
+            if (syscall_dispatch(SYS_SLEEP, 10, 0, 0, 0, 0) != E_OK) goto done;
+            wallclock_info(&ci);
+        } while (!(wallclock_offsets_told() > told1 && ci.rtc_offset == 0));
     }
 
     /* 3: Alt+F4 closes the focused window, the wdemo (a panel takes no
@@ -1670,6 +1688,7 @@ int ktest_display_session(void) {
 done:
     if (step != 0)
         klog_u32("KTEST", SEV_ERR, "display session failed at step ", (uint32_t)step, LOG_COLOR_VALUE, "");
+    if (step == 9) (void)wallclock_op(CLOCK_OP_RTC_OFFSET, 0);   /* not left as moved */
     if (ph > 0) {
         (void)syscall_process_kill(ph);
         (void)syscall_object_wait(ph, SIGNAL_PROCESS_ENDED, timer_now_ns() + 10000 * TIMER_NS_PER_TICK, 0);
