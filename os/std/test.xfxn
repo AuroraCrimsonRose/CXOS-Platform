@@ -47,12 +47,20 @@ import "time.xfxn";
 import "fmt.xfxn";
 
 const TEST_EXIT_HUNG: i32 = 200;   // the run stopped at a test that hung
-const TEST_NAME_MAX:  u32 = 47;    // bytes of a name the kernel keeps
+const TEST_NAME_MAX:  u32 = 47;    // bytes of a name the kernel keeps: a longer one fails the run
 
 global test_listing: u32;   // 1 while `all` is only naming its tests
 global test_index:   u32;
 global test_passed:  u32;
 global test_out:     i32;   // the output handle, or -1 for the console
+global test_spoiled: i32;   // test_spoil's code for the test running, or 0
+
+// Fail the test running with `code`, whatever it returns: for a helper
+// many tests share that finds what none of them checks, such as events a
+// client lost (xtest.xfxn, wx_down). The first code is kept.
+fn test_spoil(code: i32) -> void {
+    if (test_spoiled == 0) { test_spoiled = code; }
+}
 
 const TEST_ONLY_CAP: u32 = 2048;   // KTEST_ONLY_CAP (kernel/ktest.h)
 global test_only:     [2049]u8;    // ktest.only as read: one byte more shows "too large"
@@ -187,6 +195,7 @@ fn test_run(name: *u8, f: thread_fn, ms: u32) -> void {
     p[0] = "start" as u64;
     test_line(&p[0], 2);
 
+    test_spoiled = 0;
     let code: i32 = 0;
     let verdict: *u8 = "pass";
     let h: i32 = thread_spawn(f, 0, 0);
@@ -199,6 +208,8 @@ fn test_run(name: *u8, f: thread_fn, ms: u32) -> void {
         if (rc == E_TIMED_OUT) { verdict = "hung"; code = 0; }
         if (rc != E_TIMED_OUT && rc != 0) { verdict = "fail"; code = rc; }
         if (rc == 0 && code != 0) { verdict = "fail"; }
+        // joined: what the test's thread spoiled is seen here
+        if (rc == 0 && code == 0 && test_spoiled != 0) { verdict = "fail"; code = test_spoiled; }
     }
     let c: [12]u8;
     if (code < 0) {

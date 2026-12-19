@@ -1392,6 +1392,20 @@ static void xt_line(struct xt_run *r) {
         }
         d[3 + k] = 0;
         if (k == 0) { xt_bad(r, "x tests: a case with no name"); return; }
+        /* A name cut short, or one another test has, would be reported as
+           a test it is not, and ktest.only could not name it: a narrowed
+           boot skipped such a test while saying "3 passed" (2.8c5d). */
+        if (f[2][k]) {
+            klog("KTEST", SEV_ERR, d);
+            xt_bad(r, "x tests: a case name longer than XT_NAME (47) bytes");
+            return;
+        }
+        for (uint32_t j = 0; j < r->cases; j++)
+            if (xt_is(xt_names[j], d)) {
+                klog("KTEST", SEV_ERR, d);
+                xt_bad(r, "x tests: two cases with one name");
+                return;
+            }
         r->cases++;
     } else if (xt_is(f[0], "start") && n == 2) {
         if (i != (int64_t)r->next || i >= (int64_t)r->cases || r->started >= 0)

@@ -42,6 +42,7 @@ struct dsv {
     input: i32,         // 0: a virtual screen, driven by wm_key and wm_pointer
     queue: i32,
     launched: u32,      // clients started, ever
+    gone_dropped: u32,  // events lost by process clients that have since gone (dsv_dropped)
     proc: [16]i32,      // each client's process; WM_CLIENT_MAX
     frames: u32,
     pixels: u64,
@@ -1001,6 +1002,7 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
 // A client has gone, or is being ended: nothing of it stays.
 fn dsv_drop_client(s: *dsv, c: u32) -> void {
     if (s.proc[c] > 0) {
+        s.gone_dropped = s.gone_dropped + s.w.client[c].dropped;
         queue_unregister(s.queue, DSV_KEY_PROC + (c as u64));
         handle_close(s.proc[c]);
         s.proc[c] = 0;
@@ -1010,6 +1012,22 @@ fn dsv_drop_client(s: *dsv, c: u32) -> void {
     if (s.settings == c + 1) { s.settings = 0; s.opened[0] = 0; }
     s.app[c].id[0] = 0;
     wm_client_gone(&s.w, c);
+}
+
+// Events the server threw away because a client process's ring was full
+// (wm_push), since dsv_init: those still running and those gone. A test
+// driving a client faster than it reads loses keys with no other sign
+// (HANDOFF, 2.8c5d); xtest fails any test that leaves this above 0.
+// Clients that are the test's own, with no process, are not counted: many
+// never read their events.
+fn dsv_dropped(s: *dsv) -> u32 {
+    let n: u32 = s.gone_dropped;
+    let c: u32 = 0;
+    while (c < WM_CLIENT_MAX) {
+        if (s.proc[c] > 0 && s.w.client[c].used != 0) { n = n + s.w.client[c].dropped; }
+        c = c + 1;
+    }
+    return n;
 }
 
 fn dsv_reply(token: i32, rep: *ds_rep) -> void {

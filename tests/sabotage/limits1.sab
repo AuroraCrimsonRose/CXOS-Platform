@@ -1,0 +1,94 @@
+# limits1: fixed limits that fail loudly instead of silently (Aurora,
+# 2026-12-19, before c5e3c). An x test's name past XT_NAME (47) bytes, or
+# one two tests share, fails the run (ktest_loader.c, xt_line) and the
+# host test; a client process losing events to a full ring fails the test
+# that drove it, 9277 (wm_push's count, dsv_dropped, test_spoil from
+# wx_down); an app with more commands than Settings' Shortcuts table has
+# rows fails the host test.
+# Tests: "x tests: the runner ran cleanly", "x: settings: apps' keys, moved
+# and taken" (st_appkeys), CXEX.Tests.Unit.FixedLimitTests.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the kernel refuses a name it would cut or confuse ----
+# On the last test, so every test before it still runs and reports.
+
+[name-past-xt-name]
+expect = x tests: the runner ran cleanly @ step 4
+narrow = yes
+edit = os/apps/xtest.xfxn
+<<<
+    test_run("taskbar: a button for each window",       tb_window,                  300000);
+===
+    test_run("taskbar: a button for each window, and more besides", tb_window,      300000);
+>>>
+
+[name-another-test-has]
+expect = x tests: the runner ran cleanly @ step 4
+narrow = yes
+edit = os/apps/xtest.xfxn
+<<<
+    test_run("taskbar: a button for each window",       tb_window,                  300000);
+===
+    test_run("threads: create refusals",                tb_window,                  300000);
+>>>
+
+# ---- a client's lost events fail the test ----
+# Forty Shift presses and releases (eighty events) with no settle between:
+# Settings ignores them, so only the count can see what its ring dropped.
+
+[keys-faster-than-read]
+expect = x: settings: apps' keys, moved and taken @ step 9277
+narrow = yes
+edit = os/apps/xtest.xfxn
+<<<
+        sa_key(KC_TAB, 9);
+        ck_keys(KC_DOWN, 0, pos);
+===
+        let fl: u32 = 0;
+        while (fl < 40) { sa_key(KC_LSHIFT, 0); fl = fl + 1; }
+        st_settle();
+        sa_key(KC_TAB, 9);
+        ck_keys(KC_DOWN, 0, pos);
+>>>
+
+# ---- the host's checks ----
+
+[host-name-too-long]
+expect = dotnet: CXEX.Tests.Unit.FixedLimitTests.Every_x_test_name_fits_the_kernels_record_and_is_its_own
+narrow = yes
+edit = os/apps/xtest.xfxn
+<<<
+    test_run("taskbar: a button for each window",       tb_window,                  300000);
+===
+    test_run("taskbar: a button for each window, and more besides", tb_window,      300000);
+>>>
+
+[host-name-repeated]
+expect = dotnet: CXEX.Tests.Unit.FixedLimitTests.Every_x_test_name_fits_the_kernels_record_and_is_its_own
+narrow = yes
+edit = os/apps/xtest.xfxn
+<<<
+    test_run("taskbar: a button for each window",       tb_window,                  300000);
+===
+    test_run("threads: create refusals",                tb_window,                  300000);
+>>>
+
+[host-too-many-x-tests]
+expect = dotnet: CXEX.Tests.Unit.FixedLimitTests.The_x_tests_fit_the_kernels_table
+narrow = yes
+edit = kernel/ktest_loader.c
+<<<
+#define XT_MAX     200
+===
+#define XT_MAX     150
+>>>
+
+[host-shortcuts-table-short]
+expect = dotnet: CXEX.Tests.Unit.FixedLimitTests.Every_apps_commands_fit_the_shortcuts_table
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+const SG_CROWS: u32 = 32;
+===
+const SG_CROWS: u32 = 30;
+>>>

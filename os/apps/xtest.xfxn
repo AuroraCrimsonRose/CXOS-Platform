@@ -946,7 +946,7 @@ global wx_live: u32;
 // pointer: 0 or an error.
 fn wx_up() -> i32 {
     // a test that stopped early left its server: not this test's failure too
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     let rc: i32 = dsv_init(&wx, 320, 240, 1, 1);
     if (rc != 0) { return rc; }
     wx_live = 1;
@@ -956,8 +956,13 @@ fn wx_up() -> i32 {
     return 0;
 }
 
-// Drop everything wx_up made, clients with it.
+// Drop everything wx_up made, clients with it. A client process that lost
+// events to a full ring (a test sending keys faster than it reads: settle
+// between, st_settle) fails the test that ran it, 9277, whatever it found:
+// what it checked was not what it sent. Not when wx_up clears a server an
+// earlier test left (wx_live 2): that test has already failed.
 fn wx_down() -> void {
+    if (wx_live == 1 && dsv_dropped(&wx) != 0) { test_spoil(9277); }
     wx_live = 0;
     dsv_shutdown(&wx);
     handle_close(wx.queue);
@@ -2090,7 +2095,7 @@ fn w_capture(arg: u64) -> i32 {
     wx_cap_ep = 0;
     let rc: i32 = wx_cap_run();
     if (wx_cap_ep > 0) { handle_close(wx_cap_ep); }
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     if (wx_cap_t > 0) {
         let tc: i32 = 0;
         thread_join(wx_cap_t, time_deadline_ms(10000), &tc);
@@ -2524,7 +2529,7 @@ fn wx_real_body() -> i32 {
 fn w_real(arg: u64) -> i32 {
     wx_real_ph = 0;
     let rc: i32 = wx_real_body();
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     if (wx_real_ph > 0) {
         process_kill(wx_real_ph);
         object_wait(wx_real_ph, SIGNAL_PROCESS_ENDED, time_deadline_ms(30000), 0 as *u32);
@@ -2703,7 +2708,7 @@ fn w_hostile(arg: u64) -> i32 {
     wx_hostile_ep = 0;
     let rc: i32 = wx_hostile_run();
     if (wx_hostile_ep > 0) { handle_close(wx_hostile_ep); }
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     if (wx_hostile_t > 0) {
         let tc: i32 = 0;
         thread_join(wx_hostile_t, time_deadline_ms(10000), &tc);
@@ -3142,7 +3147,7 @@ fn a_tree_body() -> i32 {
 
 fn a_tree(arg: u64) -> i32 {
     let rc: i32 = a_tree_body();
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     return rc;
 }
 
@@ -3218,7 +3223,7 @@ fn a_windows_body() -> i32 {
 
 fn a_windows(arg: u64) -> i32 {
     let rc: i32 = a_windows_body();
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     return rc;
 }
 
@@ -3300,7 +3305,7 @@ fn a_system_body() -> i32 {
 
 fn a_system(arg: u64) -> i32 {
     let rc: i32 = a_system_body();
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     return rc;
 }
 
@@ -3345,7 +3350,7 @@ fn a_reduce_body() -> i32 {
 
 fn a_reduce(arg: u64) -> i32 {
     let rc: i32 = a_reduce_body();
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     return rc;
 }
 
@@ -3372,7 +3377,7 @@ fn a_loop_body() -> i32 {
 
 fn a_loop(arg: u64) -> i32 {
     let rc: i32 = a_loop_body();
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     return rc;
 }
 
@@ -4689,7 +4694,7 @@ global st_apps: ln_list;
 
 // As wx_up, on a screen Settings fits on.
 fn st_up() -> i32 {
-    if (wx_live != 0) { wx_down(); }
+    if (wx_live != 0) { wx_live = 2; wx_down(); }
     let rc: i32 = dsv_init(&wx, 640, 480, 1, 1);
     if (rc != 0) { return rc; }
     wx_live = 1;

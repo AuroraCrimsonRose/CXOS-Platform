@@ -245,6 +245,7 @@ struct wm_client {
     gesture: u32,       // a press taken and not yet spent on a clipboard read
     gesture_at: u64,    // when it was taken
     taken_buttons: u32, // the buttons in the last pointer event it took
+    dropped: u32,       // events a full ring threw away, ever: none is lost unseen (dsv_dropped)
     ring: [32]wm_event  // WM_RING
 }
 
@@ -741,7 +742,8 @@ fn wm_raise(w: *wm, i: u32) -> void {
 // ---- events ----
 
 // Queue one for a client. A movement replaces one still unread with the same
-// buttons; a full ring drops the newest, and only that client pays for it.
+// buttons; a full ring drops the newest, and only that client pays for it,
+// counted in its `dropped`.
 fn wm_push(w: *wm, c: u32, kind: u32, win: u32, a: i32, b: i32, e: i32) -> void {
     let cl: *wm_client = &w.client[c];
     if (kind == WM_EV_POINTER && cl.n > 0) {
@@ -760,7 +762,7 @@ fn wm_push(w: *wm, c: u32, kind: u32, win: u32, a: i32, b: i32, e: i32) -> void 
             k = k + 1;
         }
     }
-    if (cl.n == WM_RING) { return; }
+    if (cl.n == WM_RING) { cl.dropped = cl.dropped + 1; return; }
     let ev: *wm_event = &cl.ring[(cl.head + cl.n) % WM_RING];
     ev.kind = kind; ev.win = win; ev.a = a; ev.b = b; ev.c = e; ev.reserved = 0;
     if (cl.n == 0) { cl.since = w.now; }
