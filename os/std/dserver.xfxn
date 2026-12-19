@@ -233,6 +233,52 @@ fn dsv_time_now(s: *dsv, first: u32) -> void {
     dsv_time_tick(s, ci.wall_ns, ci.rtc_offset, time_now_ms(), as_read);
 }
 
+global dsv_zone_new: tz_zone;   // a zone asked for, read before it is taken
+
+// DS_OP_TIME from client c (2.8c5e3b1): the zone, the hours and the
+// hardware clock the server has, after changing them if req.flags is 1, a
+// platform-signed app's alone (Settings): 0, E_ACCESS_DENIED,
+// E_INVALID_ARGS (one the store does not take: settings_time_ok),
+// E_NOT_FOUND (a zone /System/Zones has no file for, as tz_load reads it),
+// or the error saving it, which changes nothing, as the look's
+// (dsv_appearance). req.arg names the zone, its 48 bytes as sent (one with
+// no NUL in them the store refuses), "" for the one there is. Taken, the
+// kernel is told the hardware clock's offset at once if it holds another
+// (dsv_time_now). rep.text says the zone the server has, rep.ev.a and b
+// its hours and flags.
+fn dsv_time(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
+    if (req.flags > 1) { return E_INVALID_ARGS; }
+    if (req.flags == 1) {
+        if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+        let v: settings_time;
+        v.hours = req.w;
+        v.flags = req.h;
+        if (req.arg[0] == 0) { strcopy(&v.zone[0], &s.tm.zone[0], 48); }
+        else { memcpy(&v.zone[0], &req.arg[0], 48); }
+        if (settings_time_ok(&v) == 0) { return E_INVALID_ARGS; }
+        let other: u32 = 0;
+        if (streq(&v.zone[0], &s.tm.zone[0]) == 0) { other = 1; }
+        if (other == 1 && tz_load(&dsv_zone_new, &v.zone[0]) as usize != 0) { return E_NOT_FOUND; }
+        if (s.tm_name[0] != 0) {
+            let rc: i32 = settings_time_save(&s.tm_name[0], &v);
+            if (rc != 0) { return rc; }
+        }
+        strcopy(&s.tm.zone[0], &v.zone[0], 48);
+        s.tm.hours = v.hours;
+        s.tm.flags = v.flags;
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+        dsv_time_now(s, 0);
+    }
+    strcopy(&rep.text[0], &s.tm.zone[0], DS_TEXT_LEN);
+    rep.ev.a = s.tm.hours as i32;
+    rep.ev.b = s.tm.flags as i32;
+    return 0;
+}
+
+// The settings domain the zone and the hardware clock are saved in from
+// now on ("" none), what is held kept.
+fn dsv_time_domain(s: *dsv, name: *u8) -> void { strcopy(&s.tm_name[0], name, 16); }
+
 // ---- always on top, remembered per app (2.8c3b) ----
 
 // Take the apps kept on top from settings domain `name` (/Shared/Config),
@@ -1217,6 +1263,7 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_ON_TOP && count == 0) { rep.status = dsv_on_top(s, c, req); }
         if (req.op == DS_OP_APPEARANCE && count == 0) { rep.status = dsv_appearance(s, c, req); }
         if (req.op == DS_OP_INPUT && count == 0) { rep.status = dsv_input(s, c, req, &rep); }
+        if (req.op == DS_OP_TIME && count == 0) { rep.status = dsv_time(s, c, req, &rep); }
         if (req.op == DS_OP_KEYS && count == 0) { rep.status = dsv_keys(s, c, req, &rep); }
         if (req.op == DS_OP_COMMANDS) { rep.status = dsv_commands(s, c, req, count); }
         if (req.op == DS_OP_TITLE && count == 0 && wm_owns(&s.w, c, req.win) == 1) {

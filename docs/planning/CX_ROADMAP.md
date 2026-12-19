@@ -2032,6 +2032,21 @@ language work in `language/CX_X_PLAN.md`.
      read it taken as local time), then just past each minute whenever
      the kernel holds another, a summer-time change or anyone's
      (`system/CX_TIME.md`).
+     **c5e3b goes in two** (Aurora, 2026-12-19): **c5e3b1** the server
+     taking a changed zone, hours and hardware clock, and the page's
+     zone, hours and clock; **c5e3b2** the region's hours from CLDR's
+     per-region time data (vendored, Unicode licence) and the date and
+     time set by hand. The zone is chosen from a list of regions, a field
+     to find a city and sixteen rows of the region's cities that have it,
+     not a list of every city (Aurora, 2026-12-19: Settings' ui has too few
+     nodes and too little text for America's 121, and a long list is slow
+     to draw).
+     **c5e3b1 done** (2026-12-19): `DS_OP_TIME` (`win_time_ask`;
+     `ds_req.arg` and `ds_rep.text` widened to 48 bytes for a zone's
+     name) changes, saves and takes the zone (read whole first), the hours
+     and the hardware clock, the clock's offset worked out again at once;
+     Settings' Date & Time page (`page.time`), zone1970.tab staged in `/System/Zones`
+     (`system/CX_TIME.md`).
 **Decided after c5b1** (Aurora, 2026-12-13), done before c5b2: a client     may resize its own window whatever `WM_F_RESIZE` says (the flag is the     user's grip) (**done**: `wm_resize`, and `tk_win_relook` resizes every     window at a new scale; `2.8c5b1-resize.sab`); Revert and Defaults are buttons, not commands (**done**: `2.8c5b1-buttons.sab`); the cost     of a new scale measured and cut where cheap, then the x runner's     deadline raised to ~1300 s and seen to bite (**measured, nothing cheap to cut**, 2026-12-13: 13 s guest at 150 % in `st_appearance`; the server ~20 s of CPU, each frame ~2.7 s to compose with Settings' window greyed as not answering past `WM_HANG_MS` while it draws, the window-size call 1.85 s; Settings ~8 s, its glyphs rasterised again ~3.3 s and its whole window painted ~2.9 s; hidden pages are not measured, layout ~0; the costs are compose and paint speed in general, not the scale's; **the deadline raised to 1300 s**, seen to bite at 900 s, `2.8c5b1-deadline.sab`).
    - **2.8d, the rig:** 2.5 to 2.8 on the FX-8350 (none of it has run there).
    - **2.8e, the compositor API, public and stable** (Aurora, 2026-11-11),

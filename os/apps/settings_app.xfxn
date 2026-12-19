@@ -18,12 +18,11 @@
 // a keybind, the launcher and a script can run it as well (roadmap 2.8a2).
 //
 // The pages so far: Appearance (c5b), Display (c5c2), Keyboard and Pointer
-// (c5d1, the system's keys c5d2a), and About and Security, both read-only
-// (c5a). Each has Copy (the toolkit's copy, Ctrl+C anywhere but a field):
-// the page's text onto the clipboard, a line a label, a row or a key's
-// combination. Apps' own keys and a second layout join Keyboard in c5d2b and
-// c5d3; Language and input, Time and date and Apps come with their steps
-// (c5e, c5f).
+// (c5d1, the system's keys c5d2a, apps' own c5d2b, the layout c5d3),
+// Date & Time (c5e3b1), and About and Security, both read-only (c5a). Each
+// has Copy (the toolkit's copy, Ctrl+C anywhere but a field): the page's
+// text onto the clipboard, a line a label, a row or a key's combination.
+// Language and Apps come with their steps (c5e4, c5f).
 //
 // `settings --commands` ends at once, its exit code how many commands it
 // adds to the toolkit's own (copy, paste and the rest): xtest holds that
@@ -36,22 +35,24 @@ import "licences.xfxn";
 import "fmt.xfxn";
 import "bootmode.xfxn";
 import "launch.xfxn";       // 2.8c5d2b: the apps with an index, for their keys
+import "tzone.xfxn";        // 2.8c5e3b1: a zone's name, as the tz database makes them
 
-const SG_PAGES: u32 = 7;
+const SG_PAGES: u32 = 8;
 const SG_P_APPEARANCE: u32 = 0;     // the pages, in the sidebar's order
 const SG_P_DISPLAY: u32 = 1;
 const SG_P_KEYBOARD: u32 = 2;
 const SG_P_SHORTCUTS: u32 = 3;   // apps' own commands' keys (2.8c5d2b)
 const SG_P_POINTER: u32 = 4;
-const SG_P_ABOUT: u32 = 5;
-const SG_P_SECURITY: u32 = 6;
+const SG_P_TIME: u32 = 5;      // Date & Time (2.8c5e3b1)
+const SG_P_ABOUT: u32 = 6;
+const SG_P_SECURITY: u32 = 7;
 
 global sg_ui: tk_ui;
 global sg_win: tk_win;
 global sg_side: u32;            // the sidebar, a list
-global sg_item: [7]u32;         // SG_PAGES: its rows
-global sg_page: [7]u32;         // SG_PAGES: the pages, in a stack
-global sg_cmd: [7]u32;          // SG_PAGES: each page's command
+global sg_item: [8]u32;         // SG_PAGES: its rows
+global sg_page: [8]u32;         // SG_PAGES: the pages, in a stack
+global sg_cmd: [8]u32;          // SG_PAGES: each page's command
 global sg_cur: u32;             // the page shown
 
 // The pages: each one's command, its sidebar text's key, its heading's and
@@ -62,6 +63,7 @@ fn sg_page_cmd(k: u32) -> *u8 {
     if (k == SG_P_KEYBOARD) { return "page.keyboard"; }
     if (k == SG_P_SHORTCUTS) { return "page.shortcuts"; }
     if (k == SG_P_POINTER) { return "page.pointer"; }
+    if (k == SG_P_TIME) { return "page.time"; }
     if (k == SG_P_ABOUT) { return "page.about"; }
     return "page.security";
 }
@@ -71,6 +73,7 @@ fn sg_page_key(k: u32) -> *u8 {
     if (k == SG_P_KEYBOARD) { return "settings-keyboard"; }
     if (k == SG_P_SHORTCUTS) { return "settings-shortcuts"; }
     if (k == SG_P_POINTER) { return "settings-pointer"; }
+    if (k == SG_P_TIME) { return "settings-time"; }
     if (k == SG_P_ABOUT) { return "settings-about"; }
     return "settings-security";
 }
@@ -80,6 +83,7 @@ fn sg_page_line(k: u32) -> *u8 {
     if (k == SG_P_KEYBOARD) { return "settings-keyboard-line"; }
     if (k == SG_P_SHORTCUTS) { return "settings-shortcuts-line"; }
     if (k == SG_P_POINTER) { return "settings-pointer-line"; }
+    if (k == SG_P_TIME) { return "settings-time-line"; }
     if (k == SG_P_ABOUT) { return "settings-about-line"; }
     return "settings-security-line";
 }
@@ -165,6 +169,7 @@ fn sg_build() -> u32 {
         if (k == SG_P_KEYBOARD && sg_keyboard(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_SHORTCUTS && sg_shortcuts(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_POINTER && sg_pointer(sg_page[k]) != 0) { return 1; }
+        if (k == SG_P_TIME && sg_time(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_ABOUT && sg_about(sg_page[k]) != 0) { return 1; }
         if (k == SG_P_SECURITY && sg_security(sg_page[k]) != 0) { return 1; }
         let copy: u32 = tk_add_key(&sg_ui, sg_page[k], TK_BUTTON, "settings-copy");
@@ -739,6 +744,447 @@ fn sg_in_change(id: u32, val: i32) -> void {
         if (val != 0) { v.flags = v.flags | WIN_IN_LEFT; }
         sg_in_ask(&v);
     }
+}
+
+// ---- Date & Time (c5e3b1): the zone, the hours, the hardware clock ----
+//
+// The display server's (win_time_ask), which saves them in time.xuco and
+// keeps the kernel told the hardware clock's offset; the controls show
+// what it says, as the other pages' do. The zone is chosen by region, then
+// city (Haiku's Time preferences and Serenity's ClockSettings list them
+// so): a list of the regions, a field to find a city by part of its name,
+// and SG_CITIES rows of the region's cities that have it, sorted, from
+// zone1970.tab (staged in /System/Zones as the tz database has it). A
+// list of every city of a region (America has 121) would cost the ui
+// more nodes and text than it has, and its page the time to draw it
+// (Aurora, 2026-12-19). The region UTC is one row, Etc/UTC. A zone the
+// server has that the table does not (a link) chooses no row. Revert and
+// Defaults (UTC, the region's hours, a clock keeping UTC) put back all
+// three. No option has a command of its own: Settings shows at most
+// SG_CROWS (32) commands on its Shortcuts page, and has 31.
+
+const SG_REGIONS: u32 = 10;         // the last is UTC
+const SG_CITIES: u32 = 16;          // the city rows
+const SG_ZONES: u32 = 384;          // zone1970.tab's zones kept (312 in 2026f)
+const SG_ZNAME: u32 = 32;           // a zone's name kept, NUL within it (zone1970.tab's longest: 30)
+const SG_TZ_FILE: u32 = 24576;      // zone1970.tab read whole (17592 bytes in 2026f)
+const SG_TM_SAID_CAP: u32 = 96;     // the line under the cities
+const SG_TM_NOW_CAP: u32 = 96;      // the line naming the zone
+global sg_tz_raw: [24576]u8;        // SG_TZ_FILE
+global sg_zn: [12288]u8;            // SG_ZONES x SG_ZNAME, sorted
+global sg_zn_n: u32;
+global sg_tz_regions: u32;          // the lists, the field, the lines and their texts
+global sg_tz_reg_item: [10]u32;     // SG_REGIONS
+global sg_tz_find: u32;
+global sg_tz_cities: u32;
+global sg_tz_city: [16]u32;         // SG_CITIES: the rows, their texts, the zone each shows
+global sg_tz_city_t: [16]u32;
+global sg_tz_city_z: [16]u32;       // its place in sg_zn, or SG_ZONES for Etc/UTC
+global sg_tz_city_n: u32;
+global sg_tz_said: u32;
+global sg_tz_said_t: u32;
+global sg_tz_now: u32;
+global sg_tz_now_t: u32;
+global sg_tz_reg: u32;              // the region shown
+global sg_hours_r: [3]u32;          // the region's, 12, 24
+global sg_clock_r: [2]u32;          // UTC, local
+global sg_tm_revert: u32;
+global sg_tm_defaults: u32;
+global sg_tm: win_time;             // as the server last said it
+global sg_tm_was: win_time;         // as Settings found it, for Revert
+
+// Region k's name in a zone's (and its row's key).
+fn sg_reg_name(k: u32) -> *u8 {
+    if (k == 0) { return "Africa"; }
+    if (k == 1) { return "America"; }
+    if (k == 2) { return "Antarctica"; }
+    if (k == 3) { return "Asia"; }
+    if (k == 4) { return "Atlantic"; }
+    if (k == 5) { return "Australia"; }
+    if (k == 6) { return "Europe"; }
+    if (k == 7) { return "Indian"; }
+    if (k == 8) { return "Pacific"; }
+    return "Etc";
+}
+fn sg_reg_key(k: u32) -> *u8 {
+    if (k == 0) { return "settings-time-africa"; }
+    if (k == 1) { return "settings-time-america"; }
+    if (k == 2) { return "settings-time-antarctica"; }
+    if (k == 3) { return "settings-time-asia"; }
+    if (k == 4) { return "settings-time-atlantic"; }
+    if (k == 5) { return "settings-time-australia"; }
+    if (k == 6) { return "settings-time-europe"; }
+    if (k == 7) { return "settings-time-indian"; }
+    if (k == 8) { return "settings-time-pacific"; }
+    return "settings-time-utc";
+}
+fn sg_hours_key(k: u32) -> *u8 {
+    if (k == 1) { return "settings-time-hours-12"; }
+    if (k == 2) { return "settings-time-hours-24"; }
+    return "settings-time-hours-auto";
+}
+fn sg_hours_of(k: u32) -> u32 {
+    if (k == 1) { return 12; }
+    if (k == 2) { return 24; }
+    return 0;
+}
+
+fn sg_tm_default(v: *win_time) -> void {
+    memzero(&v.zone[0], 48);
+    strcopy(&v.zone[0], "Etc/UTC", 48);
+    v.hours = 0;
+    v.flags = 0;
+}
+fn sg_tm_copy(dst: *win_time, src: *win_time) -> void {
+    memzero(&dst.zone[0], 48);
+    strcopy(&dst.zone[0], &src.zone[0], 48);
+    dst.hours = src.hours;
+    dst.flags = src.flags;
+}
+
+// Zone k of the table, by its name.
+fn sg_zone(k: u32) -> *u8 { return &sg_zn[k * SG_ZNAME]; }
+
+// The region zone name is in: SG_REGIONS - 1 (UTC) for one of none listed.
+fn sg_region_of(name: *u8) -> u32 {
+    let k: u32 = 0;
+    while (k + 1 < SG_REGIONS) {
+        let r: *u8 = sg_reg_name(k);
+        let n: u32 = strlen(r);
+        if (memcmp(name, r, n) == 0 && name[n] == 47) { return k; }     // '/'
+        k = k + 1;
+    }
+    return SG_REGIONS - 1;
+}
+
+// zone1970.tab's zones, read and sorted into sg_zn (none if it cannot be
+// read): its lines not comments, the third field of each, a name the tz
+// database could have.
+fn sg_zones_load() -> void {
+    sg_zn_n = 0;
+    let len: i32 = file_slurp("/System/Zones/zone1970.tab", &sg_tz_raw[0], SG_TZ_FILE);
+    if (len <= 0 || (len as u32) >= SG_TZ_FILE) { return; }
+    let n: u32 = len as u32;
+    let at: u32 = 0;
+    while (at < n && sg_zn_n < SG_ZONES) {
+        let e: u32 = at;
+        while (e < n && sg_tz_raw[e] != 10) { e = e + 1; }
+        if (sg_tz_raw[at] != 35) {      // '#'
+            // past two tabs: the zone, to the next tab or the line's end
+            let f: u32 = at;
+            let tabs: u32 = 0;
+            while (f < e && tabs < 2) { if (sg_tz_raw[f] == 9) { tabs = tabs + 1; } f = f + 1; }
+            let z: u32 = f;
+            while (z < e && sg_tz_raw[z] != 9 && sg_tz_raw[z] != 13) { z = z + 1; }
+            if (tabs == 2 && z > f && z - f < SG_ZNAME && tz_name_ok(&sg_tz_raw[f], z - f)) {
+                let d: *u8 = sg_zone(sg_zn_n);
+                memcpy(d, &sg_tz_raw[f], z - f);
+                d[z - f] = 0;
+                sg_zn_n = sg_zn_n + 1;
+            }
+        }
+        at = e + 1;
+    }
+    // sorted by name: so each region's cities are in order
+    let i: u32 = 1;
+    let t: [32]u8;      // SG_ZNAME
+    while (i < sg_zn_n) {
+        let j: u32 = i;
+        while (j > 0 && memcmp(sg_zone(j - 1), sg_zone(j), SG_ZNAME) > 0) {
+            memcpy(&t[0], sg_zone(j - 1), SG_ZNAME);
+            memcpy(sg_zone(j - 1), sg_zone(j), SG_ZNAME);
+            memcpy(sg_zone(j), &t[0], SG_ZNAME);
+            j = j - 1;
+        }
+        i = i + 1;
+    }
+}
+
+// Zone name's city as a row shows it, into out (SG_ZNAME bytes): past its
+// region, '_' a space ("Argentina/Buenos Aires").
+fn sg_city_text(name: *u8, out: *u8) -> void {
+    let i: u32 = 0;
+    while (name[i] != 0 && name[i] != 47) { i = i + 1; }
+    if (name[i] == 47) { i = i + 1; }
+    let n: u32 = 0;
+    while (name[i] != 0 && n + 1 < SG_ZNAME) {
+        let c: u8 = name[i];
+        if (c == 95) { c = 32; }
+        out[n] = c;
+        n = n + 1;
+        i = i + 1;
+    }
+    out[n] = 0;
+}
+
+// ASCII c in lower case.
+fn sg_lower(c: u8) -> u8 {
+    if (c >= 65 && c <= 90) { return c + 32; }
+    return c;
+}
+
+// 1 if s has part in it, letters of either case alike ("" is in all).
+fn sg_has(s: *u8, part: *u8) -> u32 {
+    let pn: u32 = strlen(part);
+    if (pn == 0) { return 1; }
+    let sn: u32 = strlen(s);
+    let at: u32 = 0;
+    while (at + pn <= sn) {
+        let k: u32 = 0;
+        while (k < pn && sg_lower(s[at + k]) == sg_lower(part[k])) { k = k + 1; }
+        if (k == pn) { return 1; }
+        at = at + 1;
+    }
+    return 0;
+}
+
+// The line under the cities: key's text, or hidden for "".
+fn sg_tz_say(key: *u8) -> void {
+    if (key[0] == 0) { tk_set_flags(&sg_ui, sg_tz_said, TK_F_HIDDEN, 0); return; }
+    let t: [512]u8;         // TK_MSG_BYTES
+    let mn: u8 = TK_MN_NONE;
+    tk_look(&sg_ui, key, 0 as *u8, 0, &t[0], &mn);
+    tk_rewrite_text(&sg_ui, sg_tz_said_t, SG_TM_SAID_CAP, &t[0]);
+    tk_set_flags(&sg_ui, sg_tz_said, 0, TK_F_HIDDEN);
+}
+
+// The city rows made to show the shown region's cities with the field's
+// text in them, the first SG_CITIES of them; the line saying if there are
+// more, or none; the server's zone's row chosen if shown.
+fn sg_tz_fill() -> void {
+    let part: *u8 = tk_field_text(&sg_ui, sg_tz_find);
+    if (part == (0 as *u8)) { part = ""; }
+    let t: [32]u8;          // SG_ZNAME
+    let shown: u32 = 0;
+    let found: u32 = 0;
+    if (sg_tz_reg == SG_REGIONS - 1) {
+        let mn: u8 = TK_MN_NONE;
+        let u: [512]u8;     // TK_MSG_BYTES
+        tk_look(&sg_ui, "settings-time-utc-city", 0 as *u8, 0, &u[0], &mn);
+        if (sg_has(&u[0], part) == 1) {
+            tk_rewrite_text(&sg_ui, sg_tz_city_t[0], SG_ZNAME, &u[0]);
+            sg_tz_city_z[0] = SG_ZONES;
+            shown = 1;
+            found = 1;
+        }
+    } else {
+        let r: *u8 = sg_reg_name(sg_tz_reg);
+        let rn: u32 = strlen(r);
+        let k: u32 = 0;
+        while (k < sg_zn_n) {
+            let z: *u8 = sg_zone(k);
+            if (memcmp(z, r, rn) == 0 && z[rn] == 47) {
+                sg_city_text(z, &t[0]);
+                if (sg_has(&t[0], part) == 1) {
+                    if (shown < SG_CITIES) {
+                        tk_rewrite_text(&sg_ui, sg_tz_city_t[shown], SG_ZNAME, &t[0]);
+                        sg_tz_city_z[shown] = k;
+                        shown = shown + 1;
+                    }
+                    found = found + 1;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    sg_tz_city_n = shown;
+    let i: u32 = 0;
+    while (i < SG_CITIES) {
+        if (i < shown) { tk_set_flags(&sg_ui, sg_tz_city[i], 0, TK_F_HIDDEN); }
+        else {
+            t[0] = 0;
+            tk_rewrite_text(&sg_ui, sg_tz_city_t[i], SG_ZNAME, &t[0]);
+            tk_set_flags(&sg_ui, sg_tz_city[i], TK_F_HIDDEN, 0);
+        }
+        i = i + 1;
+    }
+    if (found > shown) { sg_tz_say("settings-time-more"); }
+    else if (found == 0) { sg_tz_say("settings-time-none"); }
+    else { sg_tz_say(""); }
+    sg_tz_pick();
+}
+
+// The row of the server's zone chosen, if one shows it; else none.
+fn sg_tz_pick() -> void {
+    let i: u32 = 0;
+    while (i < sg_tz_city_n) {
+        let z: *u8 = "Etc/UTC";
+        if (sg_tz_city_z[i] != SG_ZONES) { z = sg_zone(sg_tz_city_z[i]); }
+        if (streq(z, &sg_tm.zone[0]) == 1) { tk_select(&sg_ui, sg_tz_cities, sg_tz_city[i]); return; }
+        i = i + 1;
+    }
+    tk_select(&sg_ui, sg_tz_cities, 0);
+}
+
+// Region k shown, its row chosen, its cities listed.
+fn sg_tz_region(k: u32) -> void {
+    if (k >= SG_REGIONS) { return; }
+    sg_tz_reg = k;
+    tk_select(&sg_ui, sg_tz_regions, sg_tz_reg_item[k]);
+    sg_tz_fill();
+}
+
+fn sg_time(page: u32) -> u32 {
+    let blank: [97]u8;      // SG_TM_NOW_CAP + 1
+    let i: u32 = 0;
+    while (i < SG_TM_NOW_CAP) { blank[i] = 32; i = i + 1; }
+    blank[SG_TM_NOW_CAP] = 0;
+    sg_tz_now = tk_add(&sg_ui, page, TK_LABEL, 0 as *u8);
+    sg_tz_now_t = tk_keep_text(&sg_ui, &blank[0]);
+    if (sg_tz_now == 0 || sg_tz_now_t == TK_NONE || tk_show_text(&sg_ui, sg_tz_now, sg_tz_now_t) != 0) { return 1; }
+    let row: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (row == 0) { return 1; }
+    tk_set_spacing(&sg_ui, row, 8, 0);
+    let rs: u32 = tk_add(&sg_ui, row, TK_SCROLL, 0 as *u8);
+    if (rs == 0) { return 1; }
+    tk_set_min(&sg_ui, rs, 140, 120);
+    sg_tz_regions = tk_add_key(&sg_ui, rs, TK_LIST, "settings-time-regions");
+    if (sg_tz_regions == 0) { return 1; }
+    let k: u32 = 0;
+    while (k < SG_REGIONS) {
+        sg_tz_reg_item[k] = tk_add_key(&sg_ui, sg_tz_regions, TK_ITEM, sg_reg_key(k));
+        if (sg_tz_reg_item[k] == 0) { return 1; }
+        k = k + 1;
+    }
+    let col: u32 = tk_add(&sg_ui, row, TK_COLUMN, 0 as *u8);
+    if (col == 0) { return 1; }
+    tk_set_spacing(&sg_ui, col, 4, 0);
+    sg_tz_find = tk_add_key(&sg_ui, col, TK_TEXTFIELD, "settings-time-find");
+    if (sg_tz_find == 0) { return 1; }
+    let cs: u32 = tk_add(&sg_ui, col, TK_SCROLL, 0 as *u8);
+    if (cs == 0) { return 1; }
+    tk_set_min(&sg_ui, cs, 200, 96);
+    sg_tz_cities = tk_add_key(&sg_ui, cs, TK_LIST, "settings-time-cities");
+    if (sg_tz_cities == 0) { return 1; }
+    let cb: [33]u8;         // SG_ZNAME + 1
+    i = 0;
+    while (i < SG_ZNAME) { cb[i] = 32; i = i + 1; }
+    cb[SG_ZNAME] = 0;
+    i = 0;
+    while (i < SG_CITIES) {
+        sg_tz_city[i] = tk_add(&sg_ui, sg_tz_cities, TK_ITEM, 0 as *u8);
+        sg_tz_city_t[i] = tk_keep_text(&sg_ui, &cb[0]);
+        if (sg_tz_city[i] == 0 || sg_tz_city_t[i] == TK_NONE || tk_show_text(&sg_ui, sg_tz_city[i], sg_tz_city_t[i]) != 0) { return 1; }
+        i = i + 1;
+    }
+    sg_tz_said = tk_add(&sg_ui, col, TK_LABEL, 0 as *u8);
+    sg_tz_said_t = tk_keep_text(&sg_ui, &blank[0]);
+    if (sg_tz_said == 0 || sg_tz_said_t == TK_NONE || tk_show_text(&sg_ui, sg_tz_said, sg_tz_said_t) != 0) { return 1; }
+    tk_set_flags(&sg_ui, sg_tz_said, TK_F_MUTED | TK_F_HIDDEN, 0);
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-time-hours") == 0) { return 1; }
+    let hrow: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (hrow == 0) { return 1; }
+    tk_set_spacing(&sg_ui, hrow, 4, 0);
+    k = 0;
+    while (k < 3) {
+        sg_hours_r[k] = tk_add_key(&sg_ui, hrow, TK_RADIO, sg_hours_key(k));
+        if (sg_hours_r[k] == 0) { return 1; }
+        tk_set_group(&sg_ui, sg_hours_r[k], 7);
+        k = k + 1;
+    }
+    if (tk_add_key(&sg_ui, page, TK_LABEL, "settings-time-clock") == 0) { return 1; }
+    let crow: u32 = tk_add(&sg_ui, page, TK_ROW, 0 as *u8);
+    if (crow == 0) { return 1; }
+    tk_set_spacing(&sg_ui, crow, 4, 0);
+    sg_clock_r[0] = tk_add_key(&sg_ui, crow, TK_RADIO, "settings-time-clock-utc");
+    sg_clock_r[1] = tk_add_key(&sg_ui, crow, TK_RADIO, "settings-time-clock-local");
+    if (sg_clock_r[0] == 0 || sg_clock_r[1] == 0) { return 1; }
+    tk_set_group(&sg_ui, sg_clock_r[0], 8);
+    tk_set_group(&sg_ui, sg_clock_r[1], 8);
+    if (sg_note(page, "settings-time-note") != 0) { return 1; }
+    if (sg_two_buttons(page, &sg_tm_revert, &sg_tm_defaults) != 0) { return 1; }
+    sg_zones_load();
+    sg_tm_default(&sg_tm);
+    sg_tm_copy(&sg_tm_was, &sg_tm);
+    sg_tm_show();
+    sg_tz_region(sg_region_of(&sg_tm.zone[0]));
+    return 0;
+}
+
+// The controls made to say sg_tm (no events): the zone's line, its row if
+// shown, the radios.
+fn sg_tm_show() -> void {
+    let t: [512]u8;         // TK_MSG_BYTES
+    let mn: u8 = TK_MN_NONE;
+    tk_look(&sg_ui, "settings-time-zone", 0 as *u8, 0, &t[0], &mn);
+    let n: u32 = strlen(&t[0]);
+    if (n + 1 < SG_TM_NOW_CAP) { t[n] = 32; n = n + 1; t[n] = 0; }
+    strcopy(&t[n], &sg_tm.zone[0], SG_TM_NOW_CAP + 1 - n);
+    tk_rewrite_text(&sg_ui, sg_tz_now_t, SG_TM_NOW_CAP, &t[0]);
+    let k: u32 = 0;
+    while (k < 3) {
+        let is: u32 = 0;
+        if (sg_tm.hours == sg_hours_of(k)) { is = 1; }
+        sg_check(sg_hours_r[k], is);
+        k = k + 1;
+    }
+    let local: u32 = 0;
+    if ((sg_tm.flags & WIN_TM_LOCAL) != 0) { local = 1; }
+    sg_check(sg_clock_r[0], 1 - local);
+    sg_check(sg_clock_r[1], local);
+    sg_tz_pick();
+}
+
+// The window is open: what the server has, kept for Revert, its region shown.
+fn sg_tm_start() -> void {
+    let v: win_time;
+    sg_tm_default(&v);
+    if (win_time_ask(&sg_win.w, 0, &v) == 0) { sg_tm_copy(&sg_tm, &v); }
+    sg_tm_copy(&sg_tm_was, &sg_tm);
+    sg_tm_show();
+    sg_tz_region(sg_region_of(&sg_tm.zone[0]));
+}
+
+// v asked of the server; the controls then say what it has, whether it
+// took v or not (a refusal: a build whose Settings is not the platform's,
+// or a zone with no file).
+fn sg_tm_ask(v: *win_time) -> void {
+    let t: win_time;
+    sg_tm_copy(&t, v);
+    if (win_time_ask(&sg_win.w, 1, &t) == 0) { sg_tm_copy(&sg_tm, &t); }
+    else {
+        sg_tm_copy(&t, &sg_tm);
+        if (win_time_ask(&sg_win.w, 0, &t) == 0) { sg_tm_copy(&sg_tm, &t); }
+    }
+    sg_tm_show();
+}
+
+// Revert or Defaults: the zone, hours and clock as found, or the defaults,
+// the zone's region shown.
+fn sg_tm_button(id: u32) -> void {
+    if (id != sg_tm_revert && id != sg_tm_defaults) { return; }
+    let v: win_time;
+    if (id == sg_tm_revert) { sg_tm_copy(&v, &sg_tm_was); } else { sg_tm_default(&v); }
+    sg_tm_ask(&v);
+    tk_set_field_text(&sg_ui, sg_tz_find, "");
+    sg_tz_region(sg_region_of(&sg_tm.zone[0]));
+}
+
+// A Date & Time control changed by the user.
+fn sg_tm_change(id: u32, val: i32) -> void {
+    if (id == sg_tz_regions) {
+        if (val >= 0 && (val as u32) < SG_REGIONS) { sg_tz_reg = val as u32; sg_tz_fill(); }
+        return;
+    }
+    if (id == sg_tz_find) { sg_tz_fill(); return; }
+    let v: win_time;
+    sg_tm_copy(&v, &sg_tm);
+    if (id == sg_tz_cities) {
+        if (val < 0 || (val as u32) >= sg_tz_city_n) { return; }
+        memzero(&v.zone[0], 48);
+        let z: u32 = sg_tz_city_z[val as u32];
+        if (z == SG_ZONES) { strcopy(&v.zone[0], "Etc/UTC", 48); }
+        else { strcopy(&v.zone[0], sg_zone(z), 48); }
+        if (streq(&v.zone[0], &sg_tm.zone[0]) == 0) { sg_tm_ask(&v); }
+        return;
+    }
+    let k: u32 = 0;
+    while (k < 3) {
+        if (id == sg_hours_r[k] && val != 0) { v.hours = sg_hours_of(k); sg_tm_ask(&v); return; }
+        k = k + 1;
+    }
+    if (id == sg_clock_r[0] && val != 0) { v.flags = v.flags & (0 - 1 - WIN_TM_LOCAL); sg_tm_ask(&v); }
+    if (id == sg_clock_r[1] && val != 0) { v.flags = v.flags | WIN_TM_LOCAL; sg_tm_ask(&v); }
 }
 
 // ---- Keyboard: the system's keys (c5d2a) ----
@@ -1743,6 +2189,7 @@ fn _start() -> void {
     sg_in_start();      // the keyboard and the pointer as the server has them
     sg_keys_start();    // and the system's keys
     sg_cmds_start();    // and the first app's own (2.8c5d2b)
+    sg_tm_start();      // and the zone, the hours and the hardware clock (2.8c5e3b1)
     if (sg_pending[0] != 0) { sg_run(&sg_pending[0]); sg_pending[0] = 0; }
     let ev: tk_event;
     while (1 == 1) {
@@ -1759,13 +2206,14 @@ fn _start() -> void {
             else if (name != (0 as *u8)) { sg_run(name); }
         }
         if (ev.kind == TK_EV_LOOK) { sg_look_show(); }
-        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); sg_in_button(ev.id); sg_keys_button(ev.id); sg_cmds_button(ev.id); }
+        if (ev.kind == TK_EV_ACTIVATE) { sg_look_button(ev.id); sg_display_button(ev.id); sg_in_button(ev.id); sg_keys_button(ev.id); sg_cmds_button(ev.id); sg_tm_button(ev.id); }
         if (ev.kind == TK_EV_KEY) { sg_keys_key(ev.code, ev.mods); sg_cmds_key(ev.code, ev.mods); }
         if (ev.kind == TK_EV_CHANGE && ev.id != sg_side) {
             sg_look_change(ev.id, ev.value);
             sg_display_change(ev.id, ev.value);
             sg_in_change(ev.id, ev.value);
             sg_cmds_change(ev.id, ev.value);
+            sg_tm_change(ev.id, ev.value);
         }
         if (ev.kind == TK_EV_CHANGE && ev.id == sg_side && ev.value >= 0) {
             // a row chosen in the sidebar runs its page's command

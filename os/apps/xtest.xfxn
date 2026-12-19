@@ -5687,6 +5687,193 @@ fn st_time(arg: u64) -> i32 {
     return rc;
 }
 
+// ---- the zone, the hours and the hardware clock asked of the server (2.8c5e3b1) ----
+
+// DS_OP_TIME from client c: flags 1 to change to zone (its 48 bytes as
+// given), hours, clock; 0 to ask.
+fn tq_ask(c: u32, set: u32, zone: *u8, hours: u32, clock: u32, rep: *ds_rep) -> i32 {
+    let req: ds_req;
+    memzero((&req) as *u8, sizeof req);
+    memzero(rep as *u8, sizeof *rep);
+    req.op = DS_OP_TIME;
+    req.flags = set;
+    req.w = hours;
+    req.h = clock;
+    strcopy(&req.arg[0], zone, 48);
+    return dsv_time(&wx, c, &req, rep);
+}
+
+// 1 if the server has zone, hours and clock, and says so in rep.
+fn tq_is(rep: *ds_rep, zone: *u8, hours: u32, clock: u32) -> u32 {
+    if (streq(&wx.tm.zone[0], zone) == 0 || wx.tm.hours != hours || wx.tm.flags != clock) { return 0; }
+    if (streq(&rep.text[0], zone) == 0 || rep.ev.a != (hours as i32) || rep.ev.b != (clock as i32)) { return 0; }
+    return 1;
+}
+
+// 1 if domain name holds zone, hours and clock.
+fn tq_saved(name: *u8, zone: *u8, hours: u32, clock: u32) -> u32 {
+    let r: settings_time;
+    settings_time_default(&r);
+    r.hours = 99;
+    settings_time_read(name, &r);
+    if (streq(&r.zone[0], zone) == 0 || r.hours != hours || r.flags != clock) { return 0; }
+    return 1;
+}
+
+// 9252: DS_OP_TIME. Anyone may ask; the platform may change the zone
+// (a link's name too), the hours and the hardware clock, and they are
+// held, said, saved and the zone read, the clock's offset worked out
+// again at once. A zone with no file, a name the store refuses, hours or
+// a clock there are none of, a client not the platform's, and one that
+// cannot be saved change nothing; "" keeps the zone.
+fn st_time_ask(arg: u64) -> i32 {
+    if (WIN_TM_LOCAL != SETTINGS_TM_LOCAL) { return 9252; }
+    if (st_up() != 0) { return 9252; }
+    dsv_time_domain(&wx, "tqask");
+    let rc: i32 = 0;
+    let rep: ds_rep;
+    let c: u32 = wm_client_new(&wx.w);
+    wx.w.client[c].trust = PROC_TRUST_PUBLISHER;
+    if (tq_ask(c, 0, "", 0, 0, &rep) != 0 || tq_is(&rep, "Etc/UTC", 0, 0) == 0) { rc = 9252; }
+    wx.w.client[c].trust = PROC_TRUST_PLATFORM;
+    // Tokyo, 24 hours, a clock keeping local time: nine hours ahead
+    if (rc == 0 && (tq_ask(c, 1, "Asia/Tokyo", 24, WIN_TM_LOCAL, &rep) != 0 || tq_is(&rep, "Asia/Tokyo", 24, WIN_TM_LOCAL) == 0)) { rc = 9253; }
+    if (rc == 0 && (tq_saved("tqask", "Asia/Tokyo", 24, SETTINGS_TM_LOCAL) == 0 || wx.zone.size == 0
+        || wx.rtc_tells != 1 || wx.rtc_told != 32400)) { rc = 9253; }
+    // a link's name: taken, its zone read (Japan is Tokyo)
+    if (rc == 0 && (tq_ask(c, 1, "Japan", 24, WIN_TM_LOCAL, &rep) != 0 || tq_is(&rep, "Japan", 24, WIN_TM_LOCAL) == 0
+        || tq_saved("tqask", "Japan", 24, SETTINGS_TM_LOCAL) == 0)) { rc = 9254; }
+    if (rc == 0 && (wx.rtc_told != 32400 || dsv_rtc_offset(&wx.zone, 1, 0, 0) != 32400)) { rc = 9254; }
+    // no such file: nothing changed, nothing saved
+    if (rc == 0 && (tq_ask(c, 1, "Asia/Atlantis", 12, 0, &rep) != E_NOT_FOUND || streq(&wx.tm.zone[0], "Japan") == 0
+        || wx.tm.hours != 24 || tq_saved("tqask", "Japan", 24, SETTINGS_TM_LOCAL) == 0)) { rc = 9255; }
+    // not a name, 48 bytes with no NUL, 13 hours, a clock bit there is none of
+    if (rc == 0 && tq_ask(c, 1, "../Config/kernel", 24, 0, &rep) != E_INVALID_ARGS) { rc = 9256; }
+    if (rc == 0 && (tq_ask(c, 1, "Asia/Tokyo", 13, 0, &rep) != E_INVALID_ARGS || tq_ask(c, 1, "Asia/Tokyo", 24, 2, &rep) != E_INVALID_ARGS
+        || tq_ask(c, 2, "Asia/Tokyo", 24, 0, &rep) != E_INVALID_ARGS)) { rc = 9256; }
+    if (rc == 0) {
+        let req: ds_req;
+        memzero((&req) as *u8, sizeof req);
+        req.op = DS_OP_TIME;
+        req.flags = 1;
+        req.w = 24;
+        let i: u32 = 0;
+        while (i < 48) { req.arg[i] = 97; i += 1; }
+        if (dsv_time(&wx, c, &req, &rep) != E_INVALID_ARGS) { rc = 9256; }
+    }
+    if (rc == 0 && (streq(&wx.tm.zone[0], "Japan") == 0 || wx.tm.hours != 24 || wx.tm.flags != WIN_TM_LOCAL)) { rc = 9256; }
+    // "": the zone kept, the rest changed; the clock keeping UTC again
+    if (rc == 0 && (tq_ask(c, 1, "", 12, 0, &rep) != 0 || tq_is(&rep, "Japan", 12, 0) == 0
+        || tq_saved("tqask", "Japan", 12, 0) == 0)) { rc = 9257; }
+    // a client not the platform's
+    wx.w.client[c].trust = PROC_TRUST_PUBLISHER;
+    if (rc == 0 && (tq_ask(c, 1, "Europe/Dublin", 24, 0, &rep) != E_ACCESS_DENIED || streq(&wx.tm.zone[0], "Japan") == 0)) { rc = 9258; }
+    wx.w.client[c].trust = PROC_TRUST_PLATFORM;
+    // not saved (no such directory): nothing changed, the zone read kept
+    dsv_time_domain(&wx, "kt-nodir/tm");
+    if (rc == 0 && (tq_ask(c, 1, "Europe/Dublin", 24, 0, &rep) == 0 || streq(&wx.tm.zone[0], "Japan") == 0
+        || wx.tm.hours != 12 || dsv_rtc_offset(&wx.zone, 1, 0, 0) != 32400)) { rc = 9259; }
+    wx_down();
+    return rc;
+}
+
+// 1 once the server has zone, hours and clock, or 0 after a long time.
+fn tq_until(zone: *u8, hours: u32, clock: u32) -> u32 {
+    let t0: u64 = time_now_ms();
+    while (time_now_ms() - t0 < WX_WAIT_MS) {
+        dsv_step(&wx);
+        if (streq(&wx.tm.zone[0], zone) == 1 && wx.tm.hours == hours && wx.tm.flags == clock) { return 1; }
+    }
+    return 0;
+}
+
+// 9260: Settings' Date & Time page, the whole way. It opens on the
+// server's zone (Dublin), Europe's cities listed, the first sixteen and a
+// line saying there are more; Asia chosen, its own listed, "tok" found, Tokyo chosen: in
+// force and saved; a find with no city says so; the 12-hour radio and the
+// clock keeping local time asked and saved, the offset Tokyo's; Revert
+// puts back what it found; Defaults: UTC.
+fn st_timepage(arg: u64) -> i32 {
+    if (st_up() != 0) { return 9260; }
+    dsv_ui_load(&wx);
+    let v: settings_time;
+    settings_time_default(&v);
+    strcopy(&v.zone[0], "Europe/Dublin", 48);
+    if (settings_time_save("tqpage", &v) != 0) { return 9260; }
+    dsv_time_load(&wx, "tqpage");
+    let rc: i32 = 0;
+    if (st_open("page.time", "Date & Time - Settings") == 0) { rc = 9260; }
+    if (rc == 0) { rc = st_clip_by(0); }
+    if (rc == 0 && (st_has_line(&st_clip[0], "Time zone: Europe/Dublin") == 0 || st_has_line(&st_clip[0], "Europe") == 0
+        || st_has_line(&st_clip[0], "Dublin") == 0 || st_has_line(&st_clip[0], "London") == 1
+        || st_has_line(&st_clip[0], "More cities have that in their name: type more of one.") == 0)) { rc = 9261; }
+    // from the sidebar: the regions, up three to Asia; the field; the cities
+    if (rc == 0) {
+        st_settle();
+        sa_key(KC_TAB, 9);
+        sa_key(KC_UP, 0); sa_key(KC_UP, 0); sa_key(KC_UP, 0);
+        st_settle();
+        // the region alone lists its cities (9267)
+        rc = st_clip_by(0);
+        if (rc == 0 && (st_has_line(&st_clip[0], "Almaty") == 0 || st_has_line(&st_clip[0], "Dublin") == 1)) { rc = 9267; }
+    }
+    if (rc == 0) {
+        st_settle();
+        sa_key(KC_TAB, 9);
+        tr_keys_of("tok");
+        st_settle();
+        sa_key(KC_TAB, 9);
+        sa_key(KC_DOWN, 0);
+        if (tq_until("Asia/Tokyo", 0, 0) == 0 || tq_saved("tqpage", "Asia/Tokyo", 0, 0) == 0) { rc = 9262; }
+    }
+    if (rc == 0) { st_settle(); rc = st_clip_by(0); }
+    if (rc == 0 && (st_has_line(&st_clip[0], "Time zone: Asia/Tokyo") == 0 || st_has_line(&st_clip[0], "Tokyo") == 0
+        || st_has_line(&st_clip[0], "Seoul") == 1 || st_has_line(&st_clip[0], "Dublin") == 1)) { rc = 9262; }
+    // back to the field, a q more: no city; then the cities again
+    if (rc == 0) {
+        sa_key_mods(KC_TAB, 9, KEYMOD_SHIFT);
+        sa_key(KC_END, 0);
+        tr_keys_of("q");
+        sa_key(KC_TAB, 9);      // to the cities: in the field Ctrl+C is the field's
+        st_settle();
+        rc = st_clip_by(0);
+    }
+    if (rc == 0 && (st_has_line(&st_clip[0], "No city of this region has that in its name.") == 0 || st_has_line(&st_clip[0], "Tokyo") == 1
+        || streq(&wx.tm.zone[0], "Asia/Tokyo") == 0)) { rc = 9263; }
+    // past the cities and the region's radio: 12 hours; past 24 and UTC: local
+    if (rc == 0) {
+        st_settle();
+        sa_key(KC_TAB, 9); sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        if (tq_until("Asia/Tokyo", 12, 0) == 0 || tq_saved("tqpage", "Asia/Tokyo", 12, 0) == 0) { rc = 9264; }
+    }
+    if (rc == 0) {
+        st_settle();
+        sa_key(KC_TAB, 9); sa_key(KC_TAB, 9); sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        if (tq_until("Asia/Tokyo", 12, WIN_TM_LOCAL) == 0 || tq_saved("tqpage", "Asia/Tokyo", 12, SETTINGS_TM_LOCAL) == 0
+            || wx.rtc_told != 32400) { rc = 9264; }
+    }
+    // Revert: as it found them
+    if (rc == 0) {
+        st_settle();
+        sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        if (tq_until("Europe/Dublin", 0, 0) == 0 || tq_saved("tqpage", "Europe/Dublin", 0, 0) == 0) { rc = 9265; }
+    }
+    // Defaults, past Revert: UTC, the region's hours, its row listed
+    if (rc == 0) {
+        st_settle();
+        sa_key(KC_TAB, 9);
+        sa_key(KC_SPACE, 32);
+        if (tq_until("Etc/UTC", 0, 0) == 0 || tq_saved("tqpage", "Etc/UTC", 0, 0) == 0) { rc = 9266; }
+    }
+    if (rc == 0) { st_settle(); rc = st_clip_by(0); }
+    if (rc == 0 && (st_has_line(&st_clip[0], "Time zone: Etc/UTC") == 0 || st_has_line(&st_clip[0], "UTC, no zone") == 0)) { rc = 9266; }
+    wx_down();
+    return rc;
+}
+
 // ---- the system's keys (2.8c5d2a) ----
 
 // A combination pressed and let go with Super, held the whole time.
@@ -7144,6 +7331,8 @@ fn all() -> void {
     test_run("keys: an app's set, from the server to the app", ck_server, 30000);
     test_run("launcher: an index's keys, the gallery's", ck_index,      30000);
     test_run("settings: apps' keys, moved and taken", st_appkeys,           600000);
+    test_run("time: asked of the server",               st_time_ask,               30000);
+    test_run("settings: Date & Time, the whole way",    st_timepage,               300000);
     test_run("taskbar: a panel, the stack and the focus", tb_panel,                30000);
     test_run("taskbar: the window list and activation", tb_list,                    30000);
     test_run("look: the server's, saved and told", lk_server,                       30000);

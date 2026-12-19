@@ -493,6 +493,11 @@ in `/System/Keyboard` (at most eight), by its file's `name` or its own
 name (a list made the page too slow to draw in QEMU); the one chosen is in force at once, for every program, and Revert and
 Defaults (the US layout) put it back with the rest of the page.
 
+The time zone, the hours and the hardware clock are the server's as well
+(2.8c5e3b1, `system/CX_TIME.md`): `DS_OP_TIME` asks or changes them,
+the zone's name in `ds_req.arg` and back in `ds_rep.text`, both
+`DS_TEXT_LEN` (48) bytes; Settings' Date & Time page asks.
+
 The system's keys (2.8c5d2a) are the server's too, and the user's to
 move: Settings (Super+,), minimise (Super+B), the next workspace
 (Super+W), the window to it (Super+E), reduce motion (Super+R) and always

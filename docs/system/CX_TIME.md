@@ -5,7 +5,9 @@ The kernel keeps one wall clock, in UTC (`kernel/CX_SYSCALLS_IPC.md`, "The
 wall clock"; roadmap 2.8c5e1). Everything local to a place, its offset, its
 summer time and its abbreviation, is the X library's, from the tz database
 (roadmap 2.8c5e2). The session's zone and the hardware clock's offset are
-2.8c5e3a; the Date & Time page 2.8c5e3b, the taskbar's clock 2.8c5e3c.
+2.8c5e3a; the Date & Time page 2.8c5e3b (b1 the zone, the hours and the
+clock; b2 the region's hours from CLDR and the date and time set by
+hand), the taskbar's clock 2.8c5e3c.
 
 ## The tz database
 
@@ -15,7 +17,9 @@ nine data files zic is given for the system's zones (`africa` ...
 (regions and their countries, for choosing a zone), `version`, `LICENSE`.
 Not vendored: `backzone` (pre-1970 history of zones merged into others),
 the leap-second files (the wall clock has no leap seconds), `factory`, the
-code. Its release, hash and signature are in `THIRD-PARTY-NOTICES.md`.
+the code. Its release, hash and signature are in `THIRD-PARTY-NOTICES.md`.
+`zone1970.tab` is staged as it is beside the zones
+(`/System/Zones/zone1970.tab`), for Settings to list them.
 
 To move to a new release: verify the tarball's signature, replace the
 files, update the notices row, and run the host tests and the CI
@@ -92,6 +96,35 @@ minute), and tells the kernel again when it holds another offset: a
 summer-time change, or anyone else's (`dsv_time_tick`). A test's server
 works the offset out and tells no kernel (`tm_live`).
 
+## The Date & Time page
+
+The zone, the hours and the hardware clock are the display server's to
+change (`DS_OP_TIME`, `win_time_ask`, 2.8c5e3b1): asking is anybody's,
+changing a platform-signed app's alone (Settings). The zone's name, up to
+47 bytes, goes in `ds_req.arg` and comes back in `ds_rep.text`, both
+`DS_TEXT_LEN` (48) bytes; "" keeps the zone. The server refuses what the
+store would (`settings_time_ok`), and a zone it cannot read whole
+(`tz_load`, `E_NOT_FOUND`); then it saves `time.xuco`, and only then
+takes the new zone, so a change that cannot be saved changes nothing. The
+hardware clock's offset is worked out again at once (`dsv_time_now`),
+and the kernel told if it holds another.
+
+Settings' Date & Time page (`page.time`) shows the zone in force, then
+chooses it by region, then city: a list of the nine regions of
+`zone1970.tab` and UTC (`Etc/UTC`, one row), a field to find a city by
+part of its name (letters of either case alike), and sixteen rows of the
+region's cities that have it, sorted, with a line when more have it or
+none does. Sixteen rows, not the region's every city (America has 121):
+a list that long costs Settings' ui more nodes and text than it has and
+its page the time to draw (Aurora, 2026-12-19). A row's text is the name
+past its region, `_` a space; a zone the table does not list (a link)
+chooses no row. Then the hours (as the region shows them, 12, 24; the
+region's comes from CLDR in 2.8c5e3b2, and until then nothing reads
+`hours`) and what the PC's clock keeps (UTC, or local time as Windows
+keeps it), Revert and Defaults (UTC, the region's hours, a clock keeping
+UTC). No option has a command of its own: Settings' Shortcuts page
+shows at most 32 commands (`SG_CROWS`), and Settings has 31.
+
 ## How it is held
 
 - **zic and zdump** (`TzZdumpDiffTests`, CI container): the host's zic
@@ -110,6 +143,12 @@ works the offset out and tells no kernel (`tm_live`).
 - **Boot** (xtest "time zones: read whole, UTC to local", 9233-9240): the
   files the install put on the disk, by name and by link, every link's
   zone read whole, a broken copy refused.
+- **The page** (2.8c5e3b1): xtest "time: asked of the server"
+  (9252-9259) holds `DS_OP_TIME`'s every refusal and what it takes;
+  "settings: Date & Time, the whole way" (9260-9266) drives the page by
+  its keys: Europe's first cities and the line saying there are more, Asia
+  and "tok" to Tokyo, a find with no city, the 12-hour radio, the clock
+  keeping local time (Tokyo's offset), Revert, Defaults.
 - **The session** (2.8c5e3a): xtest "time: the zone and the hardware
   clock's offset" (9241-9251) holds `time.xuco`, the offset in Tokyo, Ireland
   and New York (as read), and the look each minute with made-up times;

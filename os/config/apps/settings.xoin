@@ -26,6 +26,7 @@ commands = [
     { command = "pointer.faster", name = "Faster pointer", keywords = ["mouse", "cursor", "speed", "sensitivity"] },
     { command = "pointer.slower", name = "Slower pointer", keywords = ["mouse", "cursor", "speed", "sensitivity"] },
     { command = "pointer.left-handed", name = "Left-handed mouse", keywords = ["mouse", "buttons", "swap", "left", "hand"] },
+    { command = "page.time", name = "Date & Time", keywords = ["time", "zone", "date", "clock", "timezone", "region"] },
     { command = "page.about", name = "About", keywords = ["version", "system", "licences", "licenses", "credits"] },
     { command = "about.copy-info", name = "Copy system info", keywords = ["about", "version", "processor", "cpu", "memory", "report"] },
     { command = "page.security", name = "Security", keywords = ["keys", "signers", "trust", "certificates"] },

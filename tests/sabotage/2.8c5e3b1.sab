@@ -1,0 +1,268 @@
+# 2.8c5e3b1: the zone, the hours and the hardware clock asked of the
+# display server (DS_OP_TIME, win_time_ask), and Settings' Date & Time page:
+# the zone by region then city (zone1970.tab staged in /System/Zones, a
+# field to find a city, sixteen rows), the hours, the hardware clock,
+# Revert and Defaults.
+# Tests: xtest's "time: asked of the server" (st_time_ask) and "settings:
+# Date & Time, the whole way" (st_timepage).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the server ----
+
+[reply-says-no-zone]
+expect = x: time: asked of the server @ step 9252
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+    strcopy(&rep.text[0], &s.tm.zone[0], DS_TEXT_LEN);
+===
+    rep.text[0] = 0;
+>>>
+
+[new-zone-never-read]
+expect = x: time: asked of the server @ step 9253
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+===
+        if (other == 2) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+>>>
+
+[offset-not-worked-out-again]
+expect = x: time: asked of the server @ step 9253
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+        dsv_time_now(s, 0);
+===
+        if (other == 1) { memcpy((&s.zone) as *u8, (&dsv_zone_new) as *u8, sizeof s.zone); }
+>>>
+
+[zone-with-no-file-taken]
+expect = x: time: asked of the server @ step 9255
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (other == 1 && tz_load(&dsv_zone_new, &v.zone[0]) as usize != 0) { return E_NOT_FOUND; }
+===
+        if (other == 1) { tz_load(&dsv_zone_new, &v.zone[0]); }
+>>>
+
+[store-check-skipped]
+expect = x: time: asked of the server @ step 9256
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (settings_time_ok(&v) == 0) { return E_INVALID_ARGS; }
+        let other: u32 = 0;
+===
+        let other: u32 = 0;
+>>>
+
+[flags-past-one-asked]
+expect = x: time: asked of the server @ step 9256
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+fn dsv_time(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
+    if (req.flags > 1) { return E_INVALID_ARGS; }
+===
+fn dsv_time(s: *dsv, c: u32, req: *ds_req, rep: *ds_rep) -> i32 {
+>>>
+
+[empty-name-not-kept]
+expect = x: time: asked of the server @ step 9257
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (req.arg[0] == 0) { strcopy(&v.zone[0], &s.tm.zone[0], 48); }
+        else { memcpy(&v.zone[0], &req.arg[0], 48); }
+===
+        memcpy(&v.zone[0], &req.arg[0], 48);
+>>>
+
+[anyone-may-change-it]
+expect = x: time: asked of the server @ step 9258
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+        if (s.w.client[c].trust != PROC_TRUST_PLATFORM) { return E_ACCESS_DENIED; }
+        let v: settings_time;
+===
+        let v: settings_time;
+>>>
+
+[unsaved-taken]
+expect = x: time: asked of the server @ step 9259
+narrow = yes
+edit = os/std/dserver.xfxn
+<<<
+            let rc: i32 = settings_time_save(&s.tm_name[0], &v);
+            if (rc != 0) { return rc; }
+===
+            settings_time_save(&s.tm_name[0], &v);
+>>>
+
+# ---- the client ----
+
+[client-sends-no-zone]
+expect = x: settings: Date & Time, the whole way @ step 9262
+narrow = yes
+edit = os/std/window.xfxn
+<<<
+    memcpy(&req.arg[0], &v.zone[0], DS_TEXT_LEN);
+===
+    req.arg[0] = 0;
+>>>
+
+# ---- the page ----
+
+[zone1970-not-staged]
+expect = x: settings: Date & Time, the whole way @ step 9261
+narrow = yes
+edit = tools/cmake/CMakeLists.txt
+<<<
+    COMMAND ${CMAKE_COMMAND} -E copy ${TZDATA_DIR}/zone1970.tab ${ZONES_DIR}/zone1970.tab
+===
+    COMMAND ${CMAKE_COMMAND} -E copy ${TZDATA_DIR}/zone1970.tab ${ZONES_DIR}/zone1970.txt
+>>>
+
+[cities-not-sorted]
+expect = x: settings: Date & Time, the whole way @ step 9261
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        while (j > 0 && memcmp(sg_zone(j - 1), sg_zone(j), SG_ZNAME) > 0) {
+===
+        while (j > 0 && memcmp(sg_zone(j - 1), sg_zone(j), SG_ZNAME) > 999) {
+>>>
+
+[no-line-for-more]
+expect = x: settings: Date & Time, the whole way @ step 9261
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (found > shown) { sg_tz_say("settings-time-more"); }
+===
+    if (found > shown + 999) { sg_tz_say("settings-time-more"); }
+>>>
+
+[zone-line-never-written]
+expect = x: settings: Date & Time, the whole way @ step 9261
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    tk_rewrite_text(&sg_ui, sg_tz_now_t, SG_TM_NOW_CAP, &t[0]);
+===
+    t[0] = 0;
+>>>
+
+[region-chosen-lists-nothing-new]
+expect = x: settings: Date & Time, the whole way @ step 9267
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (val >= 0 && (val as u32) < SG_REGIONS) { sg_tz_reg = val as u32; sg_tz_fill(); }
+===
+        if (val >= 0 && (val as u32) < SG_REGIONS) { sg_tz_reg = val as u32; }
+>>>
+
+[find-ignored]
+expect = x: settings: Date & Time, the whole way @ step 9262
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    let pn: u32 = strlen(part);
+    if (pn == 0) { return 1; }
+===
+    let pn: u32 = strlen(part);
+    if (pn < 999) { return 1; }
+>>>
+
+[find-minds-case]
+expect = x: settings: Date & Time, the whole way @ step 9262
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (c >= 65 && c <= 90) { return c + 32; }
+===
+    if (c >= 65 && c <= 64) { return c + 32; }
+>>>
+
+[city-choice-unheard]
+expect = x: settings: Date & Time, the whole way @ step 9262
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+        if (streq(&v.zone[0], &sg_tm.zone[0]) == 0) { sg_tm_ask(&v); }
+===
+        if (streq(&v.zone[0], &sg_tm.zone[0]) == 2) { sg_tm_ask(&v); }
+>>>
+
+[no-line-for-none]
+expect = x: settings: Date & Time, the whole way @ step 9263
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    else if (found == 0) { sg_tz_say("settings-time-none"); }
+===
+    else if (found == 999) { sg_tz_say("settings-time-none"); }
+>>>
+
+[hours-radios-swapped]
+expect = x: settings: Date & Time, the whole way @ step 9264
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (k == 1) { return 12; }
+    if (k == 2) { return 24; }
+    return 0;
+===
+    if (k == 1) { return 24; }
+    if (k == 2) { return 12; }
+    return 0;
+>>>
+
+[local-radio-unheard]
+expect = x: settings: Date & Time, the whole way @ step 9264
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (id == sg_clock_r[1] && val != 0) { v.flags = v.flags | WIN_TM_LOCAL; sg_tm_ask(&v); }
+===
+    if (id == sg_clock_r[1] && val != 0) { sg_tm_ask(&v); }
+>>>
+
+[revert-gives-defaults]
+expect = x: settings: Date & Time, the whole way @ step 9265
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (id == sg_tm_revert) { sg_tm_copy(&v, &sg_tm_was); } else { sg_tm_default(&v); }
+===
+    sg_tm_default(&v);
+>>>
+
+
+[defaults-give-what-was-found]
+expect = x: settings: Date & Time, the whole way @ step 9266
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    if (id == sg_tm_revert) { sg_tm_copy(&v, &sg_tm_was); } else { sg_tm_default(&v); }
+===
+    sg_tm_copy(&v, &sg_tm_was);
+>>>
+
+[defaults-region-not-shown]
+expect = x: settings: Date & Time, the whole way @ step 9266
+narrow = yes
+edit = os/apps/settings_app.xfxn
+<<<
+    tk_set_field_text(&sg_ui, sg_tz_find, "");
+    sg_tz_region(sg_region_of(&sg_tm.zone[0]));
+===
+    tk_set_field_text(&sg_ui, sg_tz_find, "");
+>>>

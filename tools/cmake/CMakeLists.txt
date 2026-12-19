@@ -727,7 +727,9 @@ set(LOCALE_FILES ${GALLERY_EN} ${GALLERY_QPS} ${SETTINGS_EN} ${PLURALS_XPLT})
 # The tz database (vendor/tzdata, public domain) compiled into a file a zone,
 # /System/Zones/<Area>/<City>.xtz, and one table of every link; std/tzone.xfxn
 # reads them whole. The list file is the rule's output, so the directory is
-# rebuilt whole whenever the data or cxk changes.
+# rebuilt whole whenever the data or cxk changes. zone1970.tab goes beside
+# them as it is: the zones by country, for Settings' Date & Time page to
+# list (2.8c5e3b1).
 set(TZDATA_DIR  ${SRC_DIR}/vendor/tzdata)
 file(GLOB TZDATA_FILES ${TZDATA_DIR}/*)
 set(ZONES_DIR   ${BUILD_DIR}/zones)
@@ -736,8 +738,9 @@ add_custom_command(
     OUTPUT ${ZONES_LIST}
     COMMAND ${CMAKE_COMMAND} -E rm -rf ${ZONES_DIR}
     COMMAND ${CXK} tz build ${TZDATA_DIR} -o ${ZONES_DIR} --list ${ZONES_LIST}
+    COMMAND ${CMAKE_COMMAND} -E copy ${TZDATA_DIR}/zone1970.tab ${ZONES_DIR}/zone1970.tab
     DEPENDS ${TZDATA_FILES} ${CXK}
-    COMMENT "TZ vendor/tzdata -> zones/<Area>/<City>.xtz, links.xtzl"
+    COMMENT "TZ vendor/tzdata -> zones/<Area>/<City>.xtz, links.xtzl, zone1970.tab"
 )
 
 # ---- the desktop's background: JPEG -> QOI, staged to /System/Backgrounds ----
