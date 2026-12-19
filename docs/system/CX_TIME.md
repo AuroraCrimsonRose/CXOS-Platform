@@ -1,0 +1,88 @@
+# Time of day and time zones
+### CX Design Spec: Aurora Tejeda / CATX Systems
+
+The kernel keeps one wall clock, in UTC (`kernel/CX_SYSCALLS_IPC.md`, "The
+wall clock"; roadmap 2.8c5e1). Everything local to a place, its offset, its
+summer time and its abbreviation, is the X library's, from the tz database
+(roadmap 2.8c5e2). The Date & Time page and the taskbar's clock are 2.8c5e3.
+
+## The tz database
+
+`vendor/tzdata/` is IANA's tz database, unmodified and public domain: the
+nine data files zic is given for the system's zones (`africa` ...
+`southamerica`, `etcetera`, `backward`), `zone1970.tab` and `iso3166.tab`
+(regions and their countries, for choosing a zone), `version`, `LICENSE`.
+Not vendored: `backzone` (pre-1970 history of zones merged into others),
+the leap-second files (the wall clock has no leap seconds), `factory`, the
+code. Its release, hash and signature are in `THIRD-PARTY-NOTICES.md`.
+
+To move to a new release: verify the tarball's signature, replace the
+files, update the notices row, and run the host tests and the CI
+container's Differential tests. `TzTests` and the two Differential tests
+count the zones and links of the release they were written for (344 and
+253 in 2026f); a new release changes the counts, which is the point.
+
+## Compiling: `cxk tz build`
+
+`devkit/CXEX.Build/Time/`: `TzSource` reads the source as zic does (the
+full keywords, the forms the database uses; anything else is an error
+with its file and line), `TzCompiler` follows the reference zic's
+`outzone` and `writezone` era by era (each rule's moment in UTC from the
+standard offset and the saving in force before it; the rules before an
+era's start only set what is in force at it; transitions sorted, then
+those the wall clock meets before the one ahead folded, and those that
+change nothing dropped). Explicit transitions run to 2037, or to the last
+year a rule of the zone's last line names (Morocco's run to 2087); a zone
+whose last line keeps two rules to `max` carries them as its tail, applied
+after.
+
+The build writes `/System/Zones/<Area>/<City>.xtz`, a file per zone, and
+`/System/Zones/links.xtzl`, every link name with the zone it ends at
+(chains resolved). Staged with `cxk image --stage-dir`; 344 zones need
+XSTG v3's 64-byte names and 800-file manifest.
+
+## XTZ and XTZL
+
+Both are little-endian and versioned together (`versions.json` `xtz`); the
+layouts are in `Xtz.cs`'s comments. A reader checks a file whole before
+using any of it, in one order, with one sentence for each rule a file can
+break; the DevKit's (`Xtz.Read`, `Xtzl.Read`) and the X library's
+(`tz_parse`, `tzl_parse`) give the same sentence for the same file.
+
+| Ceiling | |
+|---|---|
+| a file | 5488 bytes (`TZ_FILE_MAX`): 512 transitions, 64 types, 256 bytes of abbreviations; 2026f's largest is 2963 bytes, 310 transitions |
+| offsets | within 25 hours; a tail rule's time within 167 hours, as zic allows |
+| transitions | rising, within 2^37 s of 1970 |
+| names | 47 bytes, parts of letters, digits, `_`, `-`, `+` joined by `/`, none `.` or `..` |
+| the links table | 512 links, 16384 bytes |
+
+## The X library
+
+`os/std/tzone.xfxn` is pure (no system calls): `tz_parse`, `tz_lookup`
+(the tail's latest rule at or before a time, else the last transition at
+or before it, else type 0), `tz_utoff` / `tz_isdst` / `tz_abbr`,
+`tz_local` and `tz_civil_of` (seconds to a proleptic Gregorian date and
+time, with the weekday), `tzl_parse` / `tzl_find`. `os/std/zones.xfxn`
+reads from the disk: `tz_load(&zone, "Europe/Dublin")` takes a zone's name
+or a link's, and refuses a name not made as the database makes them, so
+none reaches outside `/System/Zones`.
+
+## How it is held
+
+- **zic and zdump** (`TzZdumpDiffTests`, CI container): the host's zic
+  compiles `vendor/tzdata`, its zdump lists every change of offset, summer
+  time or abbreviation from 1800 to 2100 in every zone, and our files must
+  give each at the same second, no more and no fewer.
+- **X against C#** (`TzCheckDiffTests`, CI container): `os/xc/tzcheck.xfxn`
+  and `cxk tz check` list every zone (either side of each transition and
+  tail moment, twice a year 1800-2200, local date and time and weekday)
+  and every link byte for byte, and the X reader refuses each of `TzTests`'
+  broken files for the DevKit's reason.
+- **Host** (`TzTests`): known moments (a wall-clock, a UTC and a
+  standard-time rule, Ireland's negative saving, Lord Howe's half hour,
+  Troll's two hours, Samoa's skipped day, the tail), every refusal, the
+  calendar, the links, what zic refuses.
+- **Boot** (xtest "time zones: read whole, UTC to local", 9233-9240): the
+  files the install put on the disk, by name and by link, every link's
+  zone read whole, a broken copy refused.

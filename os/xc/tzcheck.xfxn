@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// tzcheck.xfxn - std/tzone.xfxn held to the DevKit's XTZ reader.
+// Aurora Tejeda / CATX Systems
+//
+//   tzcheck <root> <Area/City>...
+//
+// A host program, built as the compiler's dump programs are (HostBuild), and
+// run by the Differential test TzCheckDiff against `cxk tz check`, which
+// prints the same listing from devkit/CXEX.Build/Time/Xtz.cs (CheckListing):
+// each zone file <root>/<name>.xtz read whole, then the type in force and the
+// local time at a fixed set of moments - either side of each transition,
+// either side of each tail moment to 2100, and 1 January and 1 July of each
+// year 1800-2200 at 00:00 UTC - or the reason the file was refused. With
+// --links, each name after it is looked up in <root>/links.xtzl instead.
+// Exits 1 if any file was refused.
+
+import "xc_sys.xfxn";
+import "tzone.xfxn";
+
+global out: buf;
+global zone: tz_zone;
+global links: tz_links;
+
+fn put_i64(v: i64) -> void {
+    let d: [24]u8;
+    let n: u32 = 0;
+    let neg: bool = v < 0;
+    let u: u64 = v as u64;
+    if (neg) { u = (0 - v) as u64; }
+    if (u == 0) { d[0] = '0'; n = 1; }
+    while (u > 0) { d[n] = ('0' as u64 + u % 10) as u8; u = u / 10; n += 1; }
+    if (neg) { buf_push(&out, '-'); }
+    while (n > 0) { n -= 1; buf_push(&out, d[n]); }
+}
+
+fn put2(v: u32) -> void {
+    buf_push(&out, ('0' as u32 + v / 10) as u8);
+    buf_push(&out, ('0' as u32 + v % 10) as u8);
+}
+
+fn line(t: i64) -> void {
+    let c: tz_civil;
+    let ty: u32 = tz_local(&zone, t, &c);
+    put_i64(t);
+    buf_push(&out, ' ');
+    put_i64(tz_utoff(&zone, ty) as i64);
+    buf_push(&out, ' ');
+    if (tz_isdst(&zone, ty)) { buf_push(&out, '1'); } else { buf_push(&out, '0'); }
+    buf_push(&out, ' ');
+    buf_str(&out, tz_abbr(&zone, ty));
+    buf_push(&out, ' ');
+    put_i64(c.year);
+    buf_push(&out, '-');
+    put2(c.month);
+    buf_push(&out, '-');
+    put2(c.day);
+    buf_push(&out, ' ');
+    put2(c.hour);
+    buf_push(&out, ':');
+    put2(c.min);
+    buf_push(&out, ':');
+    put2(c.sec);
+    buf_push(&out, ' ');
+    buf_u32(&out, c.wday);
+    buf_push(&out, 10);
+}
+
+fn listing() -> void {
+    let i: u32 = 0;
+    while (i < zone.ntrans) {
+        let at: i64 = tz_i64(&zone.buf[0], TZ_HEADER + i * 8);
+        line(at - 1);
+        line(at);
+        i += 1;
+    }
+    if (zone.tail != 0) {
+        let y: i64 = zone.from as i64;
+        while (y <= 2100) {
+            let a: i64 = tz_tail_utc(&zone, 72, 88, y);
+            let b: i64 = tz_tail_utc(&zone, 88, 72, y);
+            line(a - 1);
+            line(a);
+            line(b - 1);
+            line(b);
+            y += 1;
+        }
+    }
+    let yy: i64 = 1800;
+    while (yy <= 2200) {
+        line(tz_days(yy, 1, 1) * 86400);
+        line(tz_days(yy, 7, 1) * 86400);
+        yy += 1;
+    }
+}
+
+fn path_of(root: *u8, name: *u8, ext: *u8, p: *buf) -> void {
+    buf_clear(p);
+    buf_str(p, root);
+    buf_push(p, '/');
+    buf_str(p, name);
+    buf_str(p, ext);
+    buf_push(p, 0);
+}
+
+fn slen(s: *u8) -> u32 { let n: u32 = 0; while (s[n] != 0) { n += 1; } return n; }
+
+fn refused(name: *u8, why: *u8) -> void {
+    buf_str(&out, "zone ");
+    buf_str(&out, name);
+    buf_str(&out, " refused: ");
+    buf_str(&out, why);
+    buf_push(&out, 10);
+}
+
+fn xc_main() -> i32 {
+    out = buf_new();
+    if (xc_argc() < 3) { err_str("usage: tzcheck <root> [--links] <Area/City>...\n"); return 2; }
+    let root: *u8 = xc_arg(1);
+    let p: buf = buf_new();
+    let data: buf = buf_new();
+    let bad: u32 = 0;
+    let by_link: bool = false;
+    let target: [48]u8;
+    let i: u32 = 2;
+    while (i < xc_argc()) {
+        let name: *u8 = xc_arg(i);
+        i += 1;
+        if (name[0] == '-' && name[1] == '-') {          // --links: no zone's name starts so
+            by_link = true;
+            path_of(root, "links", ".xtzl", &p);
+            buf_clear(&data);
+            if (!read_file(p.data, &data)) { refused("links.xtzl", "no such file"); out_buf(&out); return 1; }
+            let lw: *u8 = tzl_parse(&links, data.data, data.len);
+            if (lw as usize != 0) { refused("links.xtzl", lw); out_buf(&out); return 1; }
+            continue;
+        }
+        let zn: *u8 = name;
+        if (by_link) {
+            if (!tzl_find(&links, name, slen(name), &target[0])) { refused(name, "no such link"); bad += 1; continue; }
+            buf_str(&out, "link ");
+            buf_str(&out, name);
+            buf_str(&out, " -> ");
+            buf_str(&out, &target[0]);
+            buf_push(&out, 10);
+            zn = &target[0];
+        }
+        path_of(root, zn, ".xtz", &p);
+        buf_clear(&data);
+        if (!read_file(p.data, &data)) { refused(zn, "no such file"); bad += 1; continue; }
+        let why: *u8 = tz_parse(&zone, data.data, data.len, zn, slen(zn));
+        if (why as usize != 0) { refused(zn, why); bad += 1; continue; }
+        buf_str(&out, "zone ");
+        buf_str(&out, zn);
+        buf_str(&out, " trans ");
+        buf_u32(&out, zone.ntrans);
+        buf_str(&out, " types ");
+        buf_u32(&out, zone.ntypes);
+        buf_str(&out, " tail ");
+        if (zone.tail != 0) { put_i64(zone.from as i64); } else { buf_push(&out, '-'); }
+        buf_push(&out, 10);
+        listing();
+        if (out.len > 1048576) { out_buf(&out); buf_clear(&out); }
+    }
+    out_buf(&out);
+    if (bad == 0) { return 0; }
+    return 1;
+}

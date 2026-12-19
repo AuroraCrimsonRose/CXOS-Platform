@@ -1,0 +1,236 @@
+# 2.8c5e2: time zones. The tz database (vendor/tzdata) compiled by
+# `cxk tz build` (devkit/CXEX.Build/Time) into /System/Zones/<Area>/<City>.xtz
+# and links.xtzl; XSTG v3 to stage them; std/tzone.xfxn and std/zones.xfxn.
+# Tests: the DevKit's TzTests and XstgTests (dotnet, no boot); xtest's
+# "time zones: read whole, UTC to local" (tt_zones, 9233-9240). The whole
+# database against zic/zdump, and the X reader against the DevKit's on every
+# zone, link and refusal, are the CI container's TzZdumpDiff and TzCheckDiff,
+# which no .sab runs (their sabotages are in the commit message).
+# Run: cxk test sabotage tests/sabotage/2.8c5e2.sab   (--fast: the dotnet ones)
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the compiler, judged by TzTests ----
+
+[wall-rule-without-the-saving]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_known_moment_of_the_database_is_what_the_zone_gives*
+narrow = yes
+edit = devkit/CXEX.Build/Time/TzCompiler.cs
+<<<
+                            if (r.When.Clock == TzClock.Wall) offset += save;
+===
+                            if (r.When.Clock == TzClock.Wall) offset += 0;
+>>>
+
+[until-without-the-saving]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_known_moment_of_the_database_is_what_the_zone_gives*
+narrow = yes
+edit = devkit/CXEX.Build/Time/TzCompiler.cs
+<<<
+                            if (zp.Until!.Clock == TzClock.Wall) untiltime -= save;
+===
+                            if (zp.Until!.Clock == TzClock.Wall) untiltime -= 0;
+>>>
+edit = devkit/CXEX.Build/Time/TzCompiler.cs
+<<<
+                if (!startIsStd) starttime -= save;
+===
+                if (!startIsStd) starttime -= 0;
+>>>
+
+[utc-rule-as-standard]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_known_moment_of_the_database_is_what_the_zone_gives*
+narrow = yes
+edit = devkit/CXEX.Build/Time/TzCompiler.cs
+<<<
+                            long offset = r.When.Clock == TzClock.Universal ? 0 : stdoff;
+===
+                            long offset = stdoff;
+>>>
+
+[tail-a-century-late]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_known_moment_of_the_database_is_what_the_zone_gives*
+narrow = yes
+edit = devkit/CXEX.Build/Time/TzCompiler.cs
+<<<
+                        tail = new XtzTail(maxYear + 1, zp.StdOff, tr[0], tr[1]);
+===
+                        tail = new XtzTail(maxYear + 101, zp.StdOff, tr[0], tr[1]);
+>>>
+
+[percent-z-without-minutes]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_known_moment_of_the_database_is_what_the_zone_gives*
+narrow = yes
+edit = devkit/CXEX.Build/Time/TzCompiler.cs
+<<<
+        if (m != 0 || s != 0)
+===
+        if (s != 0)
+>>>
+
+[slash-format-turned-over]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_known_moment_of_the_database_is_what_the_zone_gives*
+narrow = yes
+edit = devkit/CXEX.Build/Time/TzCompiler.cs
+<<<
+        if (slash >= 0) return isDst ? format[(slash + 1)..] : format[..slash];
+===
+        if (slash >= 0) return isDst ? format[..slash] : format[(slash + 1)..];
+>>>
+
+# ---- the format and the calendar, judged by TzTests ----
+
+[transitions-may-repeat]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_zone_file_broken_in_one_rule_is_refused_for_that_rule*
+narrow = yes
+edit = devkit/CXEX.Build/Time/Xtz.cs
+<<<
+            if (i > 0 && at <= prev) throw Bad("the transitions do not rise");
+===
+            if (i > 0 && at < prev) throw Bad("the transitions do not rise");
+>>>
+
+[tail-type-any-offset]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_zone_file_broken_in_one_rule_is_refused_for_that_rule*
+narrow = yes
+edit = devkit/CXEX.Build/Time/Xtz.cs
+<<<
+        if (types[type].UtOff != std + save) throw Bad("a tail rule's type is not its offset");
+===
+        if (types[type].UtOff != std + save && save == 12345) throw Bad("a tail rule's type is not its offset");
+>>>
+
+[tail-moment-exclusive]
+expect = dotnet: CXEX.Tests.Unit.TzTests.A_known_moment_of_the_database_is_what_the_zone_gives*
+narrow = yes
+edit = devkit/CXEX.Build/Time/Xtz.cs
+<<<
+                    if (ut <= t && (!found || ut > best)) { found = true; best = ut; bestType = r.Type; }
+===
+                    if (ut < t && (!found || ut > best)) { found = true; best = ut; bestType = r.Type; }
+>>>
+
+[weekday-a-day-on]
+expect = dotnet: CXEX.Tests.Unit.TzTests.The_civil_calendar_round_trips_and_knows_its_weekdays
+narrow = yes
+edit = devkit/CXEX.Build/Time/Xtz.cs
+<<<
+    public static int Weekday(long days) => (int)(((days % 7) + 7 + 4) % 7);
+===
+    public static int Weekday(long days) => (int)(((days % 7) + 7 + 5) % 7);
+>>>
+
+[civil-month-off-in-winter]
+expect = dotnet: CXEX.Tests.Unit.TzTests.The_civil_calendar_round_trips_and_knows_its_weekdays
+narrow = yes
+edit = devkit/CXEX.Build/Time/Xtz.cs
+<<<
+        int m = (int)(mp < 10 ? mp + 3 : mp - 9);
+===
+        int m = (int)(mp < 10 ? mp + 3 : mp - 10);
+>>>
+
+# ---- XSTG v3, judged by XstgTests ----
+
+[xstg-size-where-the-reserve-is]
+expect = dotnet: CXEX.Tests.Unit.XstgTests.Each_staged_file_lands_where_its_entry_says
+narrow = yes
+edit = devkit/CXEX.Build/Emitters/XBPTImageWriter.cs
+<<<
+            MemoryPrimitives.WriteU32(manifest, manifestOffset + XstgNameLen + 12, (uint)file.Data.Length);
+===
+            MemoryPrimitives.WriteU32(manifest, manifestOffset + XstgNameLen + 8, (uint)file.Data.Length);
+>>>
+
+[xstg-kernel-names-shorter]
+expect = dotnet: CXEX.Tests.Unit.XstgTests.The_writers_layout_is_the_kernels
+narrow = yes
+edit = kernel/drivers/storage/install.h
+<<<
+#define XSTG_NAME_LEN     64u
+===
+#define XSTG_NAME_LEN     48u
+>>>
+
+[xstg-kernel-size-elsewhere]
+expect = dotnet: CXEX.Tests.Unit.XstgTests.The_writers_layout_is_the_kernels
+narrow = yes
+edit = kernel/drivers/storage/install.c
+<<<
+        uint32_t size         = rd32(e + XSTG_NAME_LEN + 12);
+===
+        uint32_t size         = rd32(e + XSTG_NAME_LEN + 8);
+>>>
+
+# ---- the X library, judged by xtest on the installed files ----
+
+[x-tail-moment-exclusive]
+expect = x: time zones: read whole, UTC to local @ step 9234
+narrow = yes
+edit = os/std/tzone.xfxn
+<<<
+                if (a <= t && (!found || a > best)) { found = true; best = a; bt = z.buf[81] as u32; }
+===
+                if (a < t && (!found || a > best)) { found = true; best = a; bt = z.buf[81] as u32; }
+>>>
+
+[x-on-or-after-a-day-late]
+expect = x: time zones: read whole, UTC to local @ step 9234
+narrow = yes
+edit = os/std/tzone.xfxn
+<<<
+    if (k == 1) { dn = dn + ((wd + 7 - w) % 7) as i64; }
+===
+    if (k == 1) { dn = dn + ((wd + 8 - w) % 7) as i64; }
+>>>
+
+[x-isdst-from-the-wrong-byte]
+expect = x: time zones: read whole, UTC to local @ step 9234
+narrow = yes
+edit = os/std/tzone.xfxn
+<<<
+fn tz_isdst(z: *tz_zone, ty: u32) -> bool { return z.buf[TZ_HEADER + z.ntrans * 9 + ty * 8 + 4] == 1; }
+===
+fn tz_isdst(z: *tz_zone, ty: u32) -> bool { return z.buf[TZ_HEADER + z.ntrans * 9 + ty * 8 + 6] == 1; }
+>>>
+
+[x-hour-of-the-day-off]
+expect = x: time zones: read whole, UTC to local @ step 9235
+narrow = yes
+edit = os/std/tzone.xfxn
+<<<
+    c.hour = (s / 3600) as u32;
+===
+    c.hour = (s / 3601) as u32;
+>>>
+
+[x-no-links]
+expect = x: time zones: read whole, UTC to local @ step 9236
+narrow = yes
+edit = os/std/zones.xfxn
+<<<
+    if (got < 0) {
+        let why: *u8 = tz_links_load();
+===
+    if (got < 0 && nl == 99) {
+        let why: *u8 = tz_links_load();
+>>>
+
+[x-any-name-looked-for]
+expect = x: time zones: read whole, UTC to local @ step 9238
+narrow = yes
+edit = os/std/zones.xfxn
+<<<
+    if (!tz_name_ok(name, nl)) { return "not a zone's name"; }
+===
+    if (nl == 0) { return "not a zone's name"; }
+>>>
+
+[x-any-version-taken]
+expect = x: time zones: read whole, UTC to local @ step 9240
+narrow = yes
+edit = os/std/tzone.xfxn
+<<<
+    if (tz_u16(b, 4) != TZ_VERSION) { return "a version this reader does not know"; }
+===
+    if (tz_u16(b, 4) == 99) { return "a version this reader does not know"; }
+>>>

@@ -139,8 +139,8 @@ host's TrueType reader), `OutlineRaster.cs` (the oracle rasteriser). Tests:
 **The OS side** (2.8a′2): `os/std/outline.xfxn`, the format and its check, which needs nothing from the system (so the host builds it too, for the rasteriser's fact), and `os/std/fontfile.xfxn`, which loads a face. `of_check` makes the host
 checker's comparisons in its order and names the rule a file broke
 (`OF_W_*`); `of_load` takes a name, never a path, and reads only
-`/System/Fonts/<name>.xfnt` (a-z, 0-9, `-`, `_`; 14 at most, XSTG's
-32-byte staged names). The image carries CX Sans and CX Mono, regular,
+`/System/Fonts/<name>.xfnt` (a-z, 0-9, `-`, `_`; 14 at most, set when
+XSTG's staged names held 32 bytes). The image carries CX Sans and CX Mono, regular,
 bold, italic and bold italic (`cxsans`, `cxsans-b`, `-i`, `-bi`;
 `cxmono...`), converted at build time. The x tests
 (`os/apps/outline_tests.xfxn`) break the host tests' small face the same

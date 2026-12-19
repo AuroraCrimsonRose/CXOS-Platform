@@ -190,18 +190,18 @@ public static class XBPTImageWriter
         return;
     }
 
-    /* The XSTG manifest: a 16-byte header, then 48 bytes per file, running on
-       over as many sectors as they need - up to 16 - with the count of sectors at
+    /* The XSTG manifest: a 16-byte header, then 80 bytes per file, running on
+       over as many sectors as they need - up to 128 - with the count of sectors at
        offset 8.
 
        The version was a number in this comment and nowhere else, so "the kernel's
        install.h says 2" was a claim no build could check. It is a constant now,
        declared in versions.json as `xstg` and checked against XSTG_VERSION in
        kernel/drivers/storage/install.h. */
-    public const int XstgVersion = 2;
-    public const int XstgEntrySize = 48;
-    public const int XstgNameLen = 32;
-    public const int XstgMaxSectors = 16;
+    public const int XstgVersion = 3;
+    public const int XstgEntrySize = 80;
+    public const int XstgNameLen = 64;
+    public const int XstgMaxSectors = 128;
 
     public static int ManifestSectors(int files) => (16 + files * XstgEntrySize + 511) / 512;
 
@@ -213,7 +213,7 @@ public static class XBPTImageWriter
 
         Span<byte> manifest = diskImage.AsSpan((int)(startLba * 512), msecs * 512);
         MemoryPrimitives.WriteU32(manifest, 0, 0x47545358); // "XSTG"
-        MemoryPrimitives.WriteU16(manifest, 4, 2);
+        MemoryPrimitives.WriteU16(manifest, 4, XstgVersion);
         MemoryPrimitives.WriteU16(manifest, 6, (ushort)files.Count);
         MemoryPrimitives.WriteU16(manifest, 8, (ushort)msecs);
 
@@ -222,15 +222,15 @@ public static class XBPTImageWriter
 
         foreach (var file in files)
         {
-            // A name is a path, NUL-padded to 32 bytes - cut short, it would
+            // A name is a path, NUL-padded to 64 bytes - cut short, it would
             // install the file somewhere else without a word.
             byte[] nameBytes = Encoding.ASCII.GetBytes(file.Name);
             if (nameBytes.Length > XstgNameLen)
                 throw new InvalidOperationException($"staged name '{file.Name}' is longer than {XstgNameLen} bytes");
             nameBytes.CopyTo(manifest.Slice(manifestOffset, nameBytes.Length));
 
-            MemoryPrimitives.WriteU32(manifest, manifestOffset + 32, currentSectorOffset);
-            MemoryPrimitives.WriteU32(manifest, manifestOffset + 44, (uint)file.Data.Length);
+            MemoryPrimitives.WriteU32(manifest, manifestOffset + XstgNameLen, currentSectorOffset);
+            MemoryPrimitives.WriteU32(manifest, manifestOffset + XstgNameLen + 12, (uint)file.Data.Length);
 
             // Write the actual file data into the disk image
             Array.Copy(file.Data, 0, diskImage, (long)(startLba + currentSectorOffset) * 512, file.Data.Length);

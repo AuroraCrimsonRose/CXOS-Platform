@@ -24,3 +24,4 @@ QR Code generator library	MIT	qrcodegen.txt	vendor/qrcodegen/	vendor/qrcodegen/R
 Unicode Character Database 18.0.0	Unicode-3.0	Unicode.txt	vendor/unicode/	vendor/unicode/license.txt
 Unicode CLDR 49	Unicode-3.0	CLDR.txt	vendor/cldr/	vendor/cldr/LICENSE
 Five photographs from free-images.com	CC0-1.0	Backgrounds.txt	assets/image/background/	os/config/licences/backgrounds.txt
+The tz database 2026f	LicenseRef-Public-Domain	tzdata.txt	vendor/tzdata/	vendor/tzdata/LICENSE

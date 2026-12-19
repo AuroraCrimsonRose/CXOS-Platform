@@ -179,8 +179,8 @@ static int populate_entries(uint8_t disk_id, const struct partition *stage, cons
         char name[XSTG_NAME_LEN + 1];
         for (uint32_t k = 0; k < XSTG_NAME_LEN; k++) name[k] = (char)e[k];
         name[XSTG_NAME_LEN] = '\0';
-        uint32_t start_sector = rd32(e + 32);
-        uint32_t size         = rd32(e + 44);
+        uint32_t start_sector = rd32(e + XSTG_NAME_LEN);
+        uint32_t size         = rd32(e + XSTG_NAME_LEN + 12);
         if (name[0] == '\0' || size == 0) continue;
 
         /* read the blob (sector-aligned) into a heap buffer */

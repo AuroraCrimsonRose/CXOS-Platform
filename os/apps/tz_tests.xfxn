@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// apps/tz_tests.xfxn - the time zones as a program reads them from the system
+// volume (std/zones.xfxn, std/tzone.xfxn; roadmap 2.8c5e2), with no window:
+// run by xtest. Every zone and every refusal against the DevKit's reader is
+// the host's Differential test TzCheckDiff; this is the files the install
+// put on the disk, read there.
+// Aurora Tejeda / CATX Systems
+// Threads: one.
+
+import "zones.xfxn";
+
+global tt_z: tz_zone;
+global tt_y: tz_zone;
+global tt_bad: [5488]u8;
+
+fn tt_is(z: *tz_zone, t: i64, off: i32, dst: bool, abbr: *u8) -> bool {
+    let ty: u32 = tz_lookup(z, t);
+    if (tz_utoff(z, ty) != off) { return false; }
+    if (tz_isdst(z, ty) != dst) { return false; }
+    return streq(tz_abbr(z, ty), abbr) == 1;
+}
+
+fn tt_utc(y: i64, m: u32, d: u32, h: i64) -> i64 { return tz_days(y, m, d) * 86400 + h * 3600; }
+
+// New York's moments: summer time from 07:00 UTC on 8 March 2026 (a
+// wall-clock rule), on 13 March 2050 (the tail, past the last transition),
+// local mean time before 1883
+fn tt_new_york(z: *tz_zone) -> bool {
+    let t: i64 = tt_utc(2026, 3, 8, 7);
+    if (!tt_is(z, t - 1, 0 - 18000, false, "EST") || !tt_is(z, t, 0 - 14400, true, "EDT")) { return false; }
+    let u: i64 = tt_utc(2050, 3, 13, 7);
+    if (!tt_is(z, u - 1, 0 - 18000, false, "EST") || !tt_is(z, u, 0 - 14400, true, "EDT")) { return false; }
+    return tt_is(z, tt_utc(1850, 1, 1, 0), 0 - 17762, false, "LMT");
+}
+
+// 9233: zones from /System/Zones, read whole: a zone by its name and by a
+// link's, the local time in one, Ireland's negative saving (winter is the
+// summer-time flag's), a name that is none and one that would leave the
+// directory refused, every link's zone on the disk and whole, and a file
+// broken in one byte refused with nothing taken.
+fn tt_zones(arg: u64) -> i32 {
+    if (tz_load(&tt_z, "America/New_York") as usize != 0) { return 9233; }
+    if (streq(tz_name(&tt_z), "America/New_York") != 1) { return 9233; }
+    if (!tt_new_york(&tt_z)) { return 9234; }
+
+    // noon on Saturday 4 July 2026 in New York
+    let c: tz_civil;
+    let ty: u32 = tz_local(&tt_z, tt_utc(2026, 7, 4, 16), &c);
+    if (c.year != 2026 || c.month != 7 || c.day != 4 || c.hour != 12 || c.min != 0 || c.sec != 0 || c.wday != 6
+        || !tz_isdst(&tt_z, ty)) { return 9235; }
+
+    if (tz_load(&tt_y, "US/Eastern") as usize != 0) { return 9236; }
+    if (streq(tz_name(&tt_y), "America/New_York") != 1 || !tt_new_york(&tt_y)) { return 9236; }
+
+    if (tz_load(&tt_y, "Europe/Dublin") as usize != 0) { return 9237; }
+    if (!tt_is(&tt_y, tt_utc(2026, 1, 15, 0), 0, true, "GMT") || !tt_is(&tt_y, tt_utc(2026, 7, 1, 0), 3600, false, "IST")) { return 9237; }
+
+    let why: *u8 = tz_load(&tt_y, "Nowhere/Land");
+    if (why as usize == 0 || streq(why, "no such zone") != 1 || tt_y.size != 0) { return 9238; }
+    why = tz_load(&tt_y, "../Config/kernel");
+    if (why as usize == 0 || streq(why, "not a zone's name") != 1) { return 9238; }
+
+    // every link, and the zone it ends at read whole
+    if (tz_links_load() as usize != 0 || zn_links.count < 250) { return 9239; }
+    let p: u32 = TZL_HEADER;
+    let i: u32 = 0;
+    let name: [48]u8;
+    while (i < zn_links.count) {
+        let nl: u32 = zn_links.buf[p] as u32;
+        let zl: u32 = zn_links.buf[p + 1] as u32;
+        let k: u32 = 0;
+        while (k < nl) { name[k] = zn_links.buf[p + 2 + k]; k += 1; }
+        name[nl] = 0;
+        if (tz_load(&tt_y, &name[0]) as usize != 0) { return 9239; }
+        if (tz_cmp(tz_name(&tt_y), strlen(tz_name(&tt_y)), &zn_links.buf[p + 2 + nl], zl) != 0) { return 9239; }
+        p = p + 2 + nl + zl;
+        i += 1;
+    }
+
+    // New York's bytes with its version changed: refused, and no zone taken
+    let n: u32 = tt_z.size;
+    let j: u32 = 0;
+    while (j < n) { tt_bad[j] = tt_z.buf[j]; j += 1; }
+    tt_bad[4] = 2;
+    why = tz_parse(&tt_y, &tt_bad[0], n, "America/New_York", 16);
+    if (why as usize == 0 || streq(why, "a version this reader does not know") != 1 || tt_y.size != 0) { return 9240; }
+    tt_bad[4] = 1;
+    if (tz_parse(&tt_y, &tt_bad[0], n, "America/New_York", 16) as usize != 0 || !tt_new_york(&tt_y)) { return 9240; }
+    return 0;
+}

@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// std/zones.xfxn - the time zones on disk (roadmap 2.8c5e2).
+// Aurora Tejeda / CATX Systems
+// Threads: one at a time (the buffers below are shared).
+//
+//   import "zones.xfxn";
+//
+//   let why: *u8 = tz_load(&zone, "Europe/Dublin");    // or a link: "Eire"
+//   if (why as usize != 0) { ...no such zone, or its file refused... }
+//
+// The build compiles the tz database into /System/Zones/<Area>/<City>.xtz, a
+// file a zone, and every old name (US/Eastern, Asia/Calcutta) into one table,
+// /System/Zones/links.xtzl; std/tzone.xfxn checks both whole. A name is a
+// zone's own or a link's; only a name made as the database makes them is
+// looked for, so none reaches outside /System/Zones.
+
+import "file.xfxn";
+import "tzone.xfxn";
+
+global zn_raw: [5489]u8;             // TZ_FILE_MAX + 1: one more says "too long"
+global zn_links: tz_links;
+global zn_lraw: [16385]u8;           // TZL_FILE_MAX + 1
+global zn_path: [80]u8;              // "/System/Zones/" + a name + ".xtz"
+global zn_target: [48]u8;
+
+// /System/Zones/<name>.xtz read into zn_raw -> its length, or a negative E_*
+fn zn_slurp(name: *u8, nl: u32) -> i32 {
+    let pre: *u8 = "/System/Zones/";
+    let n: u32 = 0;
+    while (pre[n] != 0) { zn_path[n] = pre[n]; n += 1; }
+    let i: u32 = 0;
+    while (i < nl) { zn_path[n] = name[i]; n += 1; i += 1; }
+    zn_path[n] = '.';
+    zn_path[n + 1] = 'x';
+    zn_path[n + 2] = 't';
+    zn_path[n + 3] = 'z';
+    zn_path[n + 4] = 0;
+    return file_slurp(&zn_path[0], &zn_raw[0], TZ_FILE_MAX + 1);
+}
+
+// The links table, read and checked once -> 0, or why it was refused.
+fn tz_links_load() -> *u8 {
+    if (zn_links.size != 0) { return 0 as *u8; }
+    let got: i32 = file_slurp("/System/Zones/links.xtzl", &zn_lraw[0], TZL_FILE_MAX + 1);
+    if (got < 0) { return "no links table"; }
+    return tzl_parse(&zn_links, &zn_lraw[0], got as u32);
+}
+
+// The zone `name` names - its own file, else the zone a link of that name
+// ends at - read and checked whole into z -> 0, or why there is none.
+fn tz_load(z: *tz_zone, name: *u8) -> *u8 {
+    z.size = 0;
+    let nl: u32 = 0;
+    while (nl < TZ_NAME && name[nl] != 0) { nl += 1; }
+    if (!tz_name_ok(name, nl)) { return "not a zone's name"; }
+    let zn: *u8 = name;
+    let zl: u32 = nl;
+    let got: i32 = zn_slurp(name, nl);
+    if (got < 0) {
+        let why: *u8 = tz_links_load();
+        if (why as usize != 0) { return why; }
+        if (!tzl_find(&zn_links, name, nl, &zn_target[0])) { return "no such zone"; }
+        zn = &zn_target[0];
+        zl = 0;
+        while (zn[zl] != 0) { zl += 1; }
+        got = zn_slurp(zn, zl);
+        if (got < 0) { return "a link to a zone with no file"; }
+    }
+    return tz_parse(z, &zn_raw[0], got as u32, zn, zl);
+}

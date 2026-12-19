@@ -38,6 +38,7 @@ import "taskbar_tests.xfxn";
 import "look_tests.xfxn";
 import "keyvault_tests.xfxn";
 import "licence_tests.xfxn";
+import "tz_tests.xfxn";
 
 const MS: u64 = 1000000;
 
@@ -7028,6 +7029,7 @@ fn all() -> void {
     test_run("sha256: FIPS 180-4, and around each padding", kt_sha,                  30000);
     test_run("signers: a vault, read as the kernel does", kt_vault,                  30000);
     test_run("licences: the index, read as About reads it", lt_index,               30000);
+    test_run("time zones: read whole, UTC to local",    tt_zones,                   60000);
     test_run("settings: Super+, asks for it",           ln_super_comma,             30000);
     test_run("launcher: Super, a search, Enter",        ln_window,                  300000);
     test_run("settings: Super+, the launcher, its index", st_window,                300000);

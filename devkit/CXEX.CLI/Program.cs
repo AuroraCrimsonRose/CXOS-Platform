@@ -192,6 +192,16 @@ app.Configure(config =>
         strings.AddCommand<StringsPluralsCommand>("plurals")
             .WithDescription("Writes every CLDR locale's plural rules with CLDR's samples (.xplt), for the boot test.");
     });
+    // ---- time zones (roadmap 2.8c5e2) ----
+    config.AddBranch("tz", tz =>
+    {
+        tz.SetDescription("Compiles the tz database (vendor/tzdata) into XTZ zone files.");
+
+        tz.AddCommand<TzBuildCommand>("build")
+            .WithDescription("Writes <out>/<Area>/<City>.xtz for each zone and <out>/links.xtzl for every link.");
+        tz.AddCommand<TzCheckCommand>("check")
+            .WithDescription("Reads zone files whole and lists what each gives at a fixed set of moments, as os/xc/tzcheck.xfxn does.");
+    });
     config.AddBranch("unicode", unicode =>
     {
         unicode.SetDescription("Generates tables from the Unicode Character Database.");

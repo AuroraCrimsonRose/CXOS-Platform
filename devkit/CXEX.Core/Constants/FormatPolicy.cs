@@ -78,7 +78,7 @@ public static class FormatPolicy
         [CXFormat.Cxbi] = new(Min: 3, Max: 3, Writes: 3),
         [CXFormat.Cxfs] = new(Min: 2, Max: 2, Writes: 2),
         [CXFormat.Xbpt] = new(Min: 2, Max: 2, Writes: 2),
-        [CXFormat.Xstg] = new(Min: 2, Max: 2, Writes: 2),
+        [CXFormat.Xstg] = new(Min: 3, Max: 3, Writes: 3),
         [CXFormat.Xkpk] = new(Min: 1, Max: 1, Writes: 1),
     };
 

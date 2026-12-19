@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// std/tzone.xfxn - time zones: XTZ files checked whole, UTC to local time,
+// the civil calendar, and the links table (roadmap 2.8c5e2).
+// Aurora Tejeda / CATX Systems
+// Threads: any thread; a zone is read-only once tz_parse accepted it.
+//
+//   import "tzone.xfxn";
+//
+//   let z: tz_zone;
+//   if (tz_parse(&z, bytes, n, "Europe/Dublin", 13) as usize != 0) { ...refused... }
+//   let ty: u32 = tz_lookup(&z, utc_seconds);
+//   let off: i32 = tz_utoff(&z, ty);          // and tz_isdst, tz_abbr
+//   let c: tz_civil;
+//   tz_civil_of(utc_seconds + off as i64, &c);
+//
+// A zone file is what `cxk tz build` compiles from the tz database
+// (devkit/CXEX.Build/Time/Xtz.cs, whose Read makes these same checks in
+// this order, refusal for refusal, and the Differential test TzCheckDiff
+// holds this file to it): a 112-byte header, the transitions, a type for
+// each, the types (offset, summer time, abbreviation), and the two rules
+// a zone with summer time keeps applying after its last transition. Pure:
+// no system calls, so a host program checks it too (os/xc/tzcheck.xfxn).
+// std/zones.xfxn reads the files from /System/Zones.
+//
+// Times are seconds since 1970-01-01 00:00 UTC without leap seconds, as
+// the kernel's wall clock keeps them; years are proleptic Gregorian.
+
+const TZ_VERSION: u32 = 1;           // XTZ's version (versions.json "xtz")
+const TZ_MAGIC: u32 = 0x465A5458;    // 'X','T','Z','F'
+const TZ_HEADER: u32 = 112;
+const TZ_NAME: u32 = 48;             // with its NUL
+const TZ_TRANS_MAX: u32 = 512;
+const TZ_TYPES_MAX: u32 = 64;
+const TZ_ABBR_MAX: u32 = 256;
+const TZ_FILE_MAX: u32 = 5488;       // 112 + 512 * 9 + 64 * 8 + 256
+const TZ_UTOFF_MAX: i32 = 90000;     // 25 hours
+const TZ_AT_MAX: i64 = 137438953472; // 1 << 37: some 4300 years either side of 1970
+const TZ_ABBR_LEN: u32 = 7;
+const TZ_RULE_SECS: i32 = 601200;    // 167 hours, as zic allows
+const TZ_SAVE_MAX: i32 = 86400;
+const TZ_FLAG_TAIL: u32 = 1;
+
+struct tz_zone {
+    size: u32,           // 0: no zone
+    ntrans: u32,
+    ntypes: u32,
+    nabbr: u32,
+    tail: u32,           // 1: the two rules at 72 and 88 apply from `from` on
+    from: i32,
+    std: i32,
+    buf: [5488]u8,       // TZ_FILE_MAX
+}
+
+// a moment in the civil calendar
+struct tz_civil {
+    year: i64,
+    month: u32,          // 1-12
+    day: u32,            // 1-31
+    hour: u32,
+    min: u32,
+    sec: u32,
+    wday: u32,           // 0 Sunday .. 6 Saturday
+}
+
+fn tz_u16(p: *u8, at: u32) -> u32 { return (p[at] as u32) | ((p[at + 1] as u32) << 8); }
+fn tz_u32(p: *u8, at: u32) -> u32 {
+    let a: u32 = tz_u16(p, at);
+    let b: u32 = tz_u16(p, at + 2);
+    return a | (b << 16);
+}
+fn tz_i32(p: *u8, at: u32) -> i32 { return tz_u32(p, at) as i32; }
+fn tz_i64(p: *u8, at: u32) -> i64 {
+    let lo: u64 = tz_u32(p, at) as u64;
+    let hi: u64 = tz_u32(p, at + 4) as u64;
+    return (lo | (hi << 32)) as i64;
+}
+
+// ---- the civil calendar, days from 1970-01-01 ----
+
+// a / b rounded down, b > 0
+fn tz_fdiv(a: i64, b: i64) -> i64 {
+    if (a >= 0) { return a / b; }
+    let na: i64 = 0 - a;
+    return 0 - ((na + b - 1) / b);
+}
+
+fn tz_leap(y: i64) -> bool {
+    if (tz_fdiv(y, 400) * 400 == y) { return true; }
+    if (tz_fdiv(y, 100) * 100 == y) { return false; }
+    return tz_fdiv(y, 4) * 4 == y;
+}
+
+fn tz_month_days(y: i64, m: u32) -> u32 {
+    if (m == 2) { if (tz_leap(y)) { return 29; } return 28; }
+    if (m == 4 || m == 6 || m == 9 || m == 11) { return 30; }
+    return 31;
+}
+
+// Howard Hinnant's days_from_civil; a day past the month's end runs on
+// into the next, as a rule's "on or after" may
+fn tz_days(y0: i64, m: u32, d: u32) -> i64 {
+    let y: i64 = y0;
+    if (m <= 2) { y = y - 1; }
+    let era: i64 = tz_fdiv(y, 400);
+    let yoe: i64 = y - era * 400;
+    let mp: i64 = ((m + 9) % 12) as i64;
+    let doy: i64 = (153 * mp + 2) / 5 + (d as i64) - 1;
+    let doe: i64 = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return era * 146097 + doe - 719468;
+}
+
+// 0 Sunday .. 6 Saturday; 1970-01-01 was a Thursday
+fn tz_weekday(days: i64) -> u32 {
+    let r: i64 = days - tz_fdiv(days, 7) * 7;
+    return ((r + 4) % 7) as u32;
+}
+
+// the date of a day number into c (year, month, day, weekday)
+fn tz_date_of(z0: i64, c: *tz_civil) -> void {
+    let z: i64 = z0 + 719468;
+    let era: i64 = tz_fdiv(z, 146097);
+    let doe: i64 = z - era * 146097;
+    let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y: i64 = yoe + era * 400;
+    let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp: i64 = (5 * doy + 2) / 153;
+    let d: i64 = doy - (153 * mp + 2) / 5 + 1;
+    let m: i64 = mp + 3;
+    if (mp >= 10) { m = mp - 9; }
+    if (m <= 2) { y = y + 1; }
+    c.year = y;
+    c.month = m as u32;
+    c.day = d as u32;
+    c.wday = tz_weekday(z0);
+}
+
+// seconds since 1970 (UTC, or local once its offset is added) as a civil moment
+fn tz_civil_of(t: i64, c: *tz_civil) -> void {
+    let days: i64 = tz_fdiv(t, 86400);
+    let s: i64 = t - days * 86400;
+    tz_date_of(days, c);
+    c.hour = (s / 3600) as u32;
+    c.min = ((s / 60) % 60) as u32;
+    c.sec = (s % 60) as u32;
+}
+
+fn tz_year_of(t: i64) -> i64 {
+    let c: tz_civil;
+    tz_date_of(tz_fdiv(t, 86400), &c);
+    return c.year;
+}
+
+// The day a rule names in a year: kind 0 a date, 1 the first weekday on or
+// after day, 2 the last on or before it, 3 the month's last weekday.
+fn tz_rule_day(year: i64, month: u32, kind: u32, wd: u32, day: u32) -> i64 {
+    if (kind == 0) { return tz_days(year, month, day); }
+    let k: u32 = kind;
+    let dn: i64 = 0;
+    if (k == 3) { dn = tz_days(year, month, tz_month_days(year, month)); k = 2; }
+    else { dn = tz_days(year, month, day); }
+    let w: u32 = tz_weekday(dn);
+    if (k == 1) { dn = dn + ((wd + 7 - w) % 7) as i64; }
+    else { dn = dn - ((w + 7 - wd) % 7) as i64; }
+    return dn;
+}
+
+// ---- checking a file ----
+
+fn tz_name_char(c: u8) -> bool {
+    if (c >= 'a' && c <= 'z') { return true; }
+    if (c >= 'A' && c <= 'Z') { return true; }
+    if (c >= '0' && c <= '9') { return true; }
+    return c == '_' || c == '-' || c == '+';
+}
+
+// a zone's name: parts of letters, digits, '_', '-', '+' joined by '/', none "." or ".."
+fn tz_name_ok(s: *u8, n: u32) -> bool {
+    if (n == 0 || n >= TZ_NAME) { return false; }
+    let i: u32 = 0;
+    while (i <= n) {
+        let e: u32 = i;
+        while (e < n && s[e] != '/') { e += 1; }
+        let len: u32 = e - i;
+        if (len == 0) { return false; }
+        if (len == 1 && s[i] == '.') { return false; }
+        if (len == 2 && s[i] == '.' && s[i + 1] == '.') { return false; }
+        let k: u32 = i;
+        while (k < e) { if (!tz_name_char(s[k])) { return false; } k += 1; }
+        i = e + 1;
+    }
+    return true;
+}
+
+fn tz_abbr_char(c: u8) -> bool {
+    if (c >= 'a' && c <= 'z') { return true; }
+    if (c >= 'A' && c <= 'Z') { return true; }
+    if (c >= '0' && c <= '9') { return true; }
+    return c == '+' || c == '-';
+}
+
+// a tail rule at `at`, its type checked against the zone's types at yp
+fn tz_check_rule(b: *u8, at: u32, nt: u32, yp: u32, std: i32) -> *u8 {
+    let month: u32 = b[at] as u32;
+    let kind: u32 = b[at + 1] as u32;
+    let wd: u32 = b[at + 2] as u32;
+    let day: u32 = b[at + 3] as u32;
+    let secs: i32 = tz_i32(b, at + 4);
+    let clock: u32 = b[at + 8] as u32;
+    let ty: u32 = b[at + 9] as u32;
+    let save: i32 = tz_i32(b, at + 12);
+    if (month < 1 || month > 12 || kind > 3 || wd > 6 || clock > 2) { return "a tail rule's field out of range"; }
+    if (kind == 3) { if (day != 0) { return "a tail rule's day out of range"; } }
+    else { if (day < 1 || day > tz_month_days(2000, month)) { return "a tail rule's day out of range"; } }
+    if (secs < 0 - TZ_RULE_SECS || secs > TZ_RULE_SECS) { return "a tail rule's time out of range"; }
+    if (b[at + 10] != 0 || b[at + 11] != 0) { return "a reserved field is set"; }
+    if (save < 0 - TZ_SAVE_MAX || save > TZ_SAVE_MAX) { return "a tail rule's saving out of range"; }
+    if (ty >= nt) { return "a tail rule to no type"; }
+    if (tz_i32(b, yp + ty * 8) != std + save) { return "a tail rule's type is not its offset"; }
+    return 0 as *u8;
+}
+
+// Check n bytes at src as the zone `name` (nl bytes) and take them into z
+// -> 0, or why they were refused (z then holds no zone). The bytes are
+// copied first and the copy checked, so a file shared with another
+// process cannot change between the check and the use.
+fn tz_parse(z: *tz_zone, src: *u8, n: u32, name: *u8, nl: u32) -> *u8 {
+    z.size = 0;
+    if (n < TZ_HEADER) { return "shorter than its header"; }
+    if (n > TZ_FILE_MAX) { return "longer than the reader's ceiling"; }
+    let i: u32 = 0;
+    while (i < n) { z.buf[i] = src[i]; i += 1; }
+    let b: *u8 = &z.buf[0];
+    if (tz_u32(b, 0) != TZ_MAGIC) { return "not an XTZ file"; }
+    if (tz_u16(b, 4) != TZ_VERSION) { return "a version this reader does not know"; }
+    if (tz_u32(b, 104) != n) { return "its size is not its length"; }
+    let flags: u32 = tz_u16(b, 6);
+    if ((flags & ~TZ_FLAG_TAIL) != 0 || tz_u32(b, 108) != 0) { return "a reserved field is set"; }
+    let ln: u32 = 0;
+    while (ln < TZ_NAME && b[8 + ln] != 0) { ln += 1; }
+    if (ln == 0 || ln == TZ_NAME) { return "no name"; }
+    i = ln;
+    while (i < TZ_NAME) { if (b[8 + i] != 0) { return "bytes after the name"; } i += 1; }
+    if (!tz_name_ok(&b[8], ln)) { return "the name has a character a zone's may not"; }
+    let same: bool = ln == nl;
+    i = 0;
+    while (same && i < ln) { if (b[8 + i] != name[i]) { same = false; } i += 1; }
+    if (!same) { return "it is another zone's"; }
+    let nt: u32 = tz_u16(b, 60);
+    let na: u32 = tz_u16(b, 62);
+    let ntr: u32 = tz_u32(b, 56);
+    if (ntr > TZ_TRANS_MAX || nt < 1 || nt > TZ_TYPES_MAX || na < 2 || na > TZ_ABBR_MAX) { return "a count past the reader's ceilings"; }
+    if (TZ_HEADER + ntr * 9 + nt * 8 + na != n) { return "its counts do not add up to its size"; }
+
+    let tp: u32 = TZ_HEADER + ntr * 8;
+    let yp: u32 = tp + ntr;
+    let ap: u32 = yp + nt * 8;
+    let prev: i64 = 0;
+    i = 0;
+    while (i < ntr) {
+        let at: i64 = tz_i64(b, TZ_HEADER + i * 8);
+        if (at < 0 - TZ_AT_MAX || at > TZ_AT_MAX) { return "a transition out of range"; }
+        if (i > 0 && at <= prev) { return "the transitions do not rise"; }
+        prev = at;
+        if ((b[tp + i] as u32) >= nt) { return "a transition to no type"; }
+        i += 1;
+    }
+    if (b[ap + na - 1] != 0) { return "the names do not end in a NUL"; }
+    i = 0;
+    while (i < nt) {
+        let o: u32 = yp + i * 8;
+        let off: i32 = tz_i32(b, o);
+        if (off < 0 - TZ_UTOFF_MAX || off > TZ_UTOFF_MAX) { return "an offset out of range"; }
+        if (b[o + 4] > 1) { return "a type neither summer nor standard"; }
+        if (b[o + 6] != 0 || b[o + 7] != 0) { return "a reserved field is set"; }
+        let ao: u32 = b[o + 5] as u32;
+        if (ao >= na) { return "an abbreviation that does not start a name"; }
+        if (ao > 0 && b[ap + ao - 1] != 0) { return "an abbreviation that does not start a name"; }
+        let len: u32 = 0;
+        while (b[ap + ao + len] != 0) { len += 1; }
+        if (len < 1 || len > TZ_ABBR_LEN) { return "an abbreviation of a bad length"; }
+        let k: u32 = 0;
+        while (k < len) { if (!tz_abbr_char(b[ap + ao + k])) { return "an abbreviation with a bad character"; } k += 1; }
+        i += 1;
+    }
+
+    let from: i32 = 0;
+    let std: i32 = 0;
+    if ((flags & TZ_FLAG_TAIL) != 0) {
+        from = tz_i32(b, 64);
+        std = tz_i32(b, 68);
+        if (from < 1970 || from > 9999) { return "the tail's first year out of range"; }
+        if (std < 0 - TZ_UTOFF_MAX || std > TZ_UTOFF_MAX) { return "the tail's offset out of range"; }
+        let why: *u8 = tz_check_rule(b, 72, nt, yp, std);
+        if (why as usize != 0) { return why; }
+        why = tz_check_rule(b, 88, nt, yp, std);
+        if (why as usize != 0) { return why; }
+        if (ntr > 0 && tz_year_of(prev) > from as i64) { return "the tail starts before the last transition"; }
+    } else {
+        i = 64;
+        while (i < 104) { if (b[i] != 0) { return "a tail without its flag"; } i += 1; }
+    }
+    z.ntrans = ntr;
+    z.ntypes = nt;
+    z.nabbr = na;
+    z.tail = flags & TZ_FLAG_TAIL;
+    z.from = from;
+    z.std = std;
+    z.size = n;
+    return 0 as *u8;
+}
+
+// ---- reading an accepted zone ----
+
+fn tz_utoff(z: *tz_zone, ty: u32) -> i32 { return tz_i32(&z.buf[0], TZ_HEADER + z.ntrans * 9 + ty * 8); }
+fn tz_isdst(z: *tz_zone, ty: u32) -> bool { return z.buf[TZ_HEADER + z.ntrans * 9 + ty * 8 + 4] == 1; }
+// the type's abbreviation, NUL-terminated, in the zone's own bytes
+fn tz_abbr(z: *tz_zone, ty: u32) -> *u8 {
+    let ap: u32 = TZ_HEADER + z.ntrans * 9 + z.ntypes * 8;
+    let ao: u32 = z.buf[TZ_HEADER + z.ntrans * 9 + ty * 8 + 5] as u32;
+    return &z.buf[ap + ao];
+}
+fn tz_name(z: *tz_zone) -> *u8 { return &z.buf[8]; }
+
+// the moment, in UTC, the tail rule at `at` names in a year; the saving
+// before it is the other rule's (at `other`)
+fn tz_tail_utc(z: *tz_zone, at: u32, other: u32, year: i64) -> i64 {
+    let b: *u8 = &z.buf[0];
+    let dn: i64 = tz_rule_day(year, b[at] as u32, b[at + 1] as u32, b[at + 2] as u32, b[at + 3] as u32);
+    let t: i64 = dn * 86400 + tz_i32(b, at + 4) as i64;
+    let clock: u8 = b[at + 8];
+    if (clock != 2) { t = t - z.std as i64; }
+    if (clock == 0) { t = t - tz_i32(b, other + 12) as i64; }
+    return t;
+}
+
+// The type in force at t, seconds since 1970 UTC: the tail's latest rule at
+// or before t, else the last transition at or before it, else type 0.
+fn tz_lookup(z: *tz_zone, t0: i64) -> u32 {
+    if (z.size == 0) { return 0; }
+    let t: i64 = t0;
+    if (t > TZ_AT_MAX * 2) { t = TZ_AT_MAX * 2; }
+    if (t < 0 - TZ_AT_MAX * 2) { t = 0 - TZ_AT_MAX * 2; }
+    if (z.tail != 0) {
+        let y: i64 = tz_year_of(t + z.std as i64);
+        let found: bool = false;
+        let best: i64 = 0;
+        let bt: u32 = 0;
+        let yy: i64 = y - 1;
+        while (yy <= y + 1) {
+            if (yy >= z.from as i64) {
+                let a: i64 = tz_tail_utc(z, 72, 88, yy);
+                if (a <= t && (!found || a > best)) { found = true; best = a; bt = z.buf[81] as u32; }
+                let c: i64 = tz_tail_utc(z, 88, 72, yy);
+                if (c <= t && (!found || c > best)) { found = true; best = c; bt = z.buf[97] as u32; }
+            }
+            yy += 1;
+        }
+        if (found) { return bt; }
+    }
+    let lo: i64 = 0;
+    let hi: i64 = (z.ntrans as i64) - 1;
+    let at: i64 = 0 - 1;
+    while (lo <= hi) {
+        let mid: i64 = (lo + hi) / 2;
+        if (tz_i64(&z.buf[0], TZ_HEADER + (mid as u32) * 8) <= t) { at = mid; lo = mid + 1; }
+        else { hi = mid - 1; }
+    }
+    if (at < 0) { return 0; }
+    return z.buf[TZ_HEADER + z.ntrans * 8 + (at as u32)] as u32;
+}
+
+// the local time at t in z, and its type -> the type
+fn tz_local(z: *tz_zone, t: i64, c: *tz_civil) -> u32 {
+    let ty: u32 = tz_lookup(z, t);
+    tz_civil_of(t + tz_utoff(z, ty) as i64, c);
+    return ty;
+}
+
+// ---- the links table: XTZL, every old name and the zone it ends at ----
+
+const TZL_MAGIC: u32 = 0x4C5A5458;   // 'X','T','Z','L'
+const TZL_VERSION: u32 = 1;          // versions.json "xtz" carries it too
+const TZL_HEADER: u32 = 16;
+const TZL_COUNT_MAX: u32 = 512;
+const TZL_FILE_MAX: u32 = 16384;
+
+struct tz_links {
+    size: u32,           // 0: no table
+    count: u32,
+    buf: [16384]u8,      // TZL_FILE_MAX
+}
+
+// -1, 0 or 1 as a (n bytes) sorts before, with or after b (m bytes), bytewise
+fn tz_cmp(a: *u8, n: u32, b: *u8, m: u32) -> i32 {
+    let i: u32 = 0;
+    while (i < n && i < m) {
+        if (a[i] < b[i]) { return 0 - 1; }
+        if (a[i] > b[i]) { return 1; }
+        i += 1;
+    }
+    if (n < m) { return 0 - 1; }
+    if (n > m) { return 1; }
+    return 0;
+}
+
+// Check n bytes at src as the links table and take them into l -> 0, or why
+// they were refused (Xtzl.Read's checks, in its order).
+fn tzl_parse(l: *tz_links, src: *u8, n: u32) -> *u8 {
+    l.size = 0;
+    if (n < TZL_HEADER) { return "shorter than its header"; }
+    if (n > TZL_FILE_MAX) { return "its size is not its length"; }
+    let i: u32 = 0;
+    while (i < n) { l.buf[i] = src[i]; i += 1; }
+    let b: *u8 = &l.buf[0];
+    if (tz_u32(b, 0) != TZL_MAGIC) { return "not an XTZL file"; }
+    if (tz_u16(b, 4) != TZL_VERSION) { return "a version this reader does not know"; }
+    if (tz_u32(b, 8) != n) { return "its size is not its length"; }
+    if (tz_u32(b, 12) != 0) { return "a reserved field is set"; }
+    let count: u32 = tz_u16(b, 6);
+    if (count > TZL_COUNT_MAX) { return "a count past the reader's ceilings"; }
+    let p: u32 = TZL_HEADER;
+    let pp: u32 = 0;
+    let pl: u32 = 0;
+    i = 0;
+    while (i < count) {
+        if (p + 2 > n) { return "a record past its end"; }
+        let nl: u32 = b[p] as u32;
+        let zl: u32 = b[p + 1] as u32;
+        if (nl < 1 || zl < 1 || nl >= TZ_NAME || zl >= TZ_NAME || p + 2 + nl + zl > n) { return "a record past its end"; }
+        if (!tz_name_ok(&b[p + 2], nl) || !tz_name_ok(&b[p + 2 + nl], zl)) { return "a name with a character a zone's may not"; }
+        if (i > 0 && tz_cmp(&b[p + 2], nl, &b[pp + 2], pl) <= 0) { return "the names do not rise"; }
+        pp = p;
+        pl = nl;
+        p = p + 2 + nl + zl;
+        i += 1;
+    }
+    if (p != n) { return "bytes after the last record"; }
+    l.count = count;
+    l.size = n;
+    return 0 as *u8;
+}
+
+// The zone the link `name` (nl bytes) ends at, copied NUL-terminated into
+// out (TZ_NAME bytes) -> true, or false when no link has that name.
+fn tzl_find(l: *tz_links, name: *u8, nl: u32, out: *u8) -> bool {
+    if (l.size == 0) { return false; }
+    let b: *u8 = &l.buf[0];
+    let p: u32 = TZL_HEADER;
+    let i: u32 = 0;
+    while (i < l.count) {
+        let n: u32 = b[p] as u32;
+        let zl: u32 = b[p + 1] as u32;
+        if (tz_cmp(&b[p + 2], n, name, nl) == 0) {
+            let k: u32 = 0;
+            while (k < zl) { out[k] = b[p + 2 + n + k]; k += 1; }
+            out[zl] = 0;
+            return true;
+        }
+        p = p + 2 + n + zl;
+        i += 1;
+    }
+    return false;
+}

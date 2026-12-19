@@ -14,21 +14,25 @@
  * ---- staging payload format (XSTG, little-endian) in the STAGE partition ----
  *   sectors 0 .. manifest_sectors-1 (header + manifest):
  *     0   4   magic            "XSTG"
- *     4   2   version          (2)
+ *     4   2   version          (3)
  *     6   2   file_count
  *     8   2   manifest_sectors 1 .. XSTG_MAX_SECTORS
  *     10  6   reserved
- *     16  ..  entries (file_count), 48 bytes each, running on across the
+ *     16  ..  entries (file_count), 80 bytes each, running on across the
  *             manifest's sectors:
- *         0   32  name           target PATH relative to the root, NUL-padded
+ *         0   64  name           target PATH relative to the root, NUL-padded
  *                                (e.g. "Shared/Programs/hi.xuex"). Missing
  *                                parent directories are created. A name with
  *                                no '/' lands in the root.
- *         32  4   start_sector   blob location, sectors from the partition start
- *         44  4   size_bytes     blob length in bytes
+ *         64  4   start_sector   blob location, sectors from the partition start
+ *         68  8   reserved
+ *         76  4   size_bytes     blob length in bytes
  *   sector start_sector.. : each file's raw bytes (sector-aligned).
  *
  * Version 1 was a single sector - at most 10 files - and the disk outgrew it.
+ * Version 2 (48-byte entries, 32-byte names, 16 sectors: 170 files) was
+ * outgrown by the time zones (2.8c5e2): a file a zone, and names such as
+ * "System/Zones/America/Argentina/Buenos_Aires.xtz".
  */
 
 #ifndef INSTALL_H
@@ -36,10 +40,10 @@
 
 #include <stdint.h>
 
-#define XSTG_VERSION      2u
-#define XSTG_MAX_SECTORS  16u     /* (16*512 - 16) / 48 = 170 files */
-#define XSTG_NAME_LEN     32u
-#define XSTG_ENTRY_SIZE   48u
+#define XSTG_VERSION      3u
+#define XSTG_MAX_SECTORS  128u    /* (128*512 - 16) / 80 = 819 files */
+#define XSTG_NAME_LEN     64u
+#define XSTG_ENTRY_SIZE   80u
 
 enum cxk_install_result {
     CXK_INSTALL_MOUNTED    = 0,   /* SYSTEM already had a filesystem; mounted it */

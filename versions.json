@@ -155,8 +155,8 @@
       ]
     },
     "xstg": {
-      "version": 2,
-      "what": "The XSTG install manifest: a 16-byte header then 48 bytes per file, listing what the boot stage places.",
+      "version": 3,
+      "what": "The XSTG install manifest: a 16-byte header then 80 bytes per file (a path of up to 64 bytes), over up to 128 sectors, listing what the boot stage places.",
       "bump_when": "the header or an entry changes size or meaning",
       "checks": [
         { "file": "kernel/drivers/storage/install.h", "pattern": "#define XSTG_VERSION +([0-9]+)" },
@@ -199,6 +199,16 @@
       "checks": [
         { "file": "devkit/CXEX.Build/Locale/Xstr.cs", "pattern": "Version = ([0-9]+)" },
         { "file": "os/std/locale.xfxn", "pattern": "LC_VERSION: u32 = ([0-9]+)" }
+      ]
+    },
+    "xtz": {
+      "version": 1,
+      "what": "XTZ - one time zone compiled from the tz database: a 112-byte header (name, counts, the two rules applied after the last transition), the transitions, a type each, the types (offset, summer time, abbreviation) and the abbreviations. XTZL, every link's name and the zone it ends at, carries the same version.",
+      "bump_when": "the header, a transition, a type, the tail rules' encoding or the links table's layout changes",
+      "checks": [
+        { "file": "devkit/CXEX.Build/Time/Xtz.cs", "pattern": "Version = ([0-9]+)" },
+        { "file": "os/std/tzone.xfxn", "pattern": "TZ_VERSION: u32 = ([0-9]+)" },
+        { "file": "os/std/tzone.xfxn", "pattern": "TZL_VERSION: u32 = ([0-9]+)" }
       ]
     },
     "cxsg": {

@@ -723,6 +723,23 @@ add_custom_command(
 )
 set(LOCALE_FILES ${GALLERY_EN} ${GALLERY_QPS} ${SETTINGS_EN} ${PLURALS_XPLT})
 
+# ---- time zones (roadmap 2.8c5e2) ----
+# The tz database (vendor/tzdata, public domain) compiled into a file a zone,
+# /System/Zones/<Area>/<City>.xtz, and one table of every link; std/tzone.xfxn
+# reads them whole. The list file is the rule's output, so the directory is
+# rebuilt whole whenever the data or cxk changes.
+set(TZDATA_DIR  ${SRC_DIR}/vendor/tzdata)
+file(GLOB TZDATA_FILES ${TZDATA_DIR}/*)
+set(ZONES_DIR   ${BUILD_DIR}/zones)
+set(ZONES_LIST  ${BUILD_DIR}/zones.list)
+add_custom_command(
+    OUTPUT ${ZONES_LIST}
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${ZONES_DIR}
+    COMMAND ${CXK} tz build ${TZDATA_DIR} -o ${ZONES_DIR} --list ${ZONES_LIST}
+    DEPENDS ${TZDATA_FILES} ${CXK}
+    COMMENT "TZ vendor/tzdata -> zones/<Area>/<City>.xtz, links.xtzl"
+)
+
 # ---- the desktop's background: JPEG -> QOI, staged to /System/Backgrounds ----
 #
 # The pictures are free-images.com's (public domain or CC0; THIRD-PARTY-NOTICES.md),
@@ -942,6 +959,7 @@ set(CXK_STAGED_SHARED
     --stage System/Locale/gallery-en.xstr=${GALLERY_EN}
     --stage System/Locale/gallery-qps.xstr=${GALLERY_QPS}
     --stage System/Locale/plurals.xplt=${PLURALS_XPLT}
+    --stage-dir System/Zones=${ZONES_DIR}
     --stage System/Apps/terminal.xomf=${SRC_DIR}/os/config/apps/terminal.xomf
     --stage System/Apps/gallery.xomf=${SRC_DIR}/os/config/apps/gallery.xomf
     --stage System/Apps/wdemo.xomf=${SRC_DIR}/os/config/apps/wdemo.xomf
@@ -989,7 +1007,7 @@ add_custom_command(
     DEPENDS ${BOOT_BIN} ${STAGE2_BIN} ${KERNEL_DISK_ELF} ${EXEC_XOEX} ${DISK_APP_XUEX}
             ${SUPERVISOR_XSEX} ${TOKDUMP_XUEX} ${ASTDUMP_XUEX} ${SEMADUMP_XUEX} ${XC_XUEX}
             ${SETCHECK_XUEX} ${SHELL_XSEX} ${TERMINAL_XSEX} ${LAUNCHER_XSEX} ${TASKBAR_XSEX} ${SETTINGS_XSEX} ${UPPER_XUEX} ${THREADS_XUEX} ${FUTEX_XUEX} ${XTEST_XUEX} ${DISPLAYD_XUEX} ${WDEMO_XUEX} ${GALLERY_XUEX} ${BOCHS_XUEX} ${VIRTGPU_XUEX} ${PROCMAN_XUEX} ${PRELUDE_XFXN} ${XC_SRCS} ${STD_SRCS}
-            ${SERVICE_XOSV} ${KERNEL_XKCO} ${KEYBOARD_XKKB} ${APP_XOMF} ${APP_XOIN} ${LICENCE_TEXTS} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${BACKGROUND_QOIS} ${CXK}
+            ${SERVICE_XOSV} ${KERNEL_XKCO} ${KEYBOARD_XKKB} ${APP_XOMF} ${APP_XOIN} ${LICENCE_TEXTS} ${KERNEL_XKCO_STAGED} ${KTEST_ONLY} ${CONSOLE16_XFNT} ${OUTLINE_XFNTS} ${ICONS_XFNT} ${LOCALE_FILES} ${ZONES_LIST} ${BACKGROUND_QOIS} ${CXK}
     COMMENT "Building the CXK disk (XBPT: boot + stage + system)"
 )
 add_custom_target(cxk_disk ALL DEPENDS ${CXK_DISK})

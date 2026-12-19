@@ -4,6 +4,7 @@
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -39,6 +40,11 @@ public class ImageCommand : Command<ImageCommand.Settings>
 
         [CommandOption("--stage <NAME=PATH>")]
         public string[]? StageFiles { get; set; }
+
+        // every file under DIR, staged as NAME/<its path under DIR>, in ordinal
+        // order of that path (the time zones: System/Zones=build/zones)
+        [CommandOption("--stage-dir <NAME=DIR>")]
+        public string[]? StageDirs { get; set; }
     }
 
     protected override int Execute(CommandContext context, Settings settings, CancellationToken cancellationToken)
@@ -75,6 +81,22 @@ public class ImageCommand : Command<ImageCommand.Settings>
                         var fileData = File.ReadAllBytes(parts[1]);
                         stagedFiles.Add(new StagedFile { Name = parts[0], Data = fileData });
                         stagedBytes += (fileData.Length + 511) / 512 * 512;   // each file starts on a sector
+                    }
+                }
+
+                foreach (var spec in settings.StageDirs ?? Array.Empty<string>())
+                {
+                    var parts = spec.Split('=');
+                    if (parts.Length != 2 || !Directory.Exists(parts[1]))
+                        throw new DirectoryNotFoundException($"--stage-dir '{spec}': expected NAME=DIR, an existing directory");
+                    var files = Directory.GetFiles(parts[1], "*", SearchOption.AllDirectories)
+                        .Select(p => (Rel: Path.GetRelativePath(parts[1], p).Replace(Path.DirectorySeparatorChar, '/'), Path: p))
+                        .OrderBy(x => x.Rel, StringComparer.Ordinal);
+                    foreach (var (rel, path) in files)
+                    {
+                        var fileData = File.ReadAllBytes(path);
+                        stagedFiles.Add(new StagedFile { Name = parts[0].TrimEnd('/') + "/" + rel, Data = fileData });
+                        stagedBytes += (fileData.Length + 511) / 512 * 512;
                     }
                 }
 
