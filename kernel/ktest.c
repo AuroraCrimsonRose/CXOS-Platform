@@ -264,6 +264,16 @@ void ktest_skip(const char *name) {
     kt_result(name, "skip");
 }
 
+/* @ktest<TAB>limit<TAB>name<TAB>used<TAB>size: no test's result, and no
+   test's time (kt_last_ns is left alone). */
+void ktest_limit(const char *name, uint32_t used, uint32_t size) {
+    char u[12], s[12];
+    kt_u32(u, used);
+    kt_u32(s, size);
+    const char *p[] = { "limit", name, u, s };
+    kt_line(p, 4);
+}
+
 /* The rules, on text of the test's own (os/std/test.xfxn's copy has the same
    cases, "test: ktest.only read by the kernel's rules"). 0 = pass, else the
    step that failed. */

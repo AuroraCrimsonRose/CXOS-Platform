@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
-using System.Text.RegularExpressions;
 using CXEX.Tests;
+using CXEX.Tools;
 using Xunit;
 
 namespace CXEX.Tests.Unit;
@@ -9,7 +9,8 @@ namespace CXEX.Tests.Unit;
 /// <summary>
 /// Fixed limits in the OS sources, held against what the tree puts in them,
 /// so a step that outgrows one is told by <c>dotnet test</c> in a second
-/// rather than by a boot, or by nothing at all.
+/// rather than by a boot, or by nothing at all. The sources are read by
+/// <see cref="SourceLimits"/>, as <c>cxk headroom</c> reads them.
 ///
 /// <para>Each limit here once failed silently (HANDOFF, 2.8c5d): an x test's
 /// name past 47 bytes was cut, and a narrowed boot then skipped it while
@@ -20,44 +21,15 @@ namespace CXEX.Tests.Unit;
 /// </summary>
 public class FixedLimitTests
 {
-    private static readonly Regex TestRun = new(@"\btest_run\(\s*""([^""]*)""");
-    private static readonly Regex Command = new(@"\bcommand\s*=\s*""");
-
-    /// <summary>A <c>#define NAME n</c> (C) or <c>const NAME: u32 = n;</c> (X) in <paramref name="file"/>.</summary>
-    private static int Constant(string repo, string file, string name)
-    {
-        string text = File.ReadAllText(Path.Combine(repo, file));
-        var m = Regex.Match(text, $@"(?:#define\s+{name}\s+|const\s+{name}\s*:\s*\w+\s*=\s*)(\d+)");
-        Assert.True(m.Success, $"{name} is not defined in {file}: this test reads it from there");
-        return int.Parse(m.Groups[1].Value);
-    }
-
-    /// <summary>Every x test's name, from each <c>test_run("...")</c> in os/, the runner's own comment left out.</summary>
-    private static List<(string Name, string File)> XTestNames(string repo)
-    {
-        var names = new List<(string, string)>();
-        foreach (string f in Directory.EnumerateFiles(Path.Combine(repo, "os"), "*.xfxn", SearchOption.AllDirectories))
-        {
-            string rel = Path.GetRelativePath(repo, f).Replace('\\', '/');
-            if (rel == "os/std/test.xfxn") continue;            // its header's example
-            foreach (string line in File.ReadLines(f))
-            {
-                if (line.TrimStart().StartsWith("//")) continue;
-                foreach (Match m in TestRun.Matches(line)) names.Add((m.Groups[1].Value, rel));
-            }
-        }
-        return names;
-    }
-
     [Fact]
     [Trait(Categories.Key, Categories.Unit)]
     public void Every_x_test_name_fits_the_kernels_record_and_is_its_own()
     {
         string repo = Requires.Repo();
-        int max = Constant(repo, "kernel/ktest_loader.c", "XT_NAME");
-        Assert.Equal(max, Constant(repo, "os/std/test.xfxn", "TEST_NAME_MAX"));
+        int max = SourceLimits.Constant(repo, "kernel/ktest_loader.c", "XT_NAME");
+        Assert.Equal(max, SourceLimits.Constant(repo, "os/std/test.xfxn", "TEST_NAME_MAX"));
 
-        var names = XTestNames(repo);
+        var names = SourceLimits.XTestNames(repo);
         Assert.True(names.Count > 100, $"found only {names.Count} test_run calls: the pattern no longer matches the sources");
 
         var problems = new List<string>();
@@ -78,8 +50,8 @@ public class FixedLimitTests
     public void The_x_tests_fit_the_kernels_table()
     {
         string repo = Requires.Repo();
-        int max = Constant(repo, "kernel/ktest_loader.c", "XT_MAX");
-        int n = XTestNames(repo).Count;
+        int max = SourceLimits.Constant(repo, "kernel/ktest_loader.c", "XT_MAX");
+        int n = SourceLimits.XTestNames(repo).Count;
         Assert.True(n <= max, $"{n} x tests, past XT_MAX ({max}) in kernel/ktest_loader.c: raise it, its table is {max} names");
     }
 
@@ -88,19 +60,30 @@ public class FixedLimitTests
     public void Every_apps_commands_fit_the_shortcuts_table()
     {
         string repo = Requires.Repo();
-        int rows = Constant(repo, "os/apps/settings_app.xfxn", "SG_CROWS");
-        int std = Constant(repo, "os/std/toolkit.xfxn", "TK_CMD_STD");   // the toolkit's own, a row each after the app's
+        int rows = SourceLimits.Constant(repo, "os/apps/settings_app.xfxn", "SG_CROWS");
+        int std = SourceLimits.Constant(repo, "os/std/toolkit.xfxn", "TK_CMD_STD");   // the toolkit's own, a row each after the app's
 
-        var apps = Directory.GetFiles(Path.Combine(repo, "os", "config", "apps"), "*.xoin");
+        var apps = SourceLimits.AppCommands(repo);
         Assert.NotEmpty(apps);
-        var problems = new List<string>();
-        foreach (string f in apps)
-        {
-            int own = File.ReadLines(f).Where(l => !l.TrimStart().StartsWith("//")).Sum(l => Command.Matches(l).Count);
-            if (own + std > rows)
-                problems.Add($"{Path.GetFileName(f)}: {own} commands and the toolkit's {std} need {own + std} rows; " +
-                             $"Settings' Shortcuts table (SG_CROWS) has {rows} and drops the rest unseen");
-        }
+        var problems = apps.Where(a => a.Commands + std > rows)
+            .Select(a => $"{a.App}: {a.Commands} commands and the toolkit's {std} need {a.Commands + std} rows; " +
+                         $"Settings' Shortcuts table (SG_CROWS) has {rows} and drops the rest unseen")
+            .ToList();
         Assert.True(problems.Count == 0, string.Join("\n", problems));
+    }
+
+    /// <summary>
+    /// The XT_DEADLINE_MS the headroom report reads the x run against is the
+    /// deadline the run is given: one constant, not a number in two places.
+    /// </summary>
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void The_x_runs_deadline_is_the_one_its_limit_line_reports()
+    {
+        string repo = Requires.Repo();
+        string text = File.ReadAllText(Path.Combine(repo, "kernel", "ktest_loader.c"));
+        Assert.Matches(@"deadline = began \+ XT_DEADLINE_MS \* TIMER_NS_PER_TICK;", text);
+        Assert.Matches(@"ktest_limit\(""x run \(ms\)"", [^;]*, XT_DEADLINE_MS\);", text);
+        Assert.Matches(@"ktest_limit\(""x tests"", r\.cases, XT_MAX\);", text);
     }
 }

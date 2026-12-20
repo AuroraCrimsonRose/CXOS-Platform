@@ -156,8 +156,9 @@ public class VerifyBootCommand : Command<VerifyBootCommand.Settings>
 
         if (settings.Json)
         {
-            var tests = SelfTestReport.Parse(File.Exists(log) ? ReadShared(log) : "");
-            Console.Out.WriteLine(SelfTestReport.Json(v, tests, settings.ImagePath, log, settings.Full, settings.Cpu));
+            string text = File.Exists(log) ? ReadShared(log) : "";
+            var tests = SelfTestReport.Parse(text);
+            Console.Out.WriteLine(SelfTestReport.Json(v, tests, settings.ImagePath, log, settings.Full, settings.Cpu, Headroom.FromSerial(text)));
             return (int)v.Outcome;
         }
 

@@ -147,6 +147,14 @@ edit = os/std/sync.xfxn
   banner or prompt is INCONCLUSIVE at the timeout, a refused grant a FAIL,
   and either counts. Booted alone, never in a group or narrowed, and it
   expects nothing else.
+- `expect = headroom @ <text>` (limits2): the sabotage breaks a fixed
+  limit's report, which no self-test reads (the figures go to serial only
+  after the last x test). Caught when the boot passes and the headroom
+  report (§3.4.2) on it fails with a summary containing the text, such as
+  `missing: event ring` or `past: x tests 163 of 150` (each row of the
+  summary names its own level, so the text can name any one). Booted alone
+  and whole, never in a group or narrowed (a narrowed boot's missing figures
+  are not measured), and it expects nothing else.
 - `group = <g>`: shares one build and boot with the rest of the group. Only
   for sabotages that land in different tests (CLAUDE.md, efficiency 5).
 - `boot = <args>`: more `verify-boot` arguments (`--cpu max`).
@@ -193,7 +201,8 @@ longest waits for the shortest matrices; `SabotageHost.cs`):
   `--filter FullyQualifiedName~...`, with a narrowed baseline as a boot's.
   This is how the DevKit's own checks get their sabotages.
 - A sabotage is judged one way (its expects agree), and a group agrees on
-  its judge. Host and dotnet sabotages take no `boot =`, hang or full.
+  its judge. Host and dotnet sabotages take no `boot =`, hang, full or
+  headroom.
 - `speed = fast` or `slow`; host and dotnet sabotages are fast unless
   `slow`, boot ones slow unless `fast`. `--fast` runs only the fast ones
   (with `--all`, every file's), and refuses a file that has none.
@@ -212,13 +221,41 @@ still by hand. This is mutation testing aimed at the checks that matter
 ### 3.4.1 `cxk test all`
 
 Built in 1.5d3 (`TestAllCommand.cs`): `os build --key test`, then
-`verify-boot --full --json` plain and with `--cpu max`, then `dotnet test`
+`verify-boot --full --json` plain and with `--cpu max`, then the headroom
+report (§3.4.2) on the plain boot's serial log, then `dotnet test`
 on the solution (the DevKit's tests, and the kernel host tests inside it,
 read from its TRX file, not the console), then the container's Differential
 run (HANDOFF's command, TRX again). One after another, never two at once.
 Each step is PASS, FAIL or SKIPPED (docker missing, a toolchain missing,
 `--skip`); a skip is never a pass. Summary: `build/test-all/summary.json`.
 Exit 0 only when every step ran and passed, 1 when any failed, else 2.
+
+### 3.4.2 `cxk test headroom` (limits2)
+
+Each fixed limit's use against its size, so a step about to outgrow one
+is told before it does (roadmap, "Limits before c5e3c"). `Headroom.cs`
+reads two sources. The tree: the x tests against `XT_MAX`, the longest x
+test name against `XT_NAME`, and the app with the most commands (with the
+toolkit's `TK_CMD_STD`) against Settings' `SG_CROWS`, read by
+`SourceLimits`, which `FixedLimitTests` shares. A boot (`--log <serial>`):
+the `@ktest limit <name> <used> <size>` lines `ktest_limit` writes
+(kernel/ktest.c), which `verify-boot --json` also carries as `limits`. The
+kernel writes the x run's own two once the runner has ended (`x tests`,
+`x run (ms)` against `XT_DEADLINE_MS`); the runner passes on what the
+tests report with `test_limit` (`@xtest limit`, checked as a case's name
+is) after the last test: `event ring`, the fullest ring of any client
+process (`wm_client.peak`, `dsv_peak`), and what clients told their
+server with `DS_OP_LIMIT`, such as `text arena: Settings` (the toolkit
+tells it each time its arena grows, `tk_win_told`), and the server's
+records of them against `DSV_LIMITS`. A boot's figure wins over the
+tree's.
+
+Near is 90% of the size and warns; past the size fails, and so does a
+figure a whole boot left out (a limit nobody measures is the silent kind).
+A narrowed boot's missing figures are "not measured". Exit 0, 1 past or
+missing, 2 when the tree or log cannot be read. In `cxk test all` it is
+the `headroom` step: SKIPPED with `--skip boot` unless the tree alone
+fails it.
 
 ### 3.5 Flakes and replay
 

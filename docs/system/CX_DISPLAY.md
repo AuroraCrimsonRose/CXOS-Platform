@@ -501,6 +501,18 @@ says the hours the zone's region shows, and the local time now; flags 2
 sets the clock to a local date and time (2.8c5e3b2), which the server
 turns into UTC in its zone and gives the kernel (`CLOCK_OP_SET`).
 
+A client may tell the server how much of a fixed limit of its own it uses
+(limits2): `DS_OP_LIMIT`, the name in `ds_req.arg`, the use in `w` and the
+size in `h`. The server keeps the most each name was seen to use, for up
+to `DSV_LIMITS` (8) names, and counts those it refuses; it also keeps the
+fullest event ring of each client process (`wm_client.peak`, `dsv_peak`).
+The toolkit tells it its text arena, as `text arena: <title>`, each time
+the arena grows, once a frame is done (`tk_win_told`): never between a
+window's start and its first wait, where a client painting its first frame
+already comes near looking hung (`WM_HANG_MS`); one more call there sent
+the launcher's close and keys to the hang's sheet. The x tests report all of it to the kernel after their last test,
+for `cxk test headroom` (`devkit/CX_CXK_PLAN.md` §3.4.2).
+
 The system's keys (2.8c5d2a) are the server's too, and the user's to
 move: Settings (Super+,), minimise (Super+B), the next workspace
 (Super+W), the window to it (Super+E), reduce motion (Super+R) and always

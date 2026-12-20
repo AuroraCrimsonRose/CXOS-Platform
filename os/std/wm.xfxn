@@ -246,6 +246,7 @@ struct wm_client {
     gesture_at: u64,    // when it was taken
     taken_buttons: u32, // the buttons in the last pointer event it took
     dropped: u32,       // events a full ring threw away, ever: none is lost unseen (dsv_dropped)
+    peak: u32,          // the most events ever waiting at once, of WM_RING (dsv_peak, limits2)
     ring: [32]wm_event  // WM_RING
 }
 
@@ -767,6 +768,7 @@ fn wm_push(w: *wm, c: u32, kind: u32, win: u32, a: i32, b: i32, e: i32) -> void 
     ev.kind = kind; ev.win = win; ev.a = a; ev.b = b; ev.c = e; ev.reserved = 0;
     if (cl.n == 0) { cl.since = w.now; }
     cl.n = cl.n + 1;
+    if (cl.n > cl.peak) { cl.peak = cl.n; }
 }
 
 // Wake a client's waiting call, now or when it next waits: one

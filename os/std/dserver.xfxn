@@ -43,6 +43,7 @@ struct dsv {
     queue: i32,
     launched: u32,      // clients started, ever
     gone_dropped: u32,  // events lost by process clients that have since gone (dsv_dropped)
+    gone_peak: u32,     // the fullest ring of a process client that has since gone (dsv_peak)
     proc: [16]i32,      // each client's process; WM_CLIENT_MAX
     frames: u32,
     pixels: u64,
@@ -118,8 +119,18 @@ struct dsv {
     tm_due: u64,
     tm_region: u32,
     tm_sets: u32,
-    tm_set_s: i64
+    tm_set_s: i64,
+    // limits2: fixed limits clients told of (DS_OP_LIMIT), each a name
+    // (at lim_name[i x DS_TEXT_LEN]), the most it was seen to use and its
+    // size; past DSV_LIMITS names a new one is refused and counted
+    lim_n: u32,
+    lim_refused: u32,
+    lim_name: [384]u8,  // DSV_LIMITS x DS_TEXT_LEN
+    lim_used: [8]u32,   // DSV_LIMITS
+    lim_size: [8]u32
 }
+
+const DSV_LIMITS: u32 = 8;
 
 global dsv_inbox: [65536]u8;    // IPC_MSG_MAX, so that any message can be taken
 global dsv_inhandles: [16]i32;  // IPC_HANDLES_MAX
@@ -1003,6 +1014,7 @@ fn dsv_launch(s: *dsv, path: *u8, args: *u8, args_len: u32) -> i32 {
 fn dsv_drop_client(s: *dsv, c: u32) -> void {
     if (s.proc[c] > 0) {
         s.gone_dropped = s.gone_dropped + s.w.client[c].dropped;
+        if (s.w.client[c].peak > s.gone_peak) { s.gone_peak = s.w.client[c].peak; }
         queue_unregister(s.queue, DSV_KEY_PROC + (c as u64));
         handle_close(s.proc[c]);
         s.proc[c] = 0;
@@ -1028,6 +1040,42 @@ fn dsv_dropped(s: *dsv) -> u32 {
         c = c + 1;
     }
     return n;
+}
+
+// The most events a client process's ring has held at once since
+// dsv_init, of WM_RING (limits2): those running and those gone. As with
+// dsv_dropped, the test's own clients are not counted.
+fn dsv_peak(s: *dsv) -> u32 {
+    let n: u32 = s.gone_peak;
+    let c: u32 = 0;
+    while (c < WM_CLIENT_MAX) {
+        if (s.proc[c] > 0 && s.w.client[c].used != 0 && s.w.client[c].peak > n) { n = s.w.client[c].peak; }
+        c = c + 1;
+    }
+    return n;
+}
+
+// DS_OP_LIMIT (limits2): a client's fixed limit, req.arg its name, req.w
+// what it uses and req.h its size. The most used is kept, and the size last
+// told. 0, or E_INVALID_ARGS for no name or a size of 0, or E_NO_RESOURCES past
+// DSV_LIMITS names (counted in lim_refused, which the x tests report).
+fn dsv_limit(s: *dsv, req: *ds_req) -> i32 {
+    req.arg[DS_TEXT_LEN - 1] = 0;
+    if (req.arg[0] == 0 || req.h == 0) { return E_INVALID_ARGS; }
+    let i: u32 = 0;
+    while (i < s.lim_n) {
+        if (streq(&s.lim_name[i * DS_TEXT_LEN], &req.arg[0]) == 1) { break; }
+        i = i + 1;
+    }
+    if (i == s.lim_n) {
+        if (s.lim_n == DSV_LIMITS) { s.lim_refused = s.lim_refused + 1; return E_NO_RESOURCES; }
+        memcpy(&s.lim_name[i * DS_TEXT_LEN], &req.arg[0], DS_TEXT_LEN);
+        s.lim_used[i] = 0;
+        s.lim_n = s.lim_n + 1;
+    }
+    if (req.w > s.lim_used[i]) { s.lim_used[i] = req.w; }
+    s.lim_size[i] = req.h;
+    return 0;
 }
 
 fn dsv_reply(token: i32, rep: *ds_rep) -> void {
@@ -1340,6 +1388,7 @@ fn dsv_receive(s: *dsv) -> void {
         if (req.op == DS_OP_TIME && count == 0) { rep.status = dsv_time(s, c, req, &rep); }
         if (req.op == DS_OP_KEYS && count == 0) { rep.status = dsv_keys(s, c, req, &rep); }
         if (req.op == DS_OP_COMMANDS) { rep.status = dsv_commands(s, c, req, count); }
+        if (req.op == DS_OP_LIMIT && count == 0) { rep.status = dsv_limit(s, req); }
         if (req.op == DS_OP_TITLE && count == 0 && wm_owns(&s.w, c, req.win) == 1) {
             req.title[WM_TITLE_LEN - 1] = 0;
             rep.status = wm_title_set(&s.w, req.win, &req.title[0]);

@@ -166,6 +166,50 @@ public class SabotageTests
 
     [Fact]
     [Trait(Categories.Key, Categories.Unit)]
+    public void A_headroom_sabotage_reads_back_alone_and_whole_and_refuses_company()
+    {
+        var s = SabotageFile.Parse("[h]\nexpect = headroom @ event ring (not reported)\nedit = f\n<<<\nx\n===\ny\n>>>\n")[0];
+        Assert.Equal("event ring (not reported)", s.Headroom);
+        Assert.Empty(s.Expects);
+        Assert.Equal(SabotageJudgeKind.Boot, s.Judge);
+        Assert.Null(SabotageNarrowing.Filter([s], narrowAll: true));
+        foreach (string extra in new[] { "expect = t\n", "group = g\n", "narrow = yes\n", "expect = hang\n", "expect = headroom @ other\n" })
+            Assert.Throws<FormatException>(() =>
+                SabotageFile.Parse("[h]\nexpect = headroom @ x\n" + extra + "edit = f\n<<<\nx\n===\ny\n>>>\n"));
+        Assert.Throws<FormatException>(() => SabotageFile.Parse("[h]\nexpect = headroom\nedit = f\n<<<\nx\n===\ny\n>>>\n"));
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void A_headroom_sabotage_is_caught_only_by_a_passing_boot_whose_report_fails_as_named()
+    {
+        var s = new Sabotage("h", [new SabotageEdit("f", "x", "y", 1)], [], false, null, [], 1, Headroom: "event ring (not reported)");
+        List<LimitUse> All(long ring) => Headroom.BootLimits.Select(n => new LimitUse(n, n == "event ring" ? ring : 1, 32, "boot", "")).ToList();
+        SabotageVerdict J(BootJson b) => SabotageJudge.Judge([s], b, [])[0].Verdict;
+        var missing = All(1).Where(l => l.Name != "event ring").ToList();
+        Assert.Equal(SabotageVerdict.Caught, J(new BootJson("pass", "", [R(0, "a", true)], missing)));
+        Assert.Equal(SabotageVerdict.Green, J(new BootJson("pass", "", [R(0, "a", true)], All(1))));
+        // failed, but for another limit: past its size, not missing
+        Assert.Equal(SabotageVerdict.RedElsewhere, J(new BootJson("pass", "", [R(0, "a", true)], All(33))));
+        // a red self-test, or no verdict, is never this sabotage's catch
+        Assert.Equal(SabotageVerdict.RedElsewhere, J(new BootJson("fail", "", [R(0, "a", false)], missing)));
+        Assert.Equal(SabotageVerdict.Inconclusive, J(new BootJson("inconclusive", "timed out", [], missing)));
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
+    public void Verify_boots_json_carries_the_boots_limits_to_the_judge()
+    {
+        string log = "\r\n@ktest\tbegin\r\n\r\n@ktest\tresult\t0\tpass\t1\ta\r\n\r\n@ktest\tend\t1\t1\t0\r\n"
+                   + "\r\n@ktest\tlimit\tevent ring\t7\t32\r\n";
+        string json = SelfTestReport.Json(new BootVerdict(BootOutcome.Pass, "ok", 0), SelfTestReport.Parse(log), "a.img", "a.log",
+                                          full: false, cpu: null, Headroom.FromSerial(log));
+        var l = Assert.Single(BootJson.Parse(json)!.Limits!);
+        Assert.Equal(("event ring", 7L, 32L), (l.Name, l.Used, l.Size));
+    }
+
+    [Fact]
+    [Trait(Categories.Key, Categories.Unit)]
     public void A_full_boot_sabotage_is_caught_only_with_every_test_green_and_its_reason()
     {
         var s = new Sabotage("e", [new SabotageEdit("f", "x", "y", 1)], [], false, null, [], 1, FullBoot: "the shell's prompt");

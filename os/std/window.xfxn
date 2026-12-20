@@ -73,6 +73,8 @@ const DS_OP_KEYS: u32 = 22;        // flags: WIN_KEYS_ASK, _SET, _CAPTURE, _STOP
 const DS_OP_COMMANDS: u32 = 23;    // flags: WIN_CMDS_ASK or _SET; title: the app's program; handle: a win_cmds, mappable writable; setting a platform-signed app's alone (Settings, 2.8c5d2b) -> status: 0 or an error; the memory: what the server has
 const DS_OP_TIME: u32 = 24;        // flags: 1 to change it, 0 to ask, 2 to set the clock (2.8c5e3b2); arg: the zone's name, "" for no other; w: the hours (0 the region's, 12, 24), or for 2 the local date (days since 1970); h: WIN_TM_*, or for 2 the local time (seconds into the day); changing or setting a platform-signed app's alone (Settings, 2.8c5e3b1) -> status: 0 or an error; text: the zone the server has; ev.a, b, c: its hours, WIN_TM_* and the hours its region shows; win, freed: the local date and time now (days, seconds; 0 not known)
 
+const DS_OP_LIMIT: u32 = 25;       // arg: a fixed limit's name; w: what the client uses of it; h: its size (limits2) -> status: 0 or an error
+
 const DS_TEXT_LEN: u32 = 48;       // ds_req.arg and ds_rep.text: a command (WM_TITLE_LEN of it) or a zone's name (TZ_NAME, 2.8c5e3b1)
 
 // The window list the taskbar is shown (2.8c2b): the ordinary windows on
@@ -238,6 +240,20 @@ fn win_title(w: *win, title: *u8) -> i32 {
         while (n > 0 && (title[n] & 0xC0) == 0x80) { n = n - 1; }
         req.title[n] = 0;
     }
+    return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
+}
+
+// A fixed limit of the client's, for the server's records (limits2): `used`
+// of `size`, under `name` (cut to DS_TEXT_LEN - 1 bytes). The x tests read
+// them, and `cxk headroom` warns near the top. 0 or an error.
+fn win_limit(w: *win, name: *u8, used: u32, size: u32) -> i32 {
+    let req: ds_req;
+    let rep: ds_rep;
+    memzero((&req) as *u8, sizeof req);
+    req.op = DS_OP_LIMIT;
+    req.w = used;
+    req.h = size;
+    strcopy(&req.arg[0], name, DS_TEXT_LEN);
     return win_call(w, &req, &rep, 0 as *ipc_handle, 0);
 }
 

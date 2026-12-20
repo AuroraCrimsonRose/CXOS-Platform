@@ -115,6 +115,8 @@ app.Configure(config =>
 
         test.AddCommand<TestAllCommand>("all")
             .WithDescription("Builds and boots the OS in each variant, runs dotnet test (DevKit and kernel host tests), then the container's Differential run, into one summary.");
+        test.AddCommand<HeadroomCommand>("headroom")
+            .WithDescription("Each fixed limit's use against its size, from the tree and a boot's serial log (--log): warns near the top, fails past it.");
         test.AddCommand<TestSabotageCommand>("sabotage")
             .WithDescription("For each sabotage in a file: apply, build, boot, restore, and judge by which self-tests went red.");
     });

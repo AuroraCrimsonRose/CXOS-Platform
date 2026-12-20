@@ -11,7 +11,8 @@ namespace CXEX.CLI.Commands;
 
 /// <summary>
 /// Every test there is, one after the other, into one summary (roadmap
-/// 1.5d3): the OS built and booted in each variant, the DevKit's tests and
+/// 1.5d3): the OS built and booted in each variant, the headroom report on
+/// the first boot (limits2, <c>cxk test headroom</c>), the DevKit's tests and
 /// the kernel's host tests (<c>dotnet test</c>, read from its TRX file), then
 /// the Differential suites in the CI container. In that order, never two at
 /// once: a build beside a boot fails icount timing tests, and nothing may
@@ -69,6 +70,10 @@ public class TestAllCommand : Command<TestAllCommand.Settings>
             AnsiConsole.MarkupLine($"{tag} {Markup.Escape(st.Name)} - {Markup.Escape(st.Detail)}");
         }
 
+        // the headroom step reads this boot's log: never one an earlier run left
+        string firstSerial = Path.Combine(dir, Variants[0].Name.Replace(' ', '_').Replace("--", ""), "serial.log");
+        if (File.Exists(firstSerial)) File.Delete(firstSerial);
+
         if (skip.Contains("boot"))
             foreach (var v in Variants) Add(new Step(v.Name, Status.Skipped, "--skip boot"));
         else
@@ -89,6 +94,8 @@ public class TestAllCommand : Command<TestAllCommand.Settings>
                 }
             }
         }
+
+        Add(HeadroomStep(root, skip.Contains("boot") ? null : firstSerial));
 
         if (skip.Contains("devkit"))
         {
@@ -134,6 +141,31 @@ public class TestAllCommand : Command<TestAllCommand.Settings>
         AnsiConsole.MarkupLine((code == 0 ? "[green]" : code == 1 ? "[red]" : "[yellow]") +
             $"{steps.Count(x => x.Status == Status.Pass)} of {steps.Count} steps passed[/] [grey](summary: {Markup.Escape(Path.Combine(dir, "summary.json"))})[/]");
         return code;
+    }
+
+    /// <summary>
+    /// The headroom report (limits2) on the tree and the first boot's serial
+    /// log: a limit past its size, or a figure the boot left out, fails; one
+    /// near the top is named in the detail. With no boot (<paramref name="serial"/>
+    /// null, or no log written) only the tree is read, and the step is SKIPPED
+    /// unless the tree alone fails it.
+    /// </summary>
+    private static Step HeadroomStep(string root, string? serial)
+    {
+        try
+        {
+            string? log = serial is not null && File.Exists(serial) ? File.ReadAllText(serial) : null;
+            var rows = HeadroomCommand.Read(root, log);
+            string detail = Headroom.Summary(rows);
+            if (Headroom.Fails(rows)) return new Step("headroom", Status.Fail, detail);
+            if (log is null)
+                return new Step("headroom", Status.Skipped, (serial is null ? "--skip boot" : "no serial log") + ": the tree's limits only; " + detail);
+            return new Step("headroom", Status.Pass, detail);
+        }
+        catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            return new Step("headroom", Status.Fail, "could not read the limits: " + e.Message);
+        }
     }
 
     /// <summary>The Differential suites in the cxos-ci image, as HANDOFF runs them: build first, in the same run.</summary>

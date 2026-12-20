@@ -1,0 +1,169 @@
+# limits2: one headroom report (cxk test headroom, Headroom.cs), each fixed
+# limit's use against its size, warning near the top and failing past it or
+# when a whole boot left a figure out; a step of cxk test all.
+# The figures reach it as @ktest limit lines: the kernel's own two once the
+# x runner has ended (ktest_loader.c), and those the runner passes on
+# (test_limit, xt_line): the event ring's peak (wm_push, dsv_peak), what
+# clients tell their server (DS_OP_LIMIT; the toolkit's text arena,
+# tk_win_told) and the server's records of them.
+# No self-test reads them, so a boot sabotage is judged by the report on a
+# boot that passes (expect = headroom). Each that takes a figure away is
+# paired with one that pushes a figure past a smaller size, so a count stuck
+# at 0 cannot pass for one that counts.
+# Tests: the headroom report; CXEX.Tests.Unit.HeadroomTests,
+# SabotageTests (the headroom expect), FixedLimitTests.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- a figure the boot leaves out fails ----
+
+[ring-not-reported]
+expect = headroom @ missing: event ring
+edit = os/apps/xtest.xfxn
+<<<
+    test_limit("event ring", wx_peak, WM_RING);
+===
+>>>
+
+[kernel-drops-runner-limits]
+expect = headroom @ missing: event ring
+edit = kernel/ktest_loader.c
+<<<
+        ktest_limit(f[1], (uint32_t)used, (uint32_t)size);
+===
+        (void)used; (void)size;
+>>>
+
+[run-time-not-reported]
+expect = headroom @ missing: x run (ms)
+edit = kernel/ktest_loader.c
+<<<
+    ktest_limit("x run (ms)", (uint32_t)((timer_now_ns() - began) / 1000000u), XT_DEADLINE_MS);
+===
+    (void)began;
+>>>
+
+[toolkit-tells-no-arena]
+expect = headroom @ missing: text arena: Settings
+edit = os/std/toolkit_window.xfxn
+<<<
+    win_limit(&tw.w, &tw.lim_name[0], tw.told, TK_ARENA_BYTES);
+===
+    if (tw.told == 0xFFFFFFFF) { win_limit(&tw.w, &tw.lim_name[0], tw.told, TK_ARENA_BYTES); }
+>>>
+
+[server-keeps-no-limit]
+expect = headroom @ missing: text arena: Settings
+edit = os/std/dserver.xfxn
+<<<
+    req.arg[DS_TEXT_LEN - 1] = 0;
+    if (req.arg[0] == 0 || req.h == 0) { return E_INVALID_ARGS; }
+===
+    req.arg[DS_TEXT_LEN - 1] = 0;
+    if (req.arg[0] != 255) { return 0; }
+>>>
+
+# ---- a figure past its size fails: each is measured, not 0 ----
+# Only the size reported is cut, so the run itself is the same.
+
+[ring-past-a-small-size]
+expect = headroom @ past: event ring
+edit = os/apps/xtest.xfxn
+<<<
+    test_limit("event ring", wx_peak, WM_RING);
+===
+    test_limit("event ring", wx_peak, 1);
+>>>
+
+[arena-past-a-small-size]
+expect = headroom @ past: text arena: Settings
+edit = os/std/toolkit_window.xfxn
+<<<
+    win_limit(&tw.w, &tw.lim_name[0], tw.told, TK_ARENA_BYTES);
+===
+    win_limit(&tw.w, &tw.lim_name[0], tw.told, 64);
+>>>
+
+[run-time-past-a-small-size]
+expect = headroom @ past: x run (ms)
+edit = kernel/ktest_loader.c
+<<<
+    ktest_limit("x run (ms)", (uint32_t)((timer_now_ns() - began) / 1000000u), XT_DEADLINE_MS);
+===
+    ktest_limit("x run (ms)", (uint32_t)((timer_now_ns() - began) / 1000000u), 60000u);
+>>>
+
+[x-tests-past-a-small-size]
+expect = headroom @ past: x tests
+edit = kernel/ktest_loader.c
+<<<
+    ktest_limit("x tests", r.cases, XT_MAX);
+===
+    ktest_limit("x tests", r.cases, 100u);
+>>>
+
+# ---- the report's own rules ----
+
+[near-from-ninety-five]
+expect = dotnet: CXEX.Tests.Unit.HeadroomTests.A_limit_is_near_from_ninety_percent_and_past_beyond_its_size*
+narrow = yes
+edit = devkit/CXEX.Tools/Headroom.cs
+<<<
+    public const int NearPercent = 90;
+===
+    public const int NearPercent = 95;
+>>>
+
+[missing-does-not-fail]
+expect = dotnet: CXEX.Tests.Unit.HeadroomTests.A_figure_a_whole_boot_left_out_fails_and_a_narrowed_boots_is_not_measured
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.A_headroom_sabotage_is_caught_only_by_a_passing_boot_whose_report_fails_as_named
+narrow = yes
+edit = devkit/CXEX.Tools/Headroom.cs
+<<<
+        rows.Any(r => r.Level is HeadroomLevel.Over or HeadroomLevel.Missing);
+===
+        rows.Any(r => r.Level is HeadroomLevel.Over);
+>>>
+
+[repeat-keeps-the-last]
+expect = dotnet: CXEX.Tests.Unit.HeadroomTests.Limit_lines_are_read_anywhere_in_a_line_and_a_repeat_keeps_its_most
+narrow = yes
+edit = devkit/CXEX.Tools/Headroom.cs
+<<<
+            else if (used > had.Used) byName[name] = use;
+===
+            else byName[name] = use;
+>>>
+
+[limit-line-clears-a-failure]
+expect = dotnet: CXEX.Tests.Unit.HeadroomTests.A_limit_line_between_a_tests_failure_and_its_result_leaves_the_failure_its_own
+narrow = yes
+edit = devkit/CXEX.Tools/SelfTestReport.cs
+<<<
+                case "limit":
+                    // a limit's use (Headroom): no test's, so the failure
+                    // lines a test logged before its result are still its own
+                    continue;
+===
+>>>
+
+[json-drops-the-limits]
+expect = dotnet: CXEX.Tests.Unit.SabotageTests.Verify_boots_json_carries_the_boots_limits_to_the_judge
+narrow = yes
+edit = devkit/CXEX.Tools/SelfTestReport.cs
+<<<
+            if (limits is not null)
+            {
+===
+            if (limits is not null && limits.Count > 1)
+            {
+>>>
+
+[deadline-written-twice]
+expect = dotnet: CXEX.Tests.Unit.FixedLimitTests.The_x_runs_deadline_is_the_one_its_limit_line_reports
+narrow = yes
+edit = kernel/ktest_loader.c
+<<<
+    uint64_t deadline = began + XT_DEADLINE_MS * TIMER_NS_PER_TICK;
+===
+    uint64_t deadline = began + 2400000 * TIMER_NS_PER_TICK;
+>>>

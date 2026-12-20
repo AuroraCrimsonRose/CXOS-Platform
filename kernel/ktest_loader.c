@@ -1312,6 +1312,9 @@ done:
  *   @xtest result <i> pass|fail|hung <code>
  *   @xtest skip <i>, in place of start and result, in a narrowed boot
  *   @xtest end <passed> <total>
+ *   @xtest limit <name> <used> <size>, a fixed limit's use (limits2), at any
+ *     time: passed on as an @ktest limit line, as are the run's own two
+ *     (its tests against XT_MAX, its time against the deadline)
  * Each result is reported as it arrives, "x: <name>". A test that never got
  * one (the process crashed in it, or the run stopped at a hang before it)
  * is reported failed at the end, in its place, so a red boot has the same
@@ -1327,6 +1330,7 @@ done:
 #define XT_MAX     200                /* tests one run may name (160 until 2.8c5d2b) */
 #define XT_NAME    47                 /* bytes of a name kept (test.xfxn's TEST_NAME_MAX) */
 #define XT_LINE    160
+#define XT_DEADLINE_MS 2400000u       /* the whole run's, in guest ms (ktest_xtests) */
 
 struct xt_run {
     int (*report)(const char *, int);
@@ -1437,6 +1441,15 @@ static void xt_line(struct xt_run *r) {
             { xt_bad(r, "x tests: a skip of a test ktest.only names"); return; }
         ktest_skip(xt_names[i]);
         r->next++;
+    } else if (xt_is(f[0], "limit") && n == 4) {
+        /* a name as a case's is, so that one cut or garbled is refused, not
+           read as a figure of another limit */
+        int64_t used = xt_num(f[2]), size = xt_num(f[3]);
+        uint32_t k = 0;
+        while (f[1][k] && f[1][k] >= 0x20 && f[1][k] < 0x7F && k <= XT_NAME) k++;
+        if (k == 0 || k > XT_NAME || f[1][k] || used < 0 || size <= 0)
+            { xt_bad(r, "x tests: a limit line it cannot read"); return; }
+        ktest_limit(f[1], (uint32_t)used, (uint32_t)size);
     } else if (xt_is(f[0], "end") && n == 3) {
         int64_t passed = xt_num(f[1]), total = xt_num(f[2]);
         if (r->started >= 0 || r->next != r->cases || total != (int64_t)r->cases
@@ -1833,7 +1846,8 @@ int (*report)(const char *, int), int *total) {
        before c5d2b (Aurora, 2026-12-15); ~1869 s at 2.8c5d3b, so raised
        to 2400 s before c5d3c (Aurora, 2026-12-16); 1600 s for c5d,
        1300 s at 2.8c5b1, 1000 s before */
-    uint64_t deadline = timer_now_ns() + 2400000 * TIMER_NS_PER_TICK;
+    uint64_t began = timer_now_ns();
+    uint64_t deadline = began + XT_DEADLINE_MS * TIMER_NS_PER_TICK;
     step = 2;
     for (;;) {
         if (syscall_object_wait(out[0], SIGNAL_PIPE_READABLE | SIGNAL_PIPE_PEER_CLOSED, deadline, 0) != E_OK) goto done;
@@ -1850,6 +1864,10 @@ int (*report)(const char *, int), int *total) {
                   || spv_info(oi, ph, OBJINFO_PROCESS, pi, sizeof *pi) != (int)sizeof *pi) goto done;
     ended = pi->ended; code = (uint32_t)pi->code; vector = pi->vector;
     if (ended != PROC_EXITED || code != 0) goto done;
+    /* the run's own limits (limits2): reached only by a run that ended,
+       so a missing line is a run that did not */
+    ktest_limit("x tests", r.cases, XT_MAX);
+    ktest_limit("x run (ms)", (uint32_t)((timer_now_ns() - began) / 1000000u), XT_DEADLINE_MS);
     /* 4: by the rules: some tests, every one with a result, an end line */
     step = 4; if (r.bad || !r.ended || r.cases == 0) goto done;
     step = 0;

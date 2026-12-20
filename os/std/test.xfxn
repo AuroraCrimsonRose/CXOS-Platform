@@ -225,6 +225,24 @@ fn test_run(name: *u8, f: thread_fn, ms: u32) -> void {
     if (verdict[0] == 104) { exit(TEST_EXIT_HUNG); }                                // 'h'
 }
 
+// A fixed limit's use, for the kernel to pass on (limits2): `used` of
+// `size`, under `name` (at most TEST_NAME_MAX bytes). `cxk headroom` warns
+// near the top and fails past it. Not while only listing; after the tests
+// whose use it is, before test_main's end line.
+fn test_limit(name: *u8, used: u32, size: u32) -> void {
+    if (test_listing == 1) { return; }
+    let u: [12]u8;
+    let z: [12]u8;
+    u32_to_dec(&u[0], 12, used);
+    u32_to_dec(&z[0], 12, size);
+    let p: [4]u64;
+    p[0] = "limit" as u64;
+    p[1] = name as u64;
+    p[2] = (&u[0]) as u64;
+    p[3] = (&z[0]) as u64;
+    test_line(&p[0], 4);
+}
+
 // Name every test `all` runs, run each, and end the process: 0 once every
 // test has run, whatever their verdicts (each is reported on its own line).
 fn test_main(all: fn() -> void) -> void {

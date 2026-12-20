@@ -15,6 +15,8 @@
 #ifndef KTEST_H
 #define KTEST_H
 
+#include <stdint.h>
+
 /* run all kernel self-tests, logging concise pass/fail lines to the console. */
 void ktest_run(void);
 
@@ -36,5 +38,8 @@ int  ktest_wanted(const char *name);
 int  ktest_wanted_prefix(const char *start);
 /* Reports the test called `name` skipped: a result line of its own. */
 void ktest_skip(const char *name);
+/* A fixed limit's use, `used` of `size`, as an @ktest limit line on serial
+   (limits2): `cxk headroom` warns near the top and fails past it. */
+void ktest_limit(const char *name, uint32_t used, uint32_t size);
 
 #endif

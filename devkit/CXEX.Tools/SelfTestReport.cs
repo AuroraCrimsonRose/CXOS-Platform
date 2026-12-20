@@ -77,6 +77,10 @@ public sealed record SelfTestReport(bool Begun, IReadOnlyList<SelfTestResult> Re
                     endTotal = Int(f[2]);
                     endSkipped = Int(f[3]);
                     break;
+                case "limit":
+                    // a limit's use (Headroom): no test's, so the failure
+                    // lines a test logged before its result are still its own
+                    continue;
             }
             pending.Clear();
         }
@@ -112,9 +116,11 @@ public sealed record SelfTestReport(bool Begun, IReadOnlyList<SelfTestResult> Re
     /// <c>cxk verify-boot --json</c> and what reads it (<c>cxk test all</c>):
     /// <c>outcome</c> is pass, fail or inconclusive and <c>exitCode</c> the
     /// command's (0, 1, 2); <c>selfTests.results</c> holds every test, a failed
-    /// one with the lines it logged.
+    /// one with the lines it logged; <c>limits</c> each fixed limit's use the
+    /// boot reported (<see cref="Headroom"/>), when <paramref name="limits"/> is given.
     /// </summary>
-    public static string Json(BootVerdict verdict, SelfTestReport tests, string image, string log, bool full, string? cpu)
+    public static string Json(BootVerdict verdict, SelfTestReport tests, string image, string log, bool full, string? cpu,
+                              IReadOnlyList<LimitUse>? limits = null)
     {
         using var ms = new MemoryStream();
         using (var w = new System.Text.Json.Utf8JsonWriter(ms, new System.Text.Json.JsonWriterOptions
@@ -155,6 +161,19 @@ public sealed record SelfTestReport(bool Begun, IReadOnlyList<SelfTestResult> Re
             }
             w.WriteEndArray();
             w.WriteEndObject();
+            if (limits is not null)
+            {
+                w.WriteStartArray("limits");
+                foreach (var l in limits)
+                {
+                    w.WriteStartObject();
+                    w.WriteString("name", l.Name);
+                    w.WriteNumber("used", l.Used);
+                    w.WriteNumber("size", l.Size);
+                    w.WriteEndObject();
+                }
+                w.WriteEndArray();
+            }
             w.WriteEndObject();
         }
         return System.Text.Encoding.UTF8.GetString(ms.ToArray());

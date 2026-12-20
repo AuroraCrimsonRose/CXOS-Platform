@@ -30,7 +30,11 @@ struct tk_win {
     ft: [3]tk_font,     // body text, a table's heads, headings
     // 2.8a′5b: the symbolic icons from the server (tk_win_icons)
     iface: of_face,
-    icons: tk_icons
+    icons: tk_icons,
+    // limits2: the text arena's use last told the server (tk_win_told),
+    // under "text arena: " and the title the window opened with
+    told: u32,
+    lim_name: [48]u8    // DS_TEXT_LEN
 }
 
 // The server's font, from slot WIN_FONT_SLOT, mapped read-only and checked
@@ -261,6 +265,19 @@ fn tk_win_rects(d: *ds_damage, out: *ds_rect) -> u32 {
     return n;
 }
 
+// The text arena told to the server (limits2), each time it has grown: it
+// only grows until a locale is set, and the server keeps the most (a
+// refusal is no reason to stop). Only once a frame is done, never between
+// the window's start and its first wait: a client whose events wait unread
+// for WM_HANG_MS is not answering, and one painting its first frame comes
+// near that, so one more call there had the launcher taken for hung and
+// its close or keys given to the hang's sheet (8655, 8964).
+fn tk_win_told(tw: *tk_win) -> void {
+    if (tw.ui.arena_used <= tw.told || tw.lim_name[0] == 0) { return; }
+    tw.told = tw.ui.arena_used;
+    win_limit(&tw.w, &tw.lim_name[0], tw.told, TK_ARENA_BYTES);
+}
+
 // Draw and commit if there is anything to show and no commit in flight: 0
 // or an error.
 fn tk_win_flush(tw: *tk_win) -> i32 {
@@ -288,6 +305,10 @@ fn tk_win_open(tw: *tk_win, ui: *tk_ui, ep: i32, title: *u8, flags: u32) -> i32 
     tw.open = 0;
     tw.in_flight = 0;
     tw.flags = flags;
+    tw.told = 0;
+    let lp: *u8 = "text arena: ";
+    let ln: u32 = strcopy(&tw.lim_name[0], lp, DS_TEXT_LEN);
+    strcopy(&tw.lim_name[ln], title, DS_TEXT_LEN - ln);
     // drawn as the user chose (2.8c5b1): an app may force its own after
     let q: u32 = ui.scale;
     let l: u32 = 0;
@@ -411,7 +432,7 @@ fn tk_win_next(tw: *tk_win, ev: *tk_event) -> void {
         if (due != 0) { rc = win_wait_ms(&tw.w, &we, ms); } else { we.kind = WM_EV_TIMER; }
         if (rc != 0) { ev.kind = TK_EV_GONE; ev.id = 0; ev.value = rc; ev.code = 0; return; }
         if (we.kind == WM_EV_TIMER) { tk_tick(tw.ui, time_now_ms()); }
-        else if (we.kind == WM_EV_FRAME) { tw.in_flight = 0; }
+        else if (we.kind == WM_EV_FRAME) { tw.in_flight = 0; tk_win_told(tw); }
         else if (we.kind == WM_EV_CLOSE) { ev.kind = TK_EV_CLOSE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
         else if (we.kind == WM_EV_WAKE) { ev.kind = TK_EV_WAKE; ev.id = 0; ev.value = 0; ev.code = 0; return; }
         else if (we.kind == WM_EV_WINDOWS) { ev.kind = TK_EV_WINDOWS; ev.id = 0; ev.value = we.a; ev.code = 0; return; }

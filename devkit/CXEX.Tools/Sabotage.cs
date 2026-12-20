@@ -40,11 +40,15 @@ public sealed record SabotageExpect(string Name, bool Prefix, string? Detail)
 /// <paramref name="Judge"/>: what turns red, a boot or a host suite
 /// (<see cref="SabotageJudgeKind"/>). <paramref name="Fast"/>: run by
 /// <c>--fast</c> (<c>speed = fast</c>; a host-judged sabotage is fast
-/// unless it says otherwise).
+/// unless it says otherwise). <paramref name="Headroom"/>: the sabotage breaks
+/// a fixed limit's report (limits2), which no self-test reads, so a caught
+/// boot passes and the headroom report on it (<see cref="CXEX.Tools.Headroom"/>)
+/// fails with a summary containing this text; booted alone and whole.
 /// </summary>
 public sealed record Sabotage(string Name, IReadOnlyList<SabotageEdit> Edits, IReadOnlyList<SabotageExpect> Expects,
                               bool Hangs, string? Group, IReadOnlyList<string> BootArgs, int Line, bool Narrow = false,
-                              string? FullBoot = null, SabotageJudgeKind Judge = SabotageJudgeKind.Boot, bool Fast = false);
+                              string? FullBoot = null, SabotageJudgeKind Judge = SabotageJudgeKind.Boot, bool Fast = false,
+                              string? Headroom = null);
 
 /// <summary>
 /// What judges a sabotage, from its expects' prefixes: a boot's self-tests
@@ -62,8 +66,9 @@ public sealed record BootTestResult(int Index, string Name, bool Passed, IReadOn
     public bool Failed => !Passed && !Skipped;
 }
 
-/// <summary>What <c>cxk verify-boot --json</c> printed: its outcome (pass, fail, inconclusive), reason and results.</summary>
-public sealed record BootJson(string Outcome, string Reason, IReadOnlyList<BootTestResult> Results)
+/// <summary>What <c>cxk verify-boot --json</c> printed: its outcome (pass, fail, inconclusive), reason and results;
+/// <paramref name="Limits"/> the fixed limits the boot reported (<see cref="Headroom"/>; none for a host or dotnet run).</summary>
+public sealed record BootJson(string Outcome, string Reason, IReadOnlyList<BootTestResult> Results, IReadOnlyList<LimitUse>? Limits = null)
 {
     public static BootJson? Parse(string json)
     {
@@ -80,8 +85,13 @@ public sealed record BootJson(string Outcome, string Reason, IReadOnlyList<BootT
                         r.GetProperty("passed").GetBoolean(),
                         r.GetProperty("detail").EnumerateArray().Select(d => d.GetString() ?? "").ToList(),
                         r.TryGetProperty("skipped", out var sk) && sk.GetBoolean()));
+            var limits = new List<LimitUse>();
+            if (root.TryGetProperty("limits", out var ls))
+                foreach (var l in ls.EnumerateArray())
+                    limits.Add(new LimitUse(l.GetProperty("name").GetString() ?? "", l.GetProperty("used").GetInt64(),
+                                            l.GetProperty("size").GetInt64(), "boot", "the boot's @ktest limit line"));
             return new BootJson(root.GetProperty("outcome").GetString() ?? "",
-                                root.GetProperty("reason").GetString() ?? "", results);
+                                root.GetProperty("reason").GetString() ?? "", results, limits);
         }
         catch (Exception e) when (e is JsonException or KeyNotFoundException or InvalidOperationException)
         {
@@ -131,7 +141,7 @@ public static class SabotageFile
         var boot = new List<string>();
         bool hangs = false, narrow = false;
         bool? fast = null;
-        string? group = null, full = null;
+        string? group = null, full = null, headroom = null;
 
         void Fail(int line, string msg) => throw new FormatException($"{source}:{line}: {msg}");
 
@@ -151,7 +161,11 @@ public static class SabotageFile
                     Fail(nameLine, $"[{name}] is judged by the host tests, which all run in a second: narrow is for boots and dotnet");
             }
             if (edits.Count == 0) Fail(nameLine, $"[{name}] has no edit");
-            if (expects.Count == 0 && !hangs && full is null)
+            if (headroom is not null && (hangs || full is not null || expects.Count > 0))
+                Fail(nameLine, $"[{name}] expects the headroom report to fail, which has every self-test passing: it can expect nothing else");
+            if (headroom is not null && group is not null) Fail(nameLine, $"[{name}] expects the headroom report to fail: it is booted alone, never in a group");
+            if (headroom is not null && narrow) Fail(nameLine, $"[{name}] expects the headroom report to fail: a narrowed boot's missing figures are not measured");
+            if (expects.Count == 0 && !hangs && full is null && headroom is null)
                 Fail(nameLine, $"[{name}] has no expect: say which self-test must go red");
             if (hangs && expects.Count > 0) Fail(nameLine, $"[{name}] expects a hang and a red test; a hang has no results to name");
             if (hangs && group is not null) Fail(nameLine, $"[{name}] expects a hang: it is booted alone, never in a group");
@@ -161,7 +175,7 @@ public static class SabotageFile
             if (full is not null && group is not null) Fail(nameLine, $"[{name}] expects a full-boot failure: it is booted alone, never in a group");
             if (full is not null && narrow) Fail(nameLine, $"[{name}] expects a full-boot failure: it names no test to narrow the boot to");
             list.Add(new Sabotage(name, edits.ToList(), expects.ToList(), hangs, group, boot.ToList(), nameLine, narrow, full,
-                                  judge, fast ?? judge != SabotageJudgeKind.Boot));
+                                  judge, fast ?? judge != SabotageJudgeKind.Boot, headroom));
             name = null;
         }
 
@@ -180,7 +194,7 @@ public static class SabotageFile
                 if (list.Any(s => s.Name == name)) Fail(ln, $"[{name}] is named twice");
                 nameLine = ln;
                 edits.Clear(); expects.Clear(); boot.Clear();
-                hangs = false; group = null; narrow = false; full = null; fast = null;
+                hangs = false; group = null; narrow = false; full = null; headroom = null; fast = null;
                 continue;
             }
 
@@ -200,6 +214,15 @@ public static class SabotageFile
                         Fail(ln, "expect = full needs '@ <text>' from the reason verify-boot gives (\"the shell's prompt\")");
                     if (full is not null) Fail(ln, $"[{name}] expects two full-boot failures; a boot gives one reason");
                     full = reason;
+                    break;
+                }
+                case "expect" when value == "headroom" || value.StartsWith("headroom @", StringComparison.Ordinal):
+                {
+                    string said = value == "headroom" ? "" : value["headroom @".Length..].Trim();
+                    if (said.Length == 0)
+                        Fail(ln, "expect = headroom needs '@ <text>' from the report's summary (\"missing: event ring\")");
+                    if (headroom is not null) Fail(ln, $"[{name}] expects two headroom failures; say the one the report names");
+                    headroom = said;
                     break;
                 }
                 case "expect":
@@ -342,10 +365,30 @@ public sealed record SabotageOutcome(string Name, SabotageVerdict Verdict, strin
 /// <summary>Judges a boot of a run against what its sabotages expect.</summary>
 public static class SabotageJudge
 {
-    public static IReadOnlyList<SabotageOutcome> Judge(IReadOnlyList<Sabotage> run, BootJson boot)
+    /// <summary>
+    /// <paramref name="tree"/>: the sabotaged tree's own limits
+    /// (<see cref="Headroom.FromTree"/>), for a run that expects the headroom
+    /// report to fail; the boot's are in <see cref="BootJson.Limits"/>.
+    /// </summary>
+    public static IReadOnlyList<SabotageOutcome> Judge(IReadOnlyList<Sabotage> run, BootJson boot, IReadOnlyList<LimitUse>? tree = null)
     {
         var red = boot.Results.Where(r => r.Failed).ToList();
         var outcomes = new List<SabotageOutcome>();
+
+        // No self-test reads the limits: the boot must pass, and the report
+        // on it fail, naming what the sabotage broke.
+        if (run.Count == 1 && run[0].Headroom is string expected)
+        {
+            var s = run[0];
+            if (boot.Outcome != "pass")
+                return [new(s.Name, red.Count > 0 ? SabotageVerdict.RedElsewhere : SabotageVerdict.Inconclusive,
+                            "the boot did not pass, so its report cannot be judged: " + Names(red, boot.Reason))];
+            var rows = Headroom.Report(tree ?? [], boot.Limits ?? [], narrowed: false);
+            string summary = Headroom.Summary(rows);
+            return [!Headroom.Fails(rows) ? new(s.Name, SabotageVerdict.Green, "the headroom report passed: " + summary)
+                    : summary.Contains(expected, StringComparison.Ordinal) ? new(s.Name, SabotageVerdict.Caught, "the headroom report failed, as expected: " + summary)
+                    : new(s.Name, SabotageVerdict.RedElsewhere, $"the headroom report failed, but not at '{expected}': " + summary)];
+        }
 
         // A missing banner or prompt leaves verify-boot waiting until its
         // timeout (inconclusive) and a grant refused after start fails it, so

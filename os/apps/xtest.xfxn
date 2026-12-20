@@ -956,6 +956,56 @@ fn wx_up() -> i32 {
     return 0;
 }
 
+// limits2: the most each fixed limit was seen to use over every server the
+// run made, reported once all tests have run (wx_limits_report): the
+// fullest event ring of a client process, and what clients told their
+// servers (DS_OP_LIMIT), by name, with the names a server refused.
+global wx_peak: u32;
+global wx_lim_n: u32;
+global wx_lim_refused: u32;
+global wx_lim_name: [384]u8;    // DSV_LIMITS x DS_TEXT_LEN
+global wx_lim_used: [8]u32;     // DSV_LIMITS
+global wx_lim_size: [8]u32;
+
+fn wx_limits_take() -> void {
+    let p: u32 = dsv_peak(&wx);
+    if (p > wx_peak) { wx_peak = p; }
+    wx_lim_refused = wx_lim_refused + wx.lim_refused;
+    let i: u32 = 0;
+    while (i < wx.lim_n) {
+        let name: *u8 = &wx.lim_name[i * DS_TEXT_LEN];
+        let j: u32 = 0;
+        while (j < wx_lim_n) {
+            if (streq(&wx_lim_name[j * DS_TEXT_LEN], name) == 1) { break; }
+            j = j + 1;
+        }
+        if (j == wx_lim_n && wx_lim_n == DSV_LIMITS) { wx_lim_refused = wx_lim_refused + 1; }
+        if (j == wx_lim_n && wx_lim_n < DSV_LIMITS) {
+            memcpy(&wx_lim_name[j * DS_TEXT_LEN], name, DS_TEXT_LEN);
+            wx_lim_used[j] = 0;
+            wx_lim_n = wx_lim_n + 1;
+        }
+        if (j < wx_lim_n) {
+            if (wx.lim_used[i] > wx_lim_used[j]) { wx_lim_used[j] = wx.lim_used[i]; }
+            wx_lim_size[j] = wx.lim_size[i];
+        }
+        i = i + 1;
+    }
+}
+
+// What wx_limits_take gathered, as test_limit lines: after the last test.
+// The names refused count against the records' own size, so a ninth
+// limit is a limit past its size, not one lost unseen.
+fn wx_limits_report() -> void {
+    test_limit("event ring", wx_peak, WM_RING);
+    let i: u32 = 0;
+    while (i < wx_lim_n) {
+        test_limit(&wx_lim_name[i * DS_TEXT_LEN], wx_lim_used[i], wx_lim_size[i]);
+        i = i + 1;
+    }
+    test_limit("server's limit records", wx_lim_n + wx_lim_refused, DSV_LIMITS);
+}
+
 // Drop everything wx_up made, clients with it. A client process that lost
 // events to a full ring (a test sending keys faster than it reads: settle
 // between, st_settle) fails the test that ran it, 9277, whatever it found:
@@ -963,6 +1013,7 @@ fn wx_up() -> i32 {
 // earlier test left (wx_live 2): that test has already failed.
 fn wx_down() -> void {
     if (wx_live == 1 && dsv_dropped(&wx) != 0) { test_spoil(9277); }
+    wx_limits_take();
     wx_live = 0;
     dsv_shutdown(&wx);
     handle_close(wx.queue);
@@ -7440,6 +7491,7 @@ fn all() -> void {
     test_run("always on top: remembered for the app",   tp_remember,                300000);
     test_run("always on top: a system app's own option", tp_option,                 30000);
     test_run("taskbar: a button for each window",       tb_window,                  300000);
+    wx_limits_report();
 }
 
 fn _start() -> void { test_main(all); }

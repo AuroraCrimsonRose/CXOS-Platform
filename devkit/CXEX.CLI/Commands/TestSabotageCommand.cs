@@ -244,7 +244,7 @@ public class TestSabotageCommand : Command<TestSabotageCommand.Settings>
                     var (res, why) = Judged(root, judge, filter, build, bootArgs, dir, s.TimeoutSeconds, onlyFile, mustRelink: kernel);
                     got = res is null
                         ? run.Select(x => new SabotageOutcome(x.Name, why!.Built ? SabotageVerdict.Inconclusive : SabotageVerdict.BuildFailed, why.Text)).ToList()
-                        : SabotageJudge.Judge(run, res).ToList();
+                        : SabotageJudge.Judge(run, res, run[0].Headroom is null ? null : Headroom.FromTree(root)).ToList();
                 }
 
                 var left = guard.Restore();

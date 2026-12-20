@@ -2063,11 +2063,15 @@ language work in `language/CX_X_PLAN.md`.
      process losing events to a full ring fails the test that drove it
      (`wm_client.dropped`, `dsv_dropped`, `test_spoil`); and
      `FixedLimitTests` holds the names, `XT_MAX` and Settings'
-     `SG_CROWS` to the tree in `dotnet test`. **limits2**: one headroom
-     report (`cxk`), each limit's use against its size (x tests and their
-     run time against the deadline, Settings' commands and text arena, the
-     event ring's high-water mark), warning near the top and failing past
-     it, in `cxk test all`'s summary. **limits3**: the limits that keep
+     `SG_CROWS` to the tree in `dotnet test`. **limits2** (**done**):
+     one headroom report, `cxk test headroom` (`devkit/CX_CXK_PLAN.md`
+     §3.4.2), each limit's use against its size (x tests and their run
+     time against the deadline, Settings' commands and text arena, the
+     event ring's high-water mark, the longest x test name), warning from
+     90% and failing past it or when a whole boot left a figure out, a
+     step of `cxk test all`; boot figures come as `@ktest limit` lines
+     (`ktest_limit`, `test_limit`, `DS_OP_LIMIT`), and `expect = headroom`
+     sabotages them (`limits2.sab`). **limits3**: the limits that keep
      coming back made to grow: the x run split over more than one boot, a
      Settings start (~150 s) cheaper or shared, tables sized by what they
      hold.
