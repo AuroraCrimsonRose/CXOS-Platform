@@ -23,7 +23,7 @@
 //
 // Results go to the output (ARGS_STDOUT, else the console) as tagged,
 // tab-separated lines, like the kernel's @ktest ones (ktest.c):
-//   @xtest  case    <index> <name>          every test, before any runs
+//   @xtest  case    <index> <name> <ms>     every test and its deadline, before any runs
 //   @xtest  start   <index>                 before it runs: a crash names it
 //   @xtest  result  <index> pass|fail|hung  <code>
 //   @xtest  skip    <index>                 instead of start and result
@@ -31,7 +31,8 @@
 // A skip is a narrowed boot's: /System/Config/ktest.only names some tests
 // (kernel/ktest.h), and a test it does not name, as "x: <name>", is not run.
 // It is read here by the kernel's rules, and the kernel fails a skip of a
-// test the file names.
+// test the file names. A boot running one part of the run (limits3a,
+// test_part_load) skips the other parts' tests too.
 // The kernel's self-test (ktest_loader.c, ktest_xtests) reports each as a
 // self-test of its own, and a test with no result as failed. The lines are
 // written with SYS_FILE_WRITE directly, never through io.xfxn's lock or the
@@ -54,6 +55,50 @@ global test_index:   u32;
 global test_passed:  u32;
 global test_out:     i32;   // the output handle, or -1 for the console
 global test_spoiled: i32;   // test_spoil's code for the test running, or 0
+global test_part_k:  u32;   // this run's part, from 1 (limits3a), or 0: every test
+global test_part_n:  u32;   // of how many parts
+
+// The part this run is: the arguments "<k>" "<n>", each one digit, 1 <= k
+// <= n, as the kernel gives a boot `cxk verify-boot` asked for one part of
+// (ktest_loader.c, ktest_xtests). Anything else is every test, and the
+// kernel, which knows the part, fails a run that skips one of its tests.
+fn test_part_load() -> void {
+    test_part_k = 0;
+    test_part_n = 0;
+    let ai: args_info;
+    if (args_read(&ai) != 0 || ai.count != 2) { return; }
+    let page: *u32 = ai.base as *u32;
+    let a: *u8 = (ai.base + (page[1] as u64)) as *u8;
+    let b: *u8 = (ai.base + (page[2] as u64)) as *u8;
+    if (a[0] < 49 || a[0] > 57 || a[1] != 0 || b[0] < 49 || b[0] > 57 || b[1] != 0) { return; }
+    let k: u32 = (a[0] - 48) as u32;
+    let n: u32 = (b[0] - 48) as u32;
+    if (k > n) { return; }
+    test_part_k = k;
+    test_part_n = n;
+}
+
+// Whether the next test, whose deadline is `ms`, is this run's: each test
+// goes to the part whose tests' deadlines add up to least so far, the
+// lowest such part on a tie, so the parts' times come out near even (a
+// test's deadline is a fair guess at its cost: the slow Settings tests have
+// 300 s and more, most others 30 s). Called once per test in the run's
+// order; the kernel deals them out the same way from the case lines'
+// deadlines (ktest_loader.c, xt_deal) and fails a run that starts another
+// part's test.
+global test_dealt: [8]u64;          // each part's deadlines so far, in ms
+fn test_in_part(ms: u32) -> u32 {
+    if (test_part_n == 0) { return 1; }
+    let p: u32 = 0;
+    let j: u32 = 1;
+    while (j < test_part_n) {
+        if (test_dealt[j] < test_dealt[p]) { p = j; }
+        j = j + 1;
+    }
+    test_dealt[p] = test_dealt[p] + (ms as u64);
+    if (p == test_part_k - 1) { return 1; }
+    return 0;
+}
 
 // Fail the test running with `code`, whatever it returns: for a helper
 // many tests share that finds what none of them checks, such as events a
@@ -182,12 +227,16 @@ fn test_run(name: *u8, f: thread_fn, ms: u32) -> void {
     let p: [4]u64;
     p[1] = (&idx[0]) as u64;
     if (test_listing == 1) {
+        let dl: [12]u8;
+        u32_to_dec(&dl[0], 12, ms);
         p[0] = "case" as u64;
         p[2] = name as u64;
-        test_line(&p[0], 3);
+        p[3] = (&dl[0]) as u64;
+        test_line(&p[0], 4);
         return;
     }
-    if (test_wanted(name) == 0) {
+    let mine: u32 = test_in_part(ms);
+    if (mine == 0 || test_wanted(name) == 0) {
         p[0] = "skip" as u64;
         test_line(&p[0], 2);
         return;
@@ -249,6 +298,7 @@ fn test_main(all: fn() -> void) -> void {
     test_out = args_handle(ARGS_STDOUT);
     if (test_out < 0) { test_out = 0 - 1; }
     test_only_load();
+    test_part_load();
     test_listing = 1;
     test_index = 0;
     all();

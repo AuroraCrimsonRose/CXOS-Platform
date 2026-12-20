@@ -48,6 +48,11 @@ uint32_t crashlog_log_tail(char *buf, uint32_t cap);
 /* Did `cxk verify-crashlog` ask this boot to panic on purpose? */
 int crashlog_test_requested(void);
 
+/* The part of the x run `cxk verify-boot` asked this boot to run (limits3a,
+   XCRL_KIND_XPART): 1 with *k (from 1) and *n, 0 with neither set when it
+   asked for none, and the boot runs every x test. */
+int crashlog_xpart(uint32_t *k, uint32_t *n);
+
 /* Just before that deliberate panic: on a USB disk, leave a transfer to the
    area's disk half done (disk_test_interrupt), so the test covers the save
    recovering from one. Nothing on other disks. */

@@ -1,0 +1,141 @@
+# limits3a: the x run split over more than one boot. cxk verify-boot boots
+# n copies of the image at once (2 by default), each asked through its crash
+# area to run part k (XCRL_KIND_XPART, CrashLog.ArmXPart). The kernel takes
+# the record (crashlog.c, xpart_take), names its part in the log, gives the
+# runner "<k>" "<n>" (ktest_loader.c) and fails a run that starts another
+# part's test, dealing the tests out itself from their deadlines (xt_deal);
+# the runner (test.xfxn, test_in_part) deals them the same way, runs its
+# part's and skips the rest; XParts.Merge judges the boots as one: each part said
+# its part, every x test ran in exactly one, every other test in all.
+# Boot sabotages here boot in parts like any whole boot. A merge failure
+# leaves every self-test passing, so it is judged by verify-boot's reason
+# (expect = full).
+# Tests: x tests: the runner ran cleanly; the parts' merge;
+# CXEX.Tests.Unit.XPartsTests; host xcrl_xpart_has_its_own_cap.
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the runner keeps to its part, the kernel to the runner ----
+
+[runner-ignores-its-part]
+expect = x tests: the runner ran cleanly @ at step 4
+expect = x: *
+edit = os/std/test.xfxn
+<<<
+    if (args_read(&ai) != 0 || ai.count != 2) { return; }
+===
+    if (args_read(&ai) != 0 || ai.count != 99) { return; }
+>>>
+
+[runner-deals-ties-last]
+expect = x tests: the runner ran cleanly @ at step 4
+expect = x: *
+edit = os/std/test.xfxn
+<<<
+        if (test_dealt[j] < test_dealt[p]) { p = j; }
+===
+        if (test_dealt[j] <= test_dealt[p]) { p = j; }
+>>>
+
+[kernel-gives-no-part]
+expect = full @ ran in parts 1 and 2
+edit = kernel/diag/crashlog.c
+<<<
+    xpart_k = k;
+    xpart_n = n;
+===
+    xpart_k = k;
+    xpart_n = 0 * n;
+>>>
+
+[kernel-names-no-part]
+expect = full @ never said it ran its part
+edit = kernel/diag/crashlog.c
+<<<
+    klog("CRASHLOG", SEV_OK, line);
+===
+    klog("CRASHLOG", SEV_OK, line + 1);
+>>>
+
+# ---- the merge (judged by the DevKit's tests) ----
+
+[merge-lets-a-test-run-twice]
+expect = dotnet: CXEX.Tests.Unit.XPartsTests.An_x_test_run_in_two_parts_or_in_none_fails_the_boot
+group = d1
+edit = devkit/CXEX.Tools/XParts.cs
+<<<
+                if (ran.Count > 1)
+===
+                if (ran.Count > 2)
+>>>
+
+[merge-takes-a-test-run-nowhere]
+expect = dotnet: CXEX.Tests.Unit.XPartsTests.An_x_test_run_in_two_parts_or_in_none_fails_the_boot
+group = d2
+edit = devkit/CXEX.Tools/XParts.cs
+<<<
+                    if (!narrowed) problems.Add($"{name} ran in no part");
+===
+                    if (narrowed) problems.Add($"{name} ran in no part");
+>>>
+
+[merge-needs-no-part-line]
+expect = dotnet: CXEX.Tests.Unit.XPartsTests.Every_part_runs_every_other_test_and_says_which_part_it_ran
+group = d1
+edit = devkit/CXEX.Tools/XParts.cs
+<<<
+            if (p.Verdict.Outcome == BootOutcome.Pass && !Joined(p.Log).Contains(PartLine(p.K, n), StringComparison.Ordinal))
+===
+            if (p.Verdict.Outcome == BootOutcome.Pass && !Joined(p.Log).Contains("x tests: part ", StringComparison.Ordinal))
+>>>
+
+[merge-lets-a-part-skip-a-kernel-test]
+expect = dotnet: CXEX.Tests.Unit.XPartsTests.Every_part_runs_every_other_test_and_says_which_part_it_ran
+group = d2
+edit = devkit/CXEX.Tools/XParts.cs
+<<<
+            if (skipped > 0 && skipped < n)
+===
+            if (skipped > 1 && skipped < n)
+>>>
+
+[merge-hides-a-failed-part]
+expect = dotnet: CXEX.Tests.Unit.XPartsTests.A_part_that_failed_names_its_part_and_its_failure_reaches_the_report
+group = d3
+edit = devkit/CXEX.Tools/XParts.cs
+<<<
+                var r = ran.FirstOrDefault(k => each[k].Failed, ran[0]);
+===
+                var r = ran[^1];
+>>>
+
+[arm-writes-the-wrong-place]
+expect = dotnet: CXEX.Tests.Unit.XPartsTests.Arming_a_part_writes_a_sealed_record_at_its_place
+group = d3
+edit = devkit/CXEX.Disk/CrashLog.cs
+<<<
+        disk.Seek((area.Lba + XPartLba) * Sector, SeekOrigin.Begin);
+        disk.Write(Seal(KindXPart, text));
+===
+        disk.Seek(area.Lba * Sector, SeekOrigin.Begin);
+        disk.Write(Seal(KindXPart, text));
+>>>
+
+# ---- the record's format (judged by the host tests) ----
+
+[xpart-kind-unknown]
+expect = host: xcrl_xpart_has_its_own_cap
+edit = kernel/diag/crashrec.c
+<<<
+        && k != XCRL_KIND_XPART) return XCRL_BAD_KIND;
+===
+        && k != XCRL_KIND_XPART + 9) return XCRL_BAD_KIND;
+>>>
+
+[xpart-cap-wrong]
+expect = host: xcrl_xpart_has_its_own_cap
+edit = kernel/diag/crashrec.c
+<<<
+    if (kind == XCRL_KIND_XPART) return XCRL_XPART_MAX;
+===
+    if (kind == XCRL_KIND_XPART) return XCRL_XPART_MAX + 1;
+>>>

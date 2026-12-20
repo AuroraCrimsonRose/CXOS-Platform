@@ -257,6 +257,43 @@ missing, 2 when the tree or log cannot be read. In `cxk test all` it is
 the `headroom` step: SKIPPED with `--skip boot` unless the tree alone
 fails it.
 
+### 3.4.3 The x run in parts (limits3a)
+
+The x run outgrew one boot's deadline (~2142 s of 2400 s at limits2), so
+`verify-boot` splits it. With `--parts n` (default 2 on a plain x86-64
+boot; 1, and only 1, with `--usb`, `--foreign-disk`, `--stress` or
+`--arch x86_32`) it copies the image n times beside the log and writes into
+each copy's crash area the part it is to run (`XCRL_KIND_XPART` at
+`XCRL_XPART_LBA`, text `"<k> <n>"`, `CrashLog.ArmXPart`), boots all n at
+once, and judges each as a narrowed boot. The kernel takes and clears the
+record (`crashlog.c`, `xpart_take`), logs `x tests: part k of n`, and gives
+the x runner `"<k>" "<n>"` as its arguments (`ktest_loader.c`). Each test
+goes to the part whose tests' deadlines add up to least so far, the lowest
+on a tie: a test's deadline is a fair guess at its cost (Settings' tests
+300 s and more, most others 30 s), and plain round-robin put all seven
+slow Settings tests in one part (1654 s against 479 s). The runner deals
+them (`test.xfxn`, `test_in_part`) and runs its own; the kernel deals them
+again from the deadlines on the case lines (`xt_deal`) and fails a run
+that starts another part's test.
+Every part runs every kernel self-test, and the runner's own test, and
+each has the whole deadline.
+
+`XParts.Merge` judges the n boots as one: each passed and named its part;
+they named the same tests in the same order; each x test ran in exactly
+one part (with `--narrowed`, at most one) and every other test in all of
+them. Its `--json` is the parts' results together (an x test's from the
+part it ran in), its reason ends "the x tests in n parts", and a part
+that failed is named in it ("part 2 of 2: ..."), with any test its log shows
+run in two parts too (a double run is a likely reason a part stopped;
+the limits3a sabotage that gives no part first showed only a load failure
+in one part). Each part's log is kept
+(`<log>.part<k>.log` with `.log` dropped from `<log>` first), and the log
+path gets them joined under a line each, so the headroom report reads
+each limit's largest use: each part's run time against its own deadline.
+A boot with no record (the rig, `cxk run`, `verify-crashlog`) runs every
+x test. `cxk test all` and `cxk test sabotage` boot through `verify-boot`,
+so in parts too.
+
 ### 3.5 Flakes and replay
 
 - `cxk os verify --repeat 50` boots fifty times and reports the failure rate

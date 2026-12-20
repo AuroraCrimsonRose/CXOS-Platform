@@ -64,6 +64,13 @@ public static class CrashLog
     public const ushort KindProfile = 7;
     public const int ProfileLba = 520;
     public const int ProfileMax = 16 * 512;
+    /// <summary>The part of the x run a boot of a copy runs (limits3a; XCRL_KIND_XPART,
+    /// XCRL_XPART_LBA, XCRL_XPART_MAX, XCRL_XPART_PARTS): the text "<k> <n>", written by
+    /// <see cref="ArmXPart"/>, taken and cleared by the kernel.</summary>
+    public const ushort KindXPart = 8;
+    public const int XPartLba = 40;
+    public const int XPartMax = 16;
+    public const int XPartParts = 8;
     public const int Sector = 512;
     public const int TextMax = 32 * Sector;
     public const int Sectors = 1 + TextMax / Sector;
@@ -88,7 +95,7 @@ public static class CrashLog
     /// <summary>The 512-byte header for <paramref name="text"/>.</summary>
     public static byte[] Seal(ushort kind, ReadOnlySpan<byte> text)
     {
-        int max = kind switch { KindBootLog => BootLogMax, KindHwReport => HwReportMax, KindProfile => ProfileMax, _ => TextMax };
+        int max = kind switch { KindBootLog => BootLogMax, KindHwReport => HwReportMax, KindProfile => ProfileMax, KindXPart => XPartMax, _ => TextMax };
         if (text.Length > max) throw new ArgumentException($"a record of kind {kind} holds at most {max} bytes");
         var h = new byte[Sector];
         BitConverter.TryWriteBytes(h.AsSpan(0), Magic);
@@ -229,6 +236,28 @@ public static class CrashLog
         var area = FindArea(disk) ?? throw new InvalidOperationException("the disk has no CRASH partition");
         disk.Seek(area.Lba * Sector, SeekOrigin.Begin);
         disk.Write(Seal(KindRequest, ReadOnlySpan<byte>.Empty));
+        disk.Flush();
+    }
+
+    /// <summary>
+    /// Ask the next boot of this disk to run part <paramref name="k"/> of
+    /// <paramref name="n"/> of the x run (limits3a), from 1: the record at
+    /// <see cref="XPartLba"/>, which the kernel takes and clears. Only ever
+    /// on a copy of an image (CXEX.Tools XParts).
+    /// </summary>
+    public static void ArmXPart(Stream disk, int k, int n)
+    {
+        if (n < 1 || n > XPartParts || k < 1 || k > n)
+            throw new ArgumentOutOfRangeException(nameof(k), $"part {k} of {n}: parts run from 1 to n, n at most {XPartParts}");
+        var area = FindArea(disk) ?? throw new InvalidOperationException("the disk has no CRASH partition");
+        if (area.Sectors <= XPartLba + 1) throw new InvalidOperationException("the CRASH partition is too small for a part's record");
+        byte[] text = Encoding.ASCII.GetBytes($"{k} {n}");
+        var body = new byte[Sector];
+        text.CopyTo(body, 0);
+        disk.Seek((area.Lba + XPartLba + 1) * Sector, SeekOrigin.Begin);
+        disk.Write(body);
+        disk.Seek((area.Lba + XPartLba) * Sector, SeekOrigin.Begin);
+        disk.Write(Seal(KindXPart, text));
         disk.Flush();
     }
 }

@@ -75,6 +75,16 @@
 #define XCRL_PROFILE_LBA    520u
 #define XCRL_PROFILE_MAX    (16u * XCRL_SECTOR)            /* 8 KB */
 
+/* The part of the x run this boot runs (limits3a), between the crash record
+   and the seed: a header at XCRL_XPART_LBA and the text "<k> <n>", part k of
+   n from 1, in the sector after it. Written only by `cxk verify-boot`, into
+   the copy of the image it boots; read and cleared once by crashlog_boot. A
+   boot without one runs every x test (the rig, `cxk run`). */
+#define XCRL_KIND_XPART     8u
+#define XCRL_XPART_LBA      40u
+#define XCRL_XPART_MAX      16u
+#define XCRL_XPART_PARTS    8u   /* the most parts a run is split into */
+
 /* The most text a record of this kind may carry. */
 uint32_t xcrl_max_len(uint16_t kind);
 

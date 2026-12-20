@@ -233,7 +233,7 @@ public class HwDiffTests
     // ---- the report on disk (XCRL kind 6) ----
 
     /// <summary>A 4 MiB image whose XBPT table names a CRASH partition at sector 4096, as CrashLogTests builds one.</summary>
-    private static byte[] Image()
+    internal static byte[] Image()
     {
         var img = new byte[4 * 1024 * 1024];
         var t = img.AsSpan(512, 512);

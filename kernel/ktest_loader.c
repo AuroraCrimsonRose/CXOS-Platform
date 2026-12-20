@@ -49,6 +49,8 @@
 #include "drivers/input/keylayout.h"  /* keylayout_asked: the session asks at start (2.8c5d3b) */
 #include "drivers/char/wallclock.h"  /* wallclock_offsets_told: and tells the clock's offset (2.8c5e3a) */
 #include "drivers/input/mouse.h"
+#include "diag/crashrec.h"       /* XCRL_XPART_PARTS */
+#include "diag/crashlog.h"       /* crashlog_xpart: the x run's part (limits3a) */
 #include "fb.h"
 #include "console.h"
 #include "drivers/devtree.h"        /* the Bochs display's node (2.7a) */
@@ -1307,14 +1309,21 @@ done:
  * /Shared/Programs/xtest.xuex (roadmap 1.5d2): the X tests, each reported as
  * a self-test of its own. The runner (os/std/test.xfxn) writes tagged lines
  * to the pipe in its ARGS_STDOUT:
- *   @xtest case <i> <name>, for every test before any runs
+ *   @xtest case <i> <name> <ms>, for every test and its deadline, before any
+ *     runs
  *   @xtest start <i>, before test i runs
  *   @xtest result <i> pass|fail|hung <code>
- *   @xtest skip <i>, in place of start and result, in a narrowed boot
+ *   @xtest skip <i>, in place of start and result, in a narrowed boot, or
+ *     for a test of another part
  *   @xtest end <passed> <total>
  *   @xtest limit <name> <used> <size>, a fixed limit's use (limits2), at any
  *     time: passed on as an @ktest limit line, as are the run's own two
  *     (its tests against XT_MAX, its time against the deadline)
+ * A boot `cxk verify-boot` asked to run part k of n (limits3a,
+ * crashlog_xpart) gives the runner "<k>" "<n>" as its arguments. Each test
+ * goes to the part whose deadlines add up to least so far (xt_deal): the
+ * runner runs part k's and skips the rest, which the other parts' boots
+ * run. Starting one of those fails the run.
  * Each result is reported as it arrives, "x: <name>". A test that never got
  * one (the process crashed in it, or the run stopped at a hang before it)
  * is reported failed at the end, in its place, so a red boot has the same
@@ -1343,7 +1352,28 @@ struct xt_run {
     char     line[XT_LINE];
     uint32_t len;
     int      overlong;
+    uint32_t part_k, part_n;          /* this boot's part of the run (limits3a), or 0 0: all */
+    uint64_t dealt[XCRL_XPART_PARTS]; /* each part's deadlines so far, in ms */
 };
+
+static uint8_t xt_part[XT_MAX];       /* the part each test was dealt to, from 0 */
+
+/* Deal test i, whose deadline is ms, to a part: the one whose tests'
+   deadlines add up to least so far, the lowest on a tie. The runner deals
+   them the same way (test.xfxn, test_in_part); this is the kernel's own
+   reckoning, from the case lines, that it holds the runner to. */
+static void xt_deal(struct xt_run *r, uint32_t i, uint32_t ms) {
+    uint32_t p = 0;
+    for (uint32_t j = 1; j < r->part_n; j++)
+        if (r->dealt[j] < r->dealt[p]) p = j;
+    if (r->part_n) r->dealt[p] += ms;
+    xt_part[i] = (uint8_t)p;
+}
+
+/* Whether test i is in this boot's part. */
+static int xt_in_part(const struct xt_run *r, uint32_t i) {
+    return !r->part_n || xt_part[i] == r->part_k - 1;
+}
 
 static char xt_names[XT_MAX][3 + XT_NAME + 1];   /* "x: " + name + NUL */
 
@@ -1384,7 +1414,9 @@ static void xt_line(struct xt_run *r) {
         }
     int64_t i = n > 1 ? xt_num(f[1]) : -1;
 
-    if (xt_is(f[0], "case") && n == 3) {
+    if (xt_is(f[0], "case") && n == 4) {
+        int64_t ms = xt_num(f[3]);
+        if (ms <= 0) { xt_bad(r, "x tests: a case with no deadline"); return; }
         if (i != (int64_t)r->cases || r->cases == XT_MAX || r->next || r->started >= 0)
             { xt_bad(r, "x tests: a case out of order"); return; }
         char *d = xt_names[r->cases];
@@ -1410,10 +1442,14 @@ static void xt_line(struct xt_run *r) {
                 xt_bad(r, "x tests: two cases with one name");
                 return;
             }
+        xt_deal(r, r->cases, (uint32_t)ms);
         r->cases++;
     } else if (xt_is(f[0], "start") && n == 2) {
         if (i != (int64_t)r->next || i >= (int64_t)r->cases || r->started >= 0)
             { xt_bad(r, "x tests: a start out of order"); return; }
+        /* another part's: run here too, it would pass twice in the merge */
+        if (!xt_in_part(r, (uint32_t)i))
+            { xt_bad(r, "x tests: a start of a test outside this boot's part"); return; }
         r->started = (int32_t)i;
     } else if (xt_is(f[0], "result") && n == 4) {
         if (i < 0 || i != r->started) { xt_bad(r, "x tests: a result out of order"); return; }
@@ -1437,7 +1473,8 @@ static void xt_line(struct xt_run *r) {
            kernel did, and may leave out only what it lets go */
         if (i != (int64_t)r->next || i >= (int64_t)r->cases || r->started >= 0)
             { xt_bad(r, "x tests: a skip out of order"); return; }
-        if (ktest_wanted(xt_names[i]))
+        /* or another part's (limits3a): run in the boot whose part it is */
+        if (xt_in_part(r, (uint32_t)i) && ktest_wanted(xt_names[i]))
             { xt_bad(r, "x tests: a skip of a test ktest.only names"); return; }
         ktest_skip(xt_names[i]);
         r->next++;
@@ -1794,6 +1831,7 @@ int (*report)(const char *, int), int *total) {
 
     static struct xt_run r;
     r = (struct xt_run){ .report = report, .started = -1 };
+    (void)crashlog_xpart(&r.part_k, &r.part_n);
     paddr_t frame = pmm_alloc();
     if (!frame) { *total = 1; return report("x tests: the runner ran cleanly", 0); }
     if (paging_map_user(SHP_VA, frame, VM_WRITE) != 0) {
@@ -1808,8 +1846,17 @@ int (*report)(const char *, int), int *total) {
     char *path                  = (char *)(SHP_VA + 0x300);
     int32_t *out                = (int32_t *)(SHP_VA + 0x388);
     struct spawn_handle *sh     = (struct spawn_handle *)(SHP_VA + 0x390);
+    char *args                  = (char *)(SHP_VA + 0x700);
     char *buf                   = (char *)(SHP_VA + 0x800);
     static const char prog[] = "/Shared/Programs/xtest.xuex";
+    /* the part, as two arguments "<k>" "<n>" (test.xfxn's test_part_load);
+       none: every test. Each a digit: XCRL_XPART_PARTS is 8. */
+    uint32_t args_len = 0;
+    if (r.part_n) {
+        args[0] = (char)('0' + r.part_k); args[1] = 0;
+        args[2] = (char)('0' + r.part_n); args[3] = 0;
+        args_len = 4;
+    }
     struct htab *tab = thread_htab(thread_current_id());
     uint32_t caps = thread_current_caps();
     thread_set_caps(thread_current_id(), GRANT_SPAWN | GRANT_ENDPOINT | GRANT_DISK);
@@ -1830,7 +1877,8 @@ int (*report)(const char *, int), int *total) {
     a->image = 0; a->image_len = 0; a->name = user_addr(path);
     /* GRANT_SPAWN: the window tests start real clients; GRANT_DISK: the
        locale tests read /System/Locale, as the display server does (2.8a4) */
-    a->broker_endpoint = -1; a->caps = GRANT_SPAWN | GRANT_ENDPOINT | GRANT_DISK; a->args = 0; a->args_len = 0; a->job = 0;
+    a->broker_endpoint = -1; a->caps = GRANT_SPAWN | GRANT_ENDPOINT | GRANT_DISK; a->job = 0;
+    a->args = args_len ? user_addr(args) : 0; a->args_len = args_len;
     a->handles = user_addr(sh); a->handle_count = 1;
     ph = syscall_exec_path(user_addr(path), user_addr(a));
     if (ph <= 0) {
@@ -1898,7 +1946,7 @@ done:
     /* the tests with no result, in their places; in a narrowed boot, those
        it does not name are skipped, run or not */
     for (uint32_t i = r.next; i < r.cases; i++) {
-        if (!ktest_wanted(xt_names[i])) { ktest_skip(xt_names[i]); continue; }
+        if (!xt_in_part(&r, i) || !ktest_wanted(xt_names[i])) { ktest_skip(xt_names[i]); continue; }
         klog("KTEST", SEV_ERR, xt_names[i]);
         klog("KTEST", SEV_ERR, (int32_t)i == r.started ? "  no result: the run ended in it"
                                                        : "  not run: the run ended before it");

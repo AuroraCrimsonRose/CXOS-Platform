@@ -52,7 +52,7 @@ KH_TEST(xcrl_refuses_torn_and_foreign) {
     memcpy(bad, hdr, sizeof bad); bad[6] = XCRL_KIND_FAULT;      /* a user-fault record */
     KH_CHECK_EQ(xcrl_check_header(bad, &fkind, 0), XCRL_VALID);
     KH_CHECK_EQ(fkind, XCRL_KIND_FAULT);
-    memcpy(bad, hdr, sizeof bad); bad[6] = XCRL_KIND_PROFILE + 1;   /* unknown kind */
+    memcpy(bad, hdr, sizeof bad); bad[6] = XCRL_KIND_XPART + 1;     /* unknown kind */
     KH_CHECK_EQ(xcrl_check_header(bad, 0, 0), XCRL_BAD_KIND);
     memcpy(bad, hdr, sizeof bad); bad[10] = 0x01;                /* 64 KB + 46: too long */
     KH_CHECK_EQ(xcrl_check_header(bad, 0, 0), XCRL_BAD_LEN);
@@ -127,4 +127,23 @@ KH_TEST(xcrl_seed_is_exactly_its_length) {
     KH_CHECK_EQ(xcrl_check_header(bad, 0, 0), XCRL_BAD_LEN);
     memcpy(bad, hdr, sizeof bad); bad[8] = 0;
     KH_CHECK_EQ(xcrl_check_header(bad, 0, 0), XCRL_BAD_LEN);
+}
+
+KH_TEST(xcrl_xpart_has_its_own_cap) {
+    uint8_t hdr[XCRL_SECTOR]; uint32_t len = 0; uint16_t kind = 0;
+    xcrl_seal(hdr, XCRL_KIND_XPART, "1 2", 3);
+    KH_CHECK_EQ(xcrl_check_header(hdr, &kind, &len), XCRL_VALID);
+    KH_CHECK_EQ(kind, XCRL_KIND_XPART);
+    KH_CHECK_EQ(len, 3u);
+    KH_CHECK_EQ(xcrl_check_text(hdr, "1 2", 3), XCRL_VALID);
+    KH_CHECK_EQ(xcrl_max_len(XCRL_KIND_XPART), XCRL_XPART_MAX);
+
+    /* both sides of the cap, and its place between the record and the seed */
+    uint8_t bad[XCRL_SECTOR];
+    memcpy(bad, hdr, sizeof bad);
+    bad[8] = (uint8_t)XCRL_XPART_MAX;
+    KH_CHECK_EQ(xcrl_check_header(bad, 0, 0), XCRL_VALID);
+    bad[8] = (uint8_t)(XCRL_XPART_MAX + 1);
+    KH_CHECK_EQ(xcrl_check_header(bad, 0, 0), XCRL_BAD_LEN);
+    KH_CHECK(XCRL_XPART_LBA >= XCRL_SECTORS && XCRL_XPART_LBA + 2 <= XCRL_SEED_LBA);
 }

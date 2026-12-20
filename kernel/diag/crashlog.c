@@ -33,6 +33,7 @@ static uint64_t area_lba;
 static uint64_t area_sectors;
 
 static int      test_requested;
+static uint32_t xpart_k, xpart_n;    /* the x run's part asked for, or 0 0 */
 static int      saving;
 static int      recovered;           /* this boot copied a record to the file */
 static uint32_t recovered_len, recovered_crc;
@@ -161,6 +162,8 @@ static void recover(uint16_t kind, uint32_t len) {
         klog("CRASHLOG", SEV_WARN, "crash area not cleared; it will be recovered again");
 }
 
+static void xpart_take(void);
+
 void crashlog_boot(void) {
     find_area();
     if (!have_area) {
@@ -195,6 +198,53 @@ void crashlog_boot(void) {
     }
     klog_u32("CRASHLOG", SEV_OK, "crash area ready, sectors: ",
              (uint32_t)area_sectors, LOG_COLOR_VALUE, "");
+    xpart_take();
+}
+
+/* The x run's part (limits3a): taken once and cleared, so a boot of the same
+   disk after it runs every test again. "<k> <n>" with 1 <= k <= n <= 8; any
+   other text is refused out loud, and that boot runs every x test, which
+   `cxk verify-boot` sees: it requires each part's boot to name its part. */
+static uint8_t xp_hdr[XCRL_SECTOR], xp_text[XCRL_SECTOR];
+
+static void xpart_take(void) {
+    if (area_sectors <= XCRL_XPART_LBA + 1) return;
+    if (disk_read(area_disk, area_lba + XCRL_XPART_LBA, 1, xp_hdr) != DISK_OK) return;
+    uint16_t kind = 0;
+    uint32_t len = 0;
+    int st = xcrl_check_header(xp_hdr, &kind, &len);
+    if (st == XCRL_EMPTY) return;
+    uint32_t k = 0, n = 0;
+    int ok = st == XCRL_VALID && kind == XCRL_KIND_XPART && len >= 3
+             && disk_read(area_disk, area_lba + XCRL_XPART_LBA + 1, 1, xp_text) == DISK_OK
+             && xcrl_check_text(xp_hdr, (const char *)xp_text, len) == XCRL_VALID;
+    uint32_t i = 0;
+    for (; ok && i < len && xp_text[i] >= '0' && xp_text[i] <= '9' && k < 100; i++) k = k * 10 + (uint32_t)(xp_text[i] - '0');
+    ok = ok && i > 0 && i < len && xp_text[i++] == ' ';
+    uint32_t j = i;
+    for (; ok && i < len && xp_text[i] >= '0' && xp_text[i] <= '9' && n < 100; i++) n = n * 10 + (uint32_t)(xp_text[i] - '0');
+    ok = ok && i > j && i == len && k >= 1 && k <= n && n <= XCRL_XPART_PARTS;
+    for (uint32_t b = 0; b < XCRL_SECTOR; b++) xp_hdr[b] = 0;
+    if (disk_write(area_disk, area_lba + XCRL_XPART_LBA, 1, xp_hdr) != DISK_OK || disk_flush(area_disk) != DISK_OK)
+        klog("CRASHLOG", SEV_WARN, "x tests: the part asked for was not cleared");
+    if (!ok) {
+        klog("CRASHLOG", SEV_ERR, "x tests: a part asked for that it cannot read; running every x test");
+        return;
+    }
+    xpart_k = k;
+    xpart_n = n;
+    /* the line `cxk verify-boot` requires of each part's boot (XParts.cs) */
+    char line[] = "x tests: part ? of ?";
+    line[14] = (char)('0' + k);
+    line[19] = (char)('0' + n);
+    klog("CRASHLOG", SEV_OK, line);
+}
+
+int crashlog_xpart(uint32_t *k, uint32_t *n) {
+    if (!xpart_n) return 0;
+    *k = xpart_k;
+    *n = xpart_n;
+    return 1;
 }
 
 void crashlog_putc(char c) {

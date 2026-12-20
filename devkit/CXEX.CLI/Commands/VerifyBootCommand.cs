@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 // SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+using CXEX.Disk;
 using CXEX.Tools;
 using Spectre.Console;
 using Spectre.Console.Cli;
@@ -64,6 +65,10 @@ public class VerifyBootCommand : Command<VerifyBootCommand.Settings>
         [Description("Accept skipped self-tests (the image's /System/Config/ktest.only names some, kernel/ktest.h). Without it a skip fails the boot: a gate runs every test")]
         public bool Narrowed { get; set; }
 
+        [CommandOption("--parts")]
+        [Description("Split the x run over this many boots of copies of the image, booted at once and judged as one (limits3a): each runs every kernel self-test and its share of the x tests, dealt by their deadlines. Default: 2 on x86-64, 1 with --usb, --foreign-disk, --stress or --arch x86_32, which take only 1")]
+        public int? Parts { get; set; }
+
         [CommandOption("--json")]
         [Description("Print the verdict and every self-test's result (the kernel's @ktest lines) as one JSON object, and nothing else. Exit codes are unchanged")]
         public bool Json { get; set; }
@@ -115,6 +120,23 @@ public class VerifyBootCommand : Command<VerifyBootCommand.Settings>
         }
 
         string log = settings.LogPath is { Length: > 0 } l ? l : settings.ImagePath + ".serial.log";
+
+        // limits3a: the x run over n boots at once. Only plain x86-64 boots:
+        // the USB, foreign-disk and stress boots judge other things, once.
+        bool single = usb is not null || settings.ForeignDisk || settings.Stress || arch != QemuArch.X86_64;
+        int parts = settings.Parts ?? (single ? 1 : XParts.DefaultParts);
+        if (parts < 1 || parts > XParts.MaxParts)
+        {
+            Error(settings, $"--parts takes 1 to {XParts.MaxParts}, not {parts}");
+            return 1;
+        }
+        if (parts > 1 && single)
+        {
+            Error(settings, "--parts above 1 needs a plain x86-64 boot: not with --usb, --foreign-disk, --stress or --arch x86_32");
+            return 1;
+        }
+        if (parts > 1) return RunParts(settings, log, parts);
+
         string? foreign = settings.ForeignDisk ? settings.ImagePath + ".foreign.img" : null;
         byte[]? foreignHash = foreign is null ? null : CXEX.Tools.ForeignDisk.Create(foreign, File.ReadAllBytes(settings.ImagePath));
         long foreignSize = foreign is null ? 0 : new FileInfo(foreign).Length;
@@ -161,7 +183,79 @@ public class VerifyBootCommand : Command<VerifyBootCommand.Settings>
             Console.Out.WriteLine(SelfTestReport.Json(v, tests, settings.ImagePath, log, settings.Full, settings.Cpu, Headroom.FromSerial(text)));
             return (int)v.Outcome;
         }
+        return Report(v, log);
+    }
 
+    /// <summary>
+    /// The x run in <paramref name="n"/> parts (limits3a): n copies of the
+    /// image beside the log, each with its part asked for in its crash area
+    /// (<see cref="CrashLog.ArmXPart"/>), booted at once, each judged as a
+    /// narrowed boot, then all of them as one (<see cref="XParts.Merge"/>).
+    /// Each part's log is kept (<c>serial.part1.log</c>, ...), and the log
+    /// path gets them joined, for what reads one log. The copies are deleted:
+    /// each is the image and one sector.
+    /// </summary>
+    private static int RunParts(Settings settings, string log, int n)
+    {
+        string stem = log.EndsWith(".log", StringComparison.OrdinalIgnoreCase) ? log[..^4] : log;
+        var images = Enumerable.Range(1, n).Select(k => $"{stem}.part{k}.img").ToArray();
+        var logs = Enumerable.Range(1, n).Select(k => $"{stem}.part{k}.log").ToArray();
+        try
+        {
+            for (int k = 1; k <= n; k++)
+            {
+                File.Copy(settings.ImagePath, images[k - 1], overwrite: true);
+                using var fs = new FileStream(images[k - 1], FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+                CrashLog.ArmXPart(fs, k, n);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            Error(settings, $"could not make the parts' copies of the image: {Markup.Escape(e.Message)}");
+            foreach (string i in images) DeleteQuietly(i);
+            return 1;
+        }
+
+        Say(settings, $"[grey]booting[/] {Markup.Escape(settings.ImagePath)} [grey]in {n} parts at once (snapshot, serial -> {Markup.Escape(stem)}.part<k>.log)[/]");
+        Say(settings, $"[grey]{Markup.Escape(QemuTool.CommandLine(BootVerifier.ConfigFor(images[0], logs[0], settings.Cpu, smp: settings.Smp)))}[/]");
+        var verdicts = new BootVerdict[n];
+        var gate = new object();
+        try
+        {
+            Parallel.For(0, n, new ParallelOptions { MaxDegreeOfParallelism = n }, k =>
+            {
+                verdicts[k] = BootVerifier.Run(images[k], logs[k], TimeSpan.FromSeconds(settings.TimeoutSeconds),
+                    text => BootVerdict.Classify(text, settings.Full, results: true, narrowed: true),
+                    line => { lock (gate) Say(settings, $"[grey]part {k + 1}: {Markup.Escape(line)}[/]"); },
+                    settings.Cpu, snapshot: true, smp: settings.Smp);
+            });
+        }
+        catch (AggregateException ex) when (ex.InnerExceptions.All(e => e is System.ComponentModel.Win32Exception))
+        {
+            Error(settings, $"could not start {QemuTool.ExecutableFor(QemuArch.X86_64)}: {Markup.Escape(ex.InnerExceptions[0].Message)}");
+            return 1;
+        }
+        finally
+        {
+            foreach (string i in images) DeleteQuietly(i);
+        }
+
+        var texts = logs.Select(p => File.Exists(p) ? ReadShared(p) : "").ToArray();
+        var (v, tests) = XParts.Merge(Enumerable.Range(0, n).Select(k => new XParts.Part(k + 1, verdicts[k], texts[k])).ToList(),
+                                      settings.Narrowed, settings.Full);
+        string joined = XParts.JoinLogs(Enumerable.Range(0, n).Select(k => (k + 1, logs[k], texts[k])).ToList(), n);
+        File.WriteAllText(log, joined);
+
+        if (settings.Json)
+        {
+            Console.Out.WriteLine(SelfTestReport.Json(v, tests, settings.ImagePath, log, settings.Full, settings.Cpu, Headroom.FromSerial(joined)));
+            return (int)v.Outcome;
+        }
+        return Report(v, log);
+    }
+
+    private static int Report(BootVerdict v, string log)
+    {
         switch (v.Outcome)
         {
             case BootOutcome.Pass:
