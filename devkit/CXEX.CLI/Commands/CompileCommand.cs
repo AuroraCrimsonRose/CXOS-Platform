@@ -67,6 +67,10 @@ public class CompileCommand : Command<CompileCommand.Settings>
         [Description("no small-copy, narrow-operation or compare-and-branch improvements in the emitter (CX_X_CODEGEN.md §3.5-3.7, §2 rule 4)")]
         public bool NoPeephole { get; set; }
 
+        [CommandOption("--no-forward")]
+        [Description("no result passed on in rax to the instruction after: each put where it lives (CX_X_CODEGEN.md §3.9, §2 rule 4)")]
+        public bool NoForward { get; set; }
+
         [CommandOption("--object")]
         [Description("write a linkable object instead of a program: every function and global exported, no entry point, no link step. OUTPUT is the .o")]
         public bool Object { get; set; }
@@ -130,7 +134,7 @@ public class CompileCommand : Command<CompileCommand.Settings>
                 return 1;
             }
         }
-        string asm = diag.HasErrors ? "" : new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Allocate = !s.NoRegAlloc, Peephole = !s.NoPeephole }.Emit();
+        string asm = diag.HasErrors ? "" : new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Allocate = !s.NoRegAlloc, Peephole = !s.NoPeephole, Forward = !s.NoForward }.Emit();
 
         /* Codegen reports too, and its diagnostics were being thrown away: the
            only HasErrors check was above, before the emitter had run. Anything

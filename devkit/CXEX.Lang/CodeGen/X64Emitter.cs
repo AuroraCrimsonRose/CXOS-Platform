@@ -85,6 +85,15 @@ public sealed class X64Emitter
     public bool Peephole { get; init; } = true;
     private const int SmallCopy = 64;
 
+    /* Results passed on in rax (CX_X_CODEGEN.md §3.9), on by default; off
+       (`--no-forward`), every result is put where it lives as before: a
+       value of up to 64 bits that only the next instruction reads (or its
+       block's terminator, after the last), where that instruction fetches it
+       before anything writes rax, is left in rax by the instruction that
+       makes it and fetched from there (FindForward). It has no home and no
+       register. */
+    public bool Forward { get; init; } = true;
+
     private static readonly string[] ArgRegs = { "rdi", "rsi", "rdx", "rcx", "r8", "r9" };
     private static readonly string[] SyscallRegs = { "rdi", "rsi", "rdx", "r10", "r8" };
     /* What the allocator hands out: System V's callee-saved registers but
@@ -209,12 +218,14 @@ public sealed class X64Emitter
         var ends = LoopEnds(f);
         var depth = Depths(ends);
         FindFused(f);
+        FindForward(f);
+        _putId = -1;
         _clob = PositionClobbers(f);
         AllocateRegs(f, ends, depth);
         _slot = new int[f.Slots.Count];
         foreach (var s in f.Slots)
             if (_sreg[s.Id] < 0) _slot[s.Id] = Alloc(s.Size, Math.Max(s.Align, 1));
-        void Home(IrReg r) { if (!_home.ContainsKey(r.Id) && !_vreg.ContainsKey(r.Id) && !_fused.Contains(r.Id)) _home[r.Id] = r.Type == IrType.I128 ? Alloc(16, 16) : Alloc(8, 8); }
+        void Home(IrReg r) { if (!_home.ContainsKey(r.Id) && !_vreg.ContainsKey(r.Id) && !_fused.Contains(r.Id) && !_fwd.Contains(r.Id)) _home[r.Id] = r.Type == IrType.I128 ? Alloc(16, 16) : Alloc(8, 8); }
         foreach (var r in f.ParamRegs) Home(r);
         foreach (var b in f.Blocks)
             foreach (var i in b.Instrs)
@@ -361,6 +372,79 @@ public sealed class X64Emitter
                 && b.Instrs[^1] is IrCompare cmp && cmp.Dst.Id == c.Id && uses[c.Id] == 1)
                 _fused.Add(c.Id);
     }
+
+    private HashSet<int> _fwd = new();            // results left in rax for the next instruction (FindForward)
+
+    /* The results passed on in rax (§3.9): a register of up to 64 bits, not
+       a fused compare's, read once in the function, by the instruction after
+       the one that makes it (the terminator after the last), in an operand
+       that instruction fetches before it writes rax. Every instruction
+       with such a result puts it from rax last, so rax holds it until then.
+       Get fetches every operand into its own register and touches no other,
+       so what matters is the operand's place:
+         - fetched into rax first, or into another register with only Gets
+           and Consts into other registers before it: a unary's, a
+           convert's, a load's address, a store's value and address, a copy's
+           and a clear's pointers, any syscall argument, an atomic's address
+           and first value, a branch's condition, a switch's value, what a
+           return returns;
+         - the second operand of a binary, a compare or a pointer add, which
+           is then fetched before the first (Binary, Compare, PtrAdd);
+         - a call's first argument (later ones come after rax is used).
+       An atomic's second value is fetched after its first went into rax, so
+       it is not. */
+    private void FindForward(IrFunction f)
+    {
+        _fwd = new();
+        if (!Forward) return;
+        var uses = new Dictionary<int, int>();
+        void Use(IrValue? v) { if (v is IrReg r) uses[r.Id] = uses.GetValueOrDefault(r.Id) + 1; }
+        foreach (var b in f.Blocks)
+        {
+            foreach (var i in b.Instrs) foreach (var v in Operands(i)) Use(v);
+            foreach (var v in TermOperands(b.Term!)) Use(v);
+        }
+        foreach (var b in f.Blocks)
+            for (int k = 0; k < b.Instrs.Count; k++)
+            {
+                if (DstOf(b.Instrs[k]) is not IrReg d || d.Type == IrType.I128 || _fused.Contains(d.Id)) continue;
+                if (uses.GetValueOrDefault(d.Id) != 1) continue;
+                bool ok = k + 1 < b.Instrs.Count ? Takes(b.Instrs[k + 1], d) : TermTakes(b.Term!, d);
+                if (ok) _fwd.Add(d.Id);
+            }
+    }
+
+    private static bool Is(IrValue? v, IrReg d) => v is IrReg r && r.Id == d.Id;
+
+    private bool Passed(IrValue v) => v is IrReg r && _fwd.Contains(r.Id);
+
+    /* Does instruction i fetch d where a result passed on in rax can be
+       taken (FindForward)? d is read once, so only one operand can be it. */
+    private static bool Takes(IrInstr i, IrReg d) => i switch
+    {
+        IrBinary x => x.Dst.Type != IrType.I128 && (Is(x.A, d) || Is(x.B, d)),
+        IrUnary x => x.Dst.Type != IrType.I128 && Is(x.A, d),
+        IrCompare x => TypeOf(x.A) != IrType.I128 && (Is(x.A, d) || Is(x.B, d)),
+        IrConvert x => Is(x.A, d),
+        IrLoad x => Is(x.Addr, d),
+        IrStore x => Is(x.Value, d) || Is(x.Addr, d),
+        IrCopy x => Is(x.Dst, d) || Is(x.Src, d),
+        IrZero x => Is(x.Dst, d),
+        IrPtrAdd x => Is(x.Base, d) || Is(x.Offset, d),
+        IrCall x => x.Args.Count > 0 && Is(x.Args[0].Value, d),
+        IrSyscall x => x.Args.Any(a => Is(a, d)),
+        IrAtomic x => Is(x.Addr, d) || Is(x.A, d),
+        _ => false,
+    };
+
+    private static bool TermTakes(IrTerm t, IrReg d) => t switch
+    {
+        IrBranch x => Is(x.Cond, d),
+        IrSwitch x => Is(x.Value, d),
+        IrRet x => Is(x.Value, d),
+        IrRetAgg x => Is(x.Src, d),
+        _ => false,
+    };
     private int[] _save = null!;                  // per Callee register used: where the caller's value waits
     private int[] _clob = null!;                  // per position (AllocateRegs' numbering): Clobbers
 
@@ -513,7 +597,7 @@ public sealed class X64Emitter
         void Touch(IrValue? v, int pos)
         {
             int k;
-            if (v is IrReg r && r.Type != IrType.I128 && !_fused.Contains(r.Id))
+            if (v is IrReg r && r.Type != IrType.I128 && !_fused.Contains(r.Id) && !_fwd.Contains(r.Id))
             {
                 if (!vIndex.TryGetValue(r.Id, out k))
                 {
@@ -696,6 +780,9 @@ public sealed class X64Emitter
     {
         switch (v)
         {
+            case IrReg r when _fwd.Contains(r.Id): if (reg != "rax") T($"movq %rax, %{reg}"); break;
+            /* put from rax with nothing written since: there still (§3.9) */
+            case IrReg r when reg == "rax" && r.Id == _putId && _putAt == _o.Length: break;
             case IrReg r when _vreg.TryGetValue(r.Id, out int p): T($"movq %{Pool[p]}, %{reg}"); break;
             case IrReg r: T($"movq {H(r)}, %{reg}"); _reloads += _w; break;
             case IrConst c: Const((ulong)(c.Value & ulong.MaxValue), reg); break;
@@ -729,10 +816,16 @@ public sealed class X64Emitter
 
     private void Put(IrReg d, string reg)
     {
-        if (_vreg.TryGetValue(d.Id, out int p)) { T($"movq %{reg}, %{Pool[p]}"); return; }
-        T($"movq %{reg}, {H(d)}");
-        _spills += _w;
+        if (_fwd.Contains(d.Id))
+        {
+            if (reg != "rax") throw new InvalidOperationException($"{_f.Name}: %{d.Id} is passed on in rax but put from %{reg}");
+            return;
+        }
+        if (_vreg.TryGetValue(d.Id, out int p)) T($"movq %{reg}, %{Pool[p]}");
+        else { T($"movq %{reg}, {H(d)}"); _spills += _w; }
+        if (Forward && reg == "rax") { _putId = d.Id; _putAt = _o.Length; }
     }
+    private int _putId = -1, _putAt = -1;   // the last value put from rax, and where the text then ended (Get)
     private void PutHi(IrReg d, string reg) { T($"movq %{reg}, {H(d, 8)}"); _spills += _w; }
 
     /* A scratch register by width: R("rax", 1) is %al. */
@@ -787,13 +880,18 @@ public sealed class X64Emitter
 
             case IrLoad ld:
                 if (ld.Addr is IrSlotRef) _loads += _w;
-                Get(ld.Addr, "rcx");
+                /* the address where it is (§3.9): in rax, passed on, or its
+                   register of the pool; an i128's is needed again after */
+                string ad = "rcx";
+                if (ld.Dst.Type != IrType.I128 && Passed(ld.Addr)) ad = "rax";
+                else if (ld.Dst.Type != IrType.I128 && Base(ld.Addr) is string bp) ad = bp;
+                else Get(ld.Addr, "rcx");
                 switch (ld.Dst.Type)
                 {
-                    case IrType.Bool or IrType.I8: T("movzbl (%rcx), %eax"); break;
-                    case IrType.I16: T("movzwl (%rcx), %eax"); break;
-                    case IrType.I32: T("movl (%rcx), %eax"); break;
-                    default: T("movq (%rcx), %rax"); break;
+                    case IrType.Bool or IrType.I8: T($"movzbl (%{ad}), %eax"); break;
+                    case IrType.I16: T($"movzwl (%{ad}), %eax"); break;
+                    case IrType.I32: T($"movl (%{ad}), %eax"); break;
+                    default: T($"movq (%{ad}), %rax"); break;
                 }
                 Put(ld.Dst, "rax");
                 if (ld.Dst.Type == IrType.I128) { T("movq 8(%rcx), %rax"); PutHi(ld.Dst, "rax"); }
@@ -803,9 +901,18 @@ public sealed class X64Emitter
             {
                 if (st.Addr is IrSlotRef) _stores += _w;
                 var t = TypeOf(st.Value);
+                int n = Bytes(t);
+                if (t != IrType.I128 && Forward)
+                {
+                    /* the address and the value where they are (§3.9) */
+                    string sd = Passed(st.Addr) && Opnd(st.Value, n) != null ? "rax" : Base(st.Addr) ?? "rcx";
+                    if (sd == "rcx") Get(st.Addr, "rcx");
+                    string v = Opnd(st.Value, n) ?? Fetch2(st.Value, n);
+                    T($"mov{Suffix(n)} {v}, (%{sd})");
+                    break;
+                }
                 Get(st.Addr, "rcx");
                 Get(st.Value, "rax");
-                int n = Bytes(t);
                 T($"mov{Suffix(Math.Min(n, 8))} {R("rax", Math.Min(n, 8))}, (%rcx)");
                 if (t == IrType.I128) { GetHi(st.Value, "rax"); T("movq %rax, 8(%rcx)"); }
                 break;
@@ -836,11 +943,20 @@ public sealed class X64Emitter
                 break;
 
             case IrPtrAdd pa:
-                Get(pa.Base, "rax");
-                Get(pa.Offset, "rcx");
-                T("addq %rcx, %rax");
+            {
+                /* an offset passed on in rax stays there, the base added to
+                   it (§3.9) */
+                string o;
+                if (Passed(pa.Offset)) o = Opnd(pa.Base, 8) ?? Fetch(pa.Base, 8);
+                else
+                {
+                    Get(pa.Base, "rax");
+                    o = Opnd(pa.Offset, 8) ?? Fetch(pa.Offset, 8);
+                }
+                T($"addq {o}, %rax");
                 Put(pa.Dst, "rax");
                 break;
+            }
 
             case IrCall c: Call(c); break;
             case IrSyscall s: Syscall(s); break;
@@ -878,6 +994,15 @@ public sealed class X64Emitter
     {
         var t = b.Dst.Type;
         int n = Bytes(t);
+        if (Forward && b.Op is IrBinOp.Add or IrBinOp.Sub or IrBinOp.Mul or IrBinOp.And or IrBinOp.Or or IrBinOp.Xor)
+        {
+            Simple(b, n);
+            return;
+        }
+        /* a second operand passed on in rax is fetched before the first
+           overwrites it (§3.9) */
+        bool bFirst = Passed(b.B);
+        if (bFirst) Get(b.B, "rcx");
         Get(b.A, "rax");
         if (b.B is IrConst k && b.Op is IrBinOp.SDiv or IrBinOp.SRem or IrBinOp.UDiv or IrBinOp.URem
             && DivByConst(b.Op, n, k.Value))
@@ -885,7 +1010,7 @@ public sealed class X64Emitter
             Put(b.Dst, "rax");
             return;
         }
-        Get(b.B, "rcx");
+        if (!bFirst) Get(b.B, "rcx");
         /* The low bits of + - * & | ^ do not depend on the bits above, so a
            value of 32 bits or fewer is worked on at 32 (§3.6). */
         string w = Peephole && n <= 4 ? "l %ecx, %eax" : "q %rcx, %rax";
@@ -946,6 +1071,65 @@ public sealed class X64Emitter
         }
         Put(b.Dst, "rax");
     }
+
+    /* + - * & | ^ with Forward (§3.9): the second operand taken where it is,
+       a register of the pool or a constant that fits the instruction, else
+       fetched into rcx; and one passed on in rax stays there when the
+       operation commutes, the first operand then taken as the second would
+       be. */
+    private void Simple(IrBinary b, int n)
+    {
+        int wb = Peephole && n <= 4 ? 4 : 8;
+        string op = b.Op switch
+        {
+            IrBinOp.Add => "add", IrBinOp.Sub => "sub", IrBinOp.Mul => "imul",
+            IrBinOp.And => "and", IrBinOp.Or => "or", _ => "xor",
+        };
+        string? o;
+        if (Passed(b.B) && b.Op != IrBinOp.Sub) o = Opnd(b.A, wb) ?? Fetch(b.A, wb);
+        else
+        {
+            if (Passed(b.B)) Get(b.B, "rcx");
+            Get(b.A, "rax");
+            o = Passed(b.B) ? R("rcx", wb) : Opnd(b.B, wb) ?? Fetch(b.B, wb);
+        }
+        string acc = R("rax", wb);
+        if (op == "imul" && o[0] == '$') T($"imul{Suffix(wb)} {o}, {acc}, {acc}");
+        else T($"{op}{Suffix(wb)} {o}, {acc}");
+        Put(b.Dst, "rax");
+    }
+
+    /* A value as an instruction's source operand of `bytes` bytes, where it
+       already is (§3.9): its register of the pool, or a constant the
+       instruction takes as an immediate (64 bits: one that sign-extends from
+       32); else null. */
+    private string? Opnd(IrValue v, int bytes)
+    {
+        if (!Forward) return null;
+        if (v is IrReg r && !_fwd.Contains(r.Id) && _vreg.TryGetValue(r.Id, out int p)) return R(Pool[p], bytes);
+        if (v is IrConst c && c.Type != IrType.I128)
+        {
+            ulong x = (ulong)(c.Value & ulong.MaxValue);
+            switch (bytes)
+            {
+                case 1: return $"${(sbyte)(byte)x}";
+                case 2: return $"${(short)(ushort)x}";
+                case 4: return $"${(int)(uint)x}";
+                default: if ((long)x >= int.MinValue && (long)x <= int.MaxValue) return $"${(long)x}"; break;
+            }
+        }
+        return null;
+    }
+
+    /* v fetched into rcx, named at `bytes` bytes. */
+    private string Fetch(IrValue v, int bytes) { Get(v, "rcx"); return R("rcx", bytes); }
+    /* ... into rax. */
+    private string Fetch2(IrValue v, int bytes) { Get(v, "rax"); return R("rax", bytes); }
+
+    /* The register of the pool a pointer value lives in, to address through
+       where it is (§3.9); else null. */
+    private string? Base(IrValue v) =>
+        Forward && v is IrReg r && !_fwd.Contains(r.Id) && _vreg.TryGetValue(r.Id, out int p) ? Pool[p] : null;
 
     /* Division by a constant (CX_X_CODEGEN.md §5), the dividend in rax: a
        shift for a power of two, otherwise a multiply by a magic number m and
@@ -1227,9 +1411,11 @@ public sealed class X64Emitter
         if (t != IrType.I128)
         {
             int n = Bytes(t);
+            bool bFirst = Passed(c.B);
+            if (bFirst) Get(c.B, "rcx");
             Get(c.A, "rax");
-            Get(c.B, "rcx");
-            T($"cmp{Suffix(n)} {R("rcx", n)}, {R("rax", n)}");   // a - b
+            string o = bFirst ? R("rcx", n) : Opnd(c.B, n) ?? Fetch(c.B, n);
+            T($"cmp{Suffix(n)} {o}, {R("rax", n)}");   // a - b
             cc = Cc(c.Cc);
         }
         else if (c.Cc is IrCmp.Eq or IrCmp.Ne)

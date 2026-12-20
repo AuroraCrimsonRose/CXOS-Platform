@@ -1,6 +1,6 @@
 # X: the code generator
 
-**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2), division by a constant (§3.3), propagation with dead code (§3.4), small fixed copies (§3.5), narrow operations (§3.6), conditions from flags (§3.7) and caller-saved registers (§4.2) done.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
+**Status: the register report (§3.1) and linear-scan allocation over the callee-saved registers (§3.2), division by a constant (§3.3), propagation with dead code (§3.4), small fixed copies (§3.5), narrow operations (§3.6), conditions from flags (§3.7), caller-saved registers (§4.2) and results passed on in rax (§3.9) done.** Roadmap step 2.8a′4c (Aurora, 2026-11-26).
 This document is the design that step implements; decisions marked
 **Open** wait for Aurora.
 
@@ -185,6 +185,40 @@ As the roadmap lists them:
    pinned, on and off), a Differential fact with it off, and the fixed
    point.
 8. **CPU features beyond the FX-8350 baseline:** last, if at all.
+9. **Results passed on in rax, operands where they are** (roadmap limits3b,
+   2026-12-20; came after 8, from measuring a Settings start: CPU-bound
+   everywhere, ~45 instructions an 8-byte copy). Off with `--no-forward`
+   (`X64Emitter.Forward`, `x64e.forward`):
+   - a result of up to 64 bits, not a fused compare's, read once in the
+     function and by the very next instruction (the terminator after a
+     block's last), in an operand that instruction fetches before it writes
+     rax (`FindForward` / `Takes`, `x6_find_forward` / `x6_takes`), stays
+     in rax: no put, no home, no register, not an allocation candidate.
+     The second operand of `-`, a divide, a shift or a compare that is so
+     is fetched into rcx before the first overwrites rax; for `+ * & | ^`
+     it stays and the first is taken as the second would be;
+   - a value put from rax and read next from rax, with nothing emitted in
+     between, is not reloaded (`_putId`/`_putAt`, `put_id`/`put_at`);
+   - `+ - * & | ^`, `cmp`, `addq` of a pointer add and a store take their
+     source where it is: a pool register, or a constant as an immediate
+     (a 64-bit one only if it sign-extends from 32; `imul $k, r, r`). A
+     load or a store addresses through the pool register a pointer lives
+     in, or through rax when it is passed on.
+   The memcpy loop went from about 45 instructions an 8-byte word to 16.
+   `xtest` from 405,912 instructions to 282,363 (−30%). Over the 1,399
+   functions the register baseline still shared with the tree (its last
+   regeneration was 2.8a′4c), weighted home stores 41266 to 23370 and
+   reloads 103350 to 82687; 261 cost less, none more. In guest time the
+   x run (two parts) went from 1149 + 985 s to 552 + 520 s
+   (`kernel/CX_PERFORMANCE.md`). Held by
+   `X64RunTests` (`devkit/tests/x64/run/forward.xfxn`: each operation with
+   the passed-on value first and second, the imm32 edges, every store
+   width with an immediate, loads and stores through computed and pool
+   addresses, widen, compares, a switch, struct copies, a call's argument
+   and result, a pointer add's offset, atomics), an `X64BackEndTests` fact
+   (each form pinned, on and off, and fewer homes, spills and reloads in
+   the frame-only back end), a Differential fact with it off, and the
+   fixed point.
 
 ## 4. Register allocation
 

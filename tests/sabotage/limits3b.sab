@@ -1,0 +1,133 @@
+# limits3b: results passed on in rax, and operands taken where they are
+# (language/CX_X_CODEGEN.md §3.9), in both back ends: X64Emitter.cs
+# (FindForward, Get/Put, Simple, Opnd, Base) and os/xc/x64.xfxn
+# (x6_find_forward, x6_get/x6_put_reg, x6_simple, x6_inplace, x6_base).
+# A wrong forward is wrong code: the run programs
+# (devkit/tests/x64/run/forward.xfxn and the rest, built by the C# back
+# end) catch the oracle's, the Differential comparison the port's.
+# Differential tests need an ELF host: run this file in the CI container
+# (cxk built for linux-x64 there; HANDOFF.md has the docker line).
+# Format: docs/devkit/CX_CXK_PLAN.md, "cxk test sabotage".
+
+# ---- the oracle ----
+
+[cs-forwards-a-value-read-twice]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+expect = dotnet: CXEX.Tests.Differential.X64RunTests.Programs_that_must_run_all_return_zero_on_x86_64
+narrow = yes
+edit = devkit/CXEX.Lang/CodeGen/X64Emitter.cs
+<<<
+                if (uses.GetValueOrDefault(d.Id) != 1) continue;
+===
+                if (uses.GetValueOrDefault(d.Id) == 0) continue;
+>>>
+
+[cs-subtraction-commuted]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+expect = dotnet: CXEX.Tests.Differential.X64RunTests.Programs_that_must_run_all_return_zero_on_x86_64
+narrow = yes
+edit = devkit/CXEX.Lang/CodeGen/X64Emitter.cs
+<<<
+        if (Passed(b.B) && b.Op != IrBinOp.Sub) o = Opnd(b.A, wb) ?? Fetch(b.A, wb);
+===
+        if (Passed(b.B)) o = Opnd(b.A, wb) ?? Fetch(b.A, wb);
+>>>
+
+[cs-immediate-past-32-bits]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+expect = dotnet: CXEX.Tests.Differential.X64RunTests.Programs_that_must_run_all_return_zero_on_x86_64
+narrow = yes
+edit = devkit/CXEX.Lang/CodeGen/X64Emitter.cs
+<<<
+                default: if ((long)x >= int.MinValue && (long)x <= int.MaxValue) return $"${(long)x}"; break;
+===
+                default: if ((long)x >= int.MinValue && (long)x <= uint.MaxValue) return $"${(long)x}"; break;
+>>>
+
+[cs-stale-rax-trusted]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+expect = dotnet: CXEX.Tests.Differential.X64RunTests.Programs_that_must_run_all_return_zero_on_x86_64
+narrow = yes
+edit = devkit/CXEX.Lang/CodeGen/X64Emitter.cs
+<<<
+            case IrReg r when reg == "rax" && r.Id == _putId && _putAt == _o.Length: break;
+===
+            case IrReg r when reg == "rax" && r.Id == _putId && _putAt <= _o.Length: break;
+>>>
+
+[cs-divisor-not-saved-first]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+expect = dotnet: CXEX.Tests.Differential.X64RunTests.Programs_that_must_run_all_return_zero_on_x86_64
+narrow = yes
+edit = devkit/CXEX.Lang/CodeGen/X64Emitter.cs
+<<<
+        if (bFirst) Get(b.B, "rcx");
+        Get(b.A, "rax");
+===
+        Get(b.A, "rax");
+        if (bFirst) Get(b.B, "rcx");
+>>>
+
+# ---- the port ----
+
+[x-forwards-a-value-read-twice]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+narrow = yes
+edit = os/xc/x64.xfxn
+<<<
+                    if (e.fused.items[id] == 0 && e.uses.items[id] == 1) {
+===
+                    if (e.fused.items[id] == 0 && e.uses.items[id] != 0) {
+>>>
+
+[x-subtraction-commuted]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+narrow = yes
+edit = os/xc/x64.xfxn
+<<<
+    if (x6_passed(e, b.b) && op != IB_SUB) {
+===
+    if (x6_passed(e, b.b)) {
+>>>
+
+[x-immediate-past-32-bits]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+narrow = yes
+edit = os/xc/x64.xfxn
+<<<
+        return k <= 0x7FFFFFFF || k >= 0xFFFFFFFF80000000;
+===
+        return k <= 0xFFFFFFFF || k >= 0xFFFFFFFF80000000;
+>>>
+
+[x-stale-rax-trusted]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+narrow = yes
+edit = os/xc/x64.xfxn
+<<<
+    else if (x.kind == IV_REG && r == XR_AX && x.id == e.put_id && e.put_at == e.o.len) { }
+===
+    else if (x.kind == IV_REG && r == XR_AX && x.id == e.put_id && e.put_at <= e.o.len) { }
+>>>
+
+[x-compare-operand-not-saved-first]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+narrow = yes
+edit = os/xc/x64.xfxn
+<<<
+        if (bfirst) { x6_get(e, c.b, XR_CX); }
+        x6_get(e, c.a, XR_AX);
+===
+        x6_get(e, c.a, XR_AX);
+        if (bfirst) { x6_get(e, c.b, XR_CX); }
+>>>
+
+[x-pointer-offset-added-to-itself]
+expect = dotnet: CXEX.Tests.Differential.SemaAsmDiffTests.X86_64_back_end_in_X_agrees_with_the_C_sharp_back_end
+narrow = yes
+edit = os/xc/x64.xfxn
+<<<
+        if (x6_passed(e, i.b)) { o = i.a; } else { x6_get(e, i.a, XR_AX); }
+===
+        if (x6_passed(e, i.b)) { o = i.b; } else { x6_get(e, i.a, XR_AX); }
+>>>

@@ -41,6 +41,13 @@ public class SemaAsmDiffTests
     public void X86_64_back_end_in_X_agrees_without_the_peephole() =>
         ProgramDiffHarness.Compare("asmdump", "asm", "\n.text\n", "--no-peephole");
 
+    /* With results passed on in rax and operands in place off
+       (CX_X_CODEGEN.md §3.9, §2 rule 4), so a wrong result can be bisected
+       to them. */
+    [Fact]
+    public void X86_64_back_end_in_X_agrees_without_forwarding() =>
+        ProgramDiffHarness.Compare("asmdump", "asm", "\n.text\n", "--no-forward");
+
     /* With the propagation and dead-code pass off (CX_X_CODEGEN.md §2 rule
        4): what the back ends make of the lowering's IR as it stands, so a
        wrong result can be bisected to the pass. */

@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: MIT
+// SPDX-FileCopyrightText: 2026 Aurora Tejeda (trading as CATX Systems)
+// Results passed on in rax and operands taken where they are (roadmap
+// limits3b, language/CX_X_CODEGEN.md §3.9). Each check is a result read
+// once by the instruction after it, in every place that may take it from
+// rax, or an operand used in place: a register of the pool, or a constant
+// at the edges of what an instruction takes as an immediate. Values come
+// through parameters so the IR pass cannot fold them away; each check
+// returns its own code.
+
+enum shade { red, green, blue }
+struct pair { a: u32, b: u32 }
+struct big { w: [6]u64 }
+
+global g64: u64 = 0;
+global g32: u32 = 0;
+
+fn id32(x: u32) -> u32 { return x; }
+fn id64(x: u64) -> u64 { return x; }
+fn addr(p: *u64) -> usize { return p as usize; }
+
+// ---- a binary's operands: the second passed on, commuting or not
+fn bin(a: u32, b: u32, c: u64, d: u64) -> u32 {
+    if (a - (b * 3) != 10 - 6) { return 1; }               // sub: the product, the second operand
+    if ((b * 3) - a != 0xFFFFFFFC) { return 2; }           // sub: the product first, wrapping
+    if (a + (b * 3) != 16) { return 3; }                   // add: commutes, the product stays in rax
+    if (a * (b + 1) != 30) { return 4; }
+    if ((a & (b | 8)) != 10) { return 5; }                 // 10 & 10
+    if ((a ^ (b + 0)) != 8) { return 6; }
+    if (c - (d << 2) != 100 - 28) { return 7; }            // 64 bits
+    if ((c / (d - 5)) != 50) { return 8; }                 // a divide's divisor, passed on
+    if ((c % (d + 6)) != 9) { return 9; }                  // 100 % 13
+    if ((c >> (d - 5)) != 25) { return 10; }               // a shift's count, passed on
+    return 0;
+}
+
+// ---- immediates at the edges of 32 bits, signed, at every width
+fn imm(x: u64, y: i64, z: u32, w: u8, v: i8, s: u16) -> u32 {
+    if (x + 0x7FFFFFFF != 0x80000000) { return 1; }                 // the largest imm32
+    if (x + 0x80000000 != 0x80000001) { return 2; }                 // too large: through rcx
+    if (x + 0xFFFFFFFF != 0x100000000) { return 3; }                // nor this
+    if (x - 0xFFFFFFFF80000000 != 0x80000001) { return 4; }         // -2^31: an imm32
+    if (y + -1 != 0) { return 5; }
+    if (y * -2147483648 != -2147483648) { return 6; }
+    if ((x & 0xFFFFFFFF00000000) != 0) { return 7; }                // not an imm32
+    if ((x | 0xFFFFFFFF80000000) != 0xFFFFFFFF80000001) { return 8; }
+    if (z + 0xFFFFFFFF != 0) { return 9; }                          // 32 bits: any constant
+    if (z * 0x80000001 != 0x80000001) { return 10; }
+    if (w + 255 != 0) { return 11; }                                // 8 bits wrap
+    if (w == 255 || w != 1) { return 12; }                          // cmpb against 255
+    if (v == -128 || v != 1) { return 13; }
+    if (s == 0xFFFF || s != 1) { return 14; }                       // cmpw
+    if (x == 0x80000001 || y == -1 || z == 0xFFFFFFFF) { return 15; }
+    if (x > 0x7FFFFFFF || y < -2147483648) { return 16; }
+    return 0;
+}
+
+// ---- loads and stores: the address in rax, in a register, in rcx; the
+// value in place, a constant of every width
+fn mem(p: *u64, q: *u32, n: u32) -> u32 {
+    let k: u32 = 0;
+    let sum: u64 = 0;
+    while (k < n) {
+        p[k] = (k as u64) * 0x100000001;            // the product stored, the address computed
+        k = k + 1;
+    }
+    k = 0;
+    while (k < n) {
+        sum = sum + p[k];                           // the address passed on to the load
+        k = k + 1;
+    }
+    if (sum != 0x600000006) { return 1; }           // 0+1+2+3 each half
+    let b: *u8 = p as *u8;
+    let h: *u16 = p as *u16;
+    b[1] = 0xFF;                                    // movb $-1
+    h[1] = 0x8000;                                  // movw $-32768
+    q[0] = 0xFFFFFFFF;                              // movl $-1
+    p[1] = 0xFFFFFFFF80000000;                      // movq $-2147483648
+    p[2] = 0x80000000;                              // not an imm32: through rax
+    if (b[1] != 0xFF || h[1] != 0x8000) { return 2; }
+    if (q[0] != 0xFFFFFFFF) { return 3; }
+    if (p[1] != 0xFFFFFFFF80000000 || p[2] != 0x80000000) { return 4; }
+    q[1] = id32(7) + 1;                             // a call's result, then added, stored
+    if (q[1] != 8) { return 5; }
+    g64 = id64(0x123456789);                        // a global's address in rcx
+    g32 = 0xFFFFFFFF;
+    if (g64 != 0x123456789 || g32 + 1 != 0) { return 6; }
+    let r: *u64 = &p[3];
+    *r = *r + 5;                                    // through a register of the pool
+    if (p[3] != 0x300000008) { return 7; }
+    return 0;
+}
+
+// ---- the other places: a convert, a compare's second operand, a pointer
+// add's offset, a copy's pointers, a call's first argument, an atomic, a
+// branch's condition, a switch, a return
+fn widen(x: u8) -> u64 { return (x as u64) + 1; }
+fn cmp(a: u32, b: u32) -> u32 {
+    let r: u32 = 0;
+    if (a < b + 1) { r = r + 1; }                   // the compare's second operand passed on
+    if (b * 2 > a) { r = r + 2; }                   // its first
+    let c: bool = a == b;
+    if (!c) { r = r + 4; }                          // a branch on a value, not on flags
+    return r;
+}
+fn tint(s: *shade) -> u32 {
+    switch (*s) {                                   // the load passed on to the switch
+        case shade.red { return 1; }
+        case shade.green { return 2; }
+        case shade.blue { return 3; }
+    }
+    return 0;
+}
+fn copy(d: *big, s: *big, i: u32) -> void { d[i] = s[i + 1]; }
+fn first(a: u64, b: u64) -> u64 { return a - b; }
+fn ret(a: u32) -> u32 { return a * 7; }            // the product returned from rax
+fn pairs(p: *pair, i: u32) -> u32 { return p[i * 2].b + 1; }
+
+fn other(a: u32, b: u32, x: u8) -> u32 {
+    if (widen(x) != 0x100) { return 1; }
+    if (cmp(4, 3) != 2 + 4 || cmp(3, 3) != 1 + 2) { return 2; }
+    let s: shade = shade.blue;
+    if (tint(&s) != 3) { return 3; }
+    let bs: [3]big;
+    let k: u32 = 0;
+    while (k < 6) { bs[0].w[k] = 0; bs[1].w[k] = 0; bs[2].w[k] = (k as u64) + 40; k = k + 1; }
+    copy(&bs[0], &bs[0], b - 1);                    // copies bs[2] onto bs[1]
+    if (bs[1].w[0] != 40 || bs[1].w[5] != 45 || bs[0].w[0] != 0) { return 4; }
+    if (first((a as u64) * 3, 2) != 28) { return 5; }   // a call's first argument passed on
+    if (ret(a) != 70) { return 6; }
+    let ps: [4]pair;
+    k = 0;
+    while (k < 4) { ps[k].a = k; ps[k].b = k * 10; k = k + 1; }
+    if (pairs(&ps[0], b - 1) != 21) { return 7; }   // the offset passed on to the pointer add
+    g64 = 5;
+    if (__atomic_add(&g64, (a as u64) + 1) != 5 || g64 != 16) { return 8; }
+    if (__atomic_xchg(&g64, (a as u64) * 2) != 16 || g64 != 20) { return 9; }
+    return 0;
+}
+
+fn main() -> i32 {
+    let r: u32 = bin(10, 2, 100, 7);
+    if (r != 0) { return r as i32; }
+    r = imm(1, 1, 1, 1, 1, 1);
+    if (r != 0) { return 20 + (r as i32); }
+    let words: [8]u64;
+    r = mem(&words[0], (&words[6]) as *u32, 4);
+    if (r != 0) { return 40 + (r as i32); }
+    r = other(10, 2, 0xFF);
+    if (r != 0) { return 60 + (r as i32); }
+    return 0;
+}

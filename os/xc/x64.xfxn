@@ -92,6 +92,10 @@ struct x64e {
     // register number its uses and whether it is a compare left in the flags
     // (x6_find_fused); the condition the last such compare left
     peep: bool, uses: list, fused: list, flags: u32,
+    // results passed on in rax (X64Emitter.Forward): on; per register number
+    // whether it is one (x6_find_forward); the last value put from rax and
+    // the text's length then (x6_get)
+    forward: bool, fwd: list, put_id: u32, put_at: u32,
     // the allocator's working lists: per slot its width (0 not seen,
     // IR_NONE escapes) and candidate; per register number its candidate; per
     // candidate start, end, weight (u64s in a buf), slot or not, number,
@@ -122,6 +126,7 @@ fn x64_init(e: *x64e, l: *irlow, library: bool) -> void {
     e.alloc = true; e.vreg = list_new(); e.sreg = list_new(); e.used = 0; e.save = list_new();
     e.prop = true;
     e.peep = true; e.uses = list_new(); e.fused = list_new(); e.flags = 0;
+    e.forward = true; e.fwd = list_new(); e.put_id = IR_NONE; e.put_at = 0;
     e.swidth = list_new(); e.sidx = list_new(); e.vidx = list_new();
     e.cstart = list_new(); e.cend = list_new(); e.cwt = buf_new(); e.cslot = list_new(); e.cid = list_new(); e.cphys = list_new();
     e.bstart = list_new(); e.bend = list_new(); e.order = list_new(); e.active = list_new(); e.aw = 1;
@@ -200,7 +205,12 @@ fn x6_const(e: *x64e, k: u128, r: u32) -> void {
 // The low 64 bits of v into a register. Touches no other register.
 fn x6_get(e: *x64e, v: u32, r: u32) -> void {
     let x: *irval = x6_v(e, v);
-    if (x.kind == IV_REG && e.vreg.items[x.id] != IR_NONE) { xb(e); xs(e, "movq "); xs(e, x6_c8[e.vreg.items[x.id]]); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
+    if (x.kind == IV_REG && e.fwd.items[x.id] != 0) {
+        if (r != XR_AX) { xb(e); xs(e, "movq %rax, "); xs(e, x6_r8[r]); xe(e); }
+    }
+    // put from rax with nothing written since: there still
+    else if (x.kind == IV_REG && r == XR_AX && x.id == e.put_id && e.put_at == e.o.len) { }
+    else if (x.kind == IV_REG && e.vreg.items[x.id] != IR_NONE) { xb(e); xs(e, "movq "); xs(e, x6_c8[e.vreg.items[x.id]]); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
     else if (x.kind == IV_REG) { e.n_reload += e.w; xb(e); xs(e, "movq "); x6_h(e, v, 0); xs(e, ", "); xs(e, x6_r8[r]); xe(e); }
     else if (x.kind == IV_CONST) { x6_const(e, x.k & 0xFFFFFFFFFFFFFFFF, r); }
     else if (x.kind == IV_SYM) { xb(e); xs(e, "leaq "); xtext(e, x.id, x.len); xs(e, "(%rip), "); xs(e, x6_r8[r]); xe(e); }
@@ -224,8 +234,13 @@ fn x6_get_hi(e: *x64e, v: u32, r: u32) -> void {
 fn x6_put(e: *x64e, d: u32, r: u32) -> void { x6_put_reg(e, x6_v(e, d).id, r, 0); }
 fn x6_put_hi(e: *x64e, d: u32, r: u32) -> void { e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_h(e, d, 8); xe(e); }
 fn x6_put_reg(e: *x64e, reg: u32, r: u32, plus: u32) -> void {
-    if (plus == 0 && e.vreg.items[reg] != IR_NONE) { xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); xs(e, x6_c8[e.vreg.items[reg]]); xe(e); return; }
-    e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_hr(e, reg, plus); xe(e);
+    if (plus == 0 && e.fwd.items[reg] != 0) {
+        if (r != XR_AX) { err_str("xc: a result passed on in rax is put from another register\n"); sys_exit(70); }
+        return;
+    }
+    if (plus == 0 && e.vreg.items[reg] != IR_NONE) { xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); xs(e, x6_c8[e.vreg.items[reg]]); xe(e); }
+    else { e.n_spill += e.w; xb(e); xs(e, "movq "); xs(e, x6_r8[r]); xs(e, ", "); x6_hr(e, reg, plus); xe(e); }
+    if (e.forward && r == XR_AX && plus == 0) { e.put_id = reg; e.put_at = e.o.len; }
 }
 
 // ---- the frame ----
@@ -265,7 +280,7 @@ fn x6_assign(e: *x64e, sret: bool) -> void {
 fn x6_alloc(size: *u32, n: u32, align: u32) -> u32 { size[0] = x6_round(size[0] + n, align); return size[0]; }
 
 fn x6_home(e: *x64e, size: *u32, reg: u32, ty: u32) -> void {
-    if (e.home.items[reg] != 0 || e.vreg.items[reg] != IR_NONE || e.fused.items[reg] != 0) { return; }
+    if (e.home.items[reg] != 0 || e.vreg.items[reg] != IR_NONE || e.fused.items[reg] != 0 || e.fwd.items[reg] != 0) { return; }
     if (ty == IR_I128) { e.home.items[reg] = x6_alloc(size, 16, 16); } else { e.home.items[reg] = x6_alloc(size, 8, 8); }
 }
 
@@ -278,6 +293,8 @@ fn x6_fn(e: *x64e) -> void {
 
     let maxd: u32 = x6_depths(e);
     x6_find_fused(e);
+    x6_find_forward(e);
+    e.put_id = IR_NONE;
     x6_alloc_regs(e);
     e.slot.len = 0;
     let i: u32 = 0;
@@ -530,7 +547,7 @@ fn x6_hit(e: *x64e, k: u32, pos: u32) -> void {
 }
 
 fn x6_touch_reg(e: *x64e, reg: u32, ty: u32, pos: u32) -> void {
-    if (ty == IR_I128 || e.fused.items[reg] != 0) { return; }
+    if (ty == IR_I128 || e.fused.items[reg] != 0 || e.fwd.items[reg] != 0) { return; }
     let k: u32 = e.vidx.items[reg];
     if (k == IR_NONE) { k = x6_cand(e, false, reg, pos); e.vidx.items[reg] = k; }
     x6_hit(e, k, pos);
@@ -608,6 +625,130 @@ fn x6_find_fused(e: *x64e) -> void {
         }
         r += 1;
     }
+}
+
+/* The results passed on in rax (X64Emitter.FindForward): a register of up
+   to 64 bits, not a fused compare's, read once in the function, by the
+   instruction after the one that makes it (the terminator after the last),
+   in an operand that instruction fetches before it writes rax. Into e.fwd. */
+fn x6_find_forward(e: *x64e) -> void {
+    let f: *irfn = &e.l.f;
+    e.fwd.len = 0;
+    let i: u32 = 0;
+    while (i < f.nregs) { list_push(&e.fwd, 0); i += 1; }
+    if (!e.forward) { return; }
+    e.uses.len = 0;
+    i = 0;
+    while (i < f.nregs) { list_push(&e.uses, 0); i += 1; }
+    let r: u32 = 0;
+    while (r < ir_nblks(f)) {
+        let b: *irblk = ir_blk(f, r);
+        if (b.id != IR_NONE) {
+            let j: u32 = b.first;
+            while (j < ir_blk_end(f, r)) { x6_opnds(e, ir_ins(f, j), X6_COUNT, 0); j += 1; }
+            x6_topnd(e, b, X6_COUNT, 0);
+        }
+        r += 1;
+    }
+    r = 0;
+    while (r < ir_nblks(f)) {
+        let b: *irblk = ir_blk(f, r);
+        let end: u32 = ir_blk_end(f, r);
+        if (b.id != IR_NONE) {
+            let j: u32 = b.first;
+            while (j < end) {
+                let dst: u32 = ir_ins(f, j).dst;
+                if (dst != IR_NONE && x6_ty(e, dst) != IR_I128) {
+                    let id: u32 = x6_v(e, dst).id;
+                    if (e.fused.items[id] == 0 && e.uses.items[id] == 1) {
+                        let ok: bool = false;
+                        if (j + 1 < end) { ok = x6_takes(e, ir_ins(f, j + 1), id); } else { ok = x6_term_takes(e, b, id); }
+                        if (ok) { e.fwd.items[id] = 1; }
+                    }
+                }
+                j += 1;
+            }
+        }
+        r += 1;
+    }
+}
+
+fn x6_is(e: *x64e, v: u32, id: u32) -> bool {
+    return v != IR_NONE && x6_v(e, v).kind == IV_REG && x6_v(e, v).id == id;
+}
+
+// Does instruction i fetch register id where a result passed on in rax can
+// be taken (X64Emitter.Takes)?
+fn x6_takes(e: *x64e, i: *irins, id: u32) -> bool {
+    let f: *irfn = &e.l.f;
+    let op: u32 = i.op;
+    if (op == IO_BIN) { return x6_ty(e, i.dst) != IR_I128 && (x6_is(e, i.a, id) || x6_is(e, i.b, id)); }
+    if (op == IO_UN) { return x6_ty(e, i.dst) != IR_I128 && x6_is(e, i.a, id); }
+    if (op == IO_CMP) { return x6_ty(e, i.a) != IR_I128 && (x6_is(e, i.a, id) || x6_is(e, i.b, id)); }
+    if (op == IO_CONV || op == IO_LOAD || op == IO_ZERO) { return x6_is(e, i.a, id); }
+    if (op == IO_STORE || op == IO_COPY || op == IO_PTRADD || op == IO_ATOMIC) { return x6_is(e, i.a, id) || x6_is(e, i.b, id); }
+    if (op == IO_CALL) { return i.nargs > 0 && x6_is(e, f.args.items[i.args], id); }
+    if (op == IO_SYSCALL) {
+        let k: u32 = 0;
+        while (k < i.nargs) {
+            if (x6_is(e, f.args.items[i.args + k * 2], id)) { return true; }
+            k += 1;
+        }
+    }
+    return false;
+}
+
+fn x6_term_takes(e: *x64e, b: *irblk, id: u32) -> bool {
+    let t: u32 = b.term;
+    return (t == IT_BRIF || t == IT_SWITCH || t == IT_RET || t == IT_RETAGG) && x6_is(e, b.ta, id);
+}
+
+// A value passed on in rax (X64Emitter.Passed).
+fn x6_passed(e: *x64e, v: u32) -> bool { return x6_v(e, v).kind == IV_REG && e.fwd.items[x6_v(e, v).id] != 0; }
+
+/* Can v be an instruction's source operand of `bytes` bytes where it is
+   (X64Emitter.Opnd): its register of the pool, or a constant the
+   instruction takes as an immediate (64 bits: one that sign-extends from
+   32)? x6_inplace_put writes it. */
+fn x6_inplace(e: *x64e, v: u32, bytes: u32) -> bool {
+    if (!e.forward) { return false; }
+    let x: *irval = x6_v(e, v);
+    if (x.kind == IV_REG) { return e.fwd.items[x.id] == 0 && e.vreg.items[x.id] != IR_NONE; }
+    if (x.kind == IV_CONST && x.ty != IR_I128) {
+        if (bytes < 8) { return true; }
+        let k: u128 = x.k & 0xFFFFFFFFFFFFFFFF;
+        return k <= 0x7FFFFFFF || k >= 0xFFFFFFFF80000000;
+    }
+    return false;
+}
+
+fn x6_inplace_put(e: *x64e, v: u32, bytes: u32) -> void {
+    let x: *irval = x6_v(e, v);
+    if (x.kind == IV_REG) {
+        let p: u32 = e.vreg.items[x.id];
+        if (bytes == 1) { xs(e, x6_c1[p]); } else if (bytes == 2) { xs(e, x6_c2[p]); }
+        else if (bytes == 4) { xs(e, x6_c4[p]); } else { xs(e, x6_c8[p]); }
+        return;
+    }
+    // the constant, signed at the width: C#'s (sbyte), (short), (int), (long)
+    let m: u128 = 0xFFFFFFFFFFFFFFFF;
+    if (bytes == 1) { m = 0xFF; } else if (bytes == 2) { m = 0xFFFF; } else if (bytes == 4) { m = 0xFFFFFFFF; }
+    let k: u128 = x.k & m;
+    xs(e, "$");
+    if (k > (m >> 1)) { xs(e, "-"); ir_put_u128(e.o, m - k + 1); } else { ir_put_u128(e.o, k); }
+}
+
+// v fetched into register r and named at `bytes` bytes, or taken where it is.
+fn x6_src(e: *x64e, v: u32, bytes: u32, r: u32) -> void {
+    if (x6_inplace(e, v, bytes)) { x6_inplace_put(e, v, bytes); } else { xs(e, x6_reg(r, bytes)); }
+}
+
+// The register of the pool a pointer value lives in, to address through
+// where it is (X64Emitter.Base), or IR_NONE.
+fn x6_base(e: *x64e, v: u32) -> u32 {
+    let x: *irval = x6_v(e, v);
+    if (e.forward && x.kind == IV_REG && e.fwd.items[x.id] == 0 && e.vreg.items[x.id] != IR_NONE) { return e.vreg.items[x.id]; }
+    return IR_NONE;
 }
 
 /* The caller-saved registers of the pool (bits from X6_NCALLEE) an
@@ -848,20 +989,37 @@ fn x6_ins(e: *x64e, i: *irins) -> void {
         xb(e); xs(e, "movq %rax, "); xs(e, x6_c8[e.sreg.items[x6_v(e, i.b).id]]); xe(e);
     } else if (op == IO_LOAD) {
         if (x6_v(e, i.a).kind == IV_SLOT) { e.n_load += e.w; }
-        x6_get(e, i.a, XR_CX);
         let t: u32 = x6_ty(e, i.dst);
-        if (t == IR_BOOL || t == IR_I8) { xt(e, "movzbl (%rcx), %eax"); }
-        else if (t == IR_I16) { xt(e, "movzwl (%rcx), %eax"); }
-        else if (t == IR_I32) { xt(e, "movl (%rcx), %eax"); }
-        else { xt(e, "movq (%rcx), %rax"); }
+        // the address where it is: in rax, passed on, or its register of the
+        // pool; an i128's is needed again after
+        let ad: *u8 = "%rcx";
+        if (t != IR_I128 && x6_passed(e, i.a)) { ad = "%rax"; }
+        else if (t != IR_I128 && x6_base(e, i.a) != IR_NONE) { ad = x6_c8[x6_base(e, i.a)]; }
+        else { x6_get(e, i.a, XR_CX); }
+        xb(e);
+        if (t == IR_BOOL || t == IR_I8) { xs(e, "movzbl ("); xs(e, ad); xs(e, "), %eax"); }
+        else if (t == IR_I16) { xs(e, "movzwl ("); xs(e, ad); xs(e, "), %eax"); }
+        else if (t == IR_I32) { xs(e, "movl ("); xs(e, ad); xs(e, "), %eax"); }
+        else { xs(e, "movq ("); xs(e, ad); xs(e, "), %rax"); }
+        xe(e);
         x6_put(e, i.dst, XR_AX);
         if (t == IR_I128) { xt(e, "movq 8(%rcx), %rax"); x6_put_hi(e, i.dst, XR_AX); }
     } else if (op == IO_STORE) {
         if (x6_v(e, i.b).kind == IV_SLOT) { e.n_store += e.w; }
         let t: u32 = x6_ty(e, i.a);
+        let n: u32 = x6_bytes(t);
+        if (t != IR_I128 && e.forward) {
+            // the address and the value where they are
+            let sd: *u8 = "%rcx";
+            if (x6_passed(e, i.b) && x6_inplace(e, i.a, n)) { sd = "%rax"; }
+            else if (x6_base(e, i.b) != IR_NONE) { sd = x6_c8[x6_base(e, i.b)]; }
+            else { x6_get(e, i.b, XR_CX); }
+            if (!x6_inplace(e, i.a, n)) { x6_get(e, i.a, XR_AX); }
+            xb(e); xs(e, "mov"); xs(e, x6_suffix(n)); xs(e, " "); x6_src(e, i.a, n, XR_AX); xs(e, ", ("); xs(e, sd); xs(e, ")"); xe(e);
+            return;
+        }
         x6_get(e, i.b, XR_CX);
         x6_get(e, i.a, XR_AX);
-        let n: u32 = x6_bytes(t);
         if (n > 8) { n = 8; }
         xb(e); xs(e, "mov"); xs(e, x6_suffix(n)); xs(e, " "); xs(e, x6_reg(XR_AX, n)); xs(e, ", (%rcx)"); xe(e);
         if (t == IR_I128) { x6_get_hi(e, i.a, XR_AX); xt(e, "movq %rax, 8(%rcx)"); }
@@ -885,9 +1043,11 @@ fn x6_ins(e: *x64e, i: *irins) -> void {
         xt(e, "xorl %eax, %eax");
         xt(e, "rep stosb");
     } else if (op == IO_PTRADD) {
-        x6_get(e, i.a, XR_AX);
-        x6_get(e, i.b, XR_CX);
-        xt(e, "addq %rcx, %rax");
+        // an offset passed on in rax stays there, the base added to it
+        let o: u32 = i.b;
+        if (x6_passed(e, i.b)) { o = i.a; } else { x6_get(e, i.a, XR_AX); }
+        if (!x6_inplace(e, o, 8)) { x6_get(e, o, XR_CX); }
+        xb(e); xs(e, "addq "); x6_src(e, o, 8, XR_CX); xs(e, ", %rax"); xe(e);
         x6_put(e, i.dst, XR_AX);
     } else if (op == IO_CALL) { x6_call(e, i); }
     else if (op == IO_SYSCALL) { x6_syscall(e, i); }
@@ -1112,13 +1272,20 @@ fn x6_chunk(left: u32) -> u32 {
 fn x6_binary(e: *x64e, b: *irins) -> void {
     let n: u32 = x6_bytes(x6_ty(e, b.dst));
     let op: u32 = b.sub;
+    if (e.forward && (op == IB_ADD || op == IB_SUB || op == IB_MUL || op == IB_AND || op == IB_OR || op == IB_XOR)) {
+        x6_simple(e, b, n);
+        return;
+    }
+    // a second operand passed on in rax is fetched before the first overwrites it
+    let bfirst: bool = x6_passed(e, b.b);
+    if (bfirst) { x6_get(e, b.b, XR_CX); }
     x6_get(e, b.a, XR_AX);
     let bv: *irval = x6_v(e, b.b);
     if (bv.kind == IV_CONST && (op == IB_SDIV || op == IB_SREM || op == IB_UDIV || op == IB_UREM) && x6_div_const(e, op, n, bv.k)) {
         x6_put(e, b.dst, XR_AX);
         return;
     }
-    x6_get(e, b.b, XR_CX);
+    if (!bfirst) { x6_get(e, b.b, XR_CX); }
     // a value of 32 bits or fewer is worked on at 32 (X64Emitter.Binary)
     let w: *u8 = "q %rcx, %rax";
     if (e.peep && n <= 4) { w = "l %ecx, %eax"; }
@@ -1158,6 +1325,35 @@ fn x6_binary(e: *x64e, b: *irins) -> void {
             xb(e); xs(e, name); xs(e, "l %cl, %eax"); xe(e);
         }
     }
+    x6_put(e, b.dst, XR_AX);
+}
+
+/* + - * & | ^ with forwarding (X64Emitter.Simple): the second operand where
+   it is, else in rcx; one passed on in rax stays there when the operation
+   commutes, the first then taken as the second would be. */
+fn x6_simple(e: *x64e, b: *irins, n: u32) -> void {
+    let op: u32 = b.sub;
+    let wb: u32 = 8;
+    if (e.peep && n <= 4) { wb = 4; }
+    let name: *u8 = "xor";
+    if (op == IB_ADD) { name = "add"; } else if (op == IB_SUB) { name = "sub"; } else if (op == IB_MUL) { name = "imul"; }
+    else if (op == IB_AND) { name = "and"; } else if (op == IB_OR) { name = "or"; }
+    let o: u32 = b.b;            // the operand taken as the source
+    let viarcx: bool = false;    // ... from rcx, whatever it is
+    if (x6_passed(e, b.b) && op != IB_SUB) {
+        o = b.a;
+        if (!x6_inplace(e, o, wb)) { x6_get(e, o, XR_CX); }
+    } else {
+        if (x6_passed(e, b.b)) { x6_get(e, b.b, XR_CX); viarcx = true; }
+        x6_get(e, b.a, XR_AX);
+        if (!viarcx && !x6_inplace(e, o, wb)) { x6_get(e, o, XR_CX); }
+    }
+    let imm: bool = !viarcx && x6_inplace(e, o, wb) && x6_v(e, o).kind == IV_CONST;
+    xb(e); xs(e, name); xs(e, x6_suffix(wb)); xs(e, " ");
+    if (viarcx) { xs(e, x6_reg(XR_CX, wb)); } else { x6_src(e, o, wb, XR_CX); }
+    xs(e, ", "); xs(e, x6_reg(XR_AX, wb));
+    if (op == IB_MUL && imm) { xs(e, ", "); xs(e, x6_reg(XR_AX, wb)); }
+    xe(e);
     x6_put(e, b.dst, XR_AX);
 }
 
@@ -1233,9 +1429,13 @@ fn x6_compare(e: *x64e, c: *irins) -> void {
     let cc: u32 = c.sub;
     if (t != IR_I128) {
         let n: u32 = x6_bytes(t);
+        let bfirst: bool = x6_passed(e, c.b);
+        if (bfirst) { x6_get(e, c.b, XR_CX); }
         x6_get(e, c.a, XR_AX);
-        x6_get(e, c.b, XR_CX);
-        xb(e); xs(e, "cmp"); xs(e, x6_suffix(n)); xs(e, " "); xs(e, x6_reg(XR_CX, n)); xs(e, ", "); xs(e, x6_reg(XR_AX, n)); xe(e);
+        if (!bfirst && !x6_inplace(e, c.b, n)) { x6_get(e, c.b, XR_CX); }
+        xb(e); xs(e, "cmp"); xs(e, x6_suffix(n)); xs(e, " ");
+        if (bfirst) { xs(e, x6_reg(XR_CX, n)); } else { x6_src(e, c.b, n, XR_CX); }
+        xs(e, ", "); xs(e, x6_reg(XR_AX, n)); xe(e);
     } else if (cc == IC_EQ || cc == IC_NE) {
         x6_get(e, c.a, XR_AX); x6_get_hi(e, c.a, XR_DX);
         x6_get(e, c.b, XR_CX); x6_get_hi(e, c.b, XR_SI);

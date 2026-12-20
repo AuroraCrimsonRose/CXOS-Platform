@@ -171,8 +171,8 @@ public class X64BackEndTests
            so each count is what the frame-only back end makes. */
         var (_, ir) = Lower(Looped, XTarget.X86_64);
         var regs = new System.Text.StringBuilder();
-        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs, Allocate = false, Peephole = false }.Emit();
-        string plain = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Allocate = false, Peephole = false }.Emit();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs, Allocate = false, Peephole = false, Forward = false }.Emit();
+        string plain = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Allocate = false, Peephole = false, Forward = false }.Emit();
         Assert.Equal(plain, asm);   // the report changes nothing emitted
         var lines = regs.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("fn straight vregs 3 regs 0 spills 3 reloads 3 loads 1 stores 1 depth 0", lines[0]);
@@ -200,7 +200,7 @@ public class X64BackEndTests
     {
         var (_, ir) = Lower(Looped, XTarget.X86_64);
         var regs = new System.Text.StringBuilder();
-        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs, Forward = false }.Emit();
         var lines = regs.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal("fn straight vregs 0 regs 3 spills 0 reloads 0 loads 0 stores 0 depth 0", lines[0]);
         Assert.Equal("fn one vregs 0 regs 7 spills 0 reloads 0 loads 0 stores 0 depth 1", lines[1]);
@@ -283,7 +283,7 @@ public class X64BackEndTests
             "fn _start() -> void { let x: u32 = mine(); }\n";
         var (_, ir) = Lower(src, XTarget.X86_64);
         var regs = new System.Text.StringBuilder();
-        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs, Forward = false }.Emit();
         string mine = regs.ToString().Split('\n').Single(l => l.StartsWith("fn mine ", StringComparison.Ordinal));
         Assert.Equal("fn mine vregs 0 regs 5 spills 0 reloads 0 loads 1 stores 1 depth 0", mine);   // y's; z is in a register
         int text = asm.IndexOf("mine:", StringComparison.Ordinal);
@@ -343,8 +343,8 @@ public class X64BackEndTests
             "fn _start() -> void { }\n";
         var (_, ir) = Lower(src, XTarget.X86_64);
         var regs = new System.Text.StringBuilder();
-        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs }.Emit();
-        string old = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Peephole = false }.Emit();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Regs = regs, Forward = false }.Emit();
+        string old = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Peephole = false, Forward = false }.Emit();
         static string Body(string a, string f) { int at = a.IndexOf(f + ":\n", StringComparison.Ordinal); return a[at..a.IndexOf(".text", at, StringComparison.Ordinal)]; }
 
         Assert.DoesNotContain("rep movsb", Body(asm, "c64"));
@@ -361,6 +361,63 @@ public class X64BackEndTests
         Assert.Contains("addq %rcx, %rax", Body(old, "add32"));
         Assert.Contains("    setl %al\n", Body(old, "lt"));
         Assert.Contains("    testb %al, %al\n    jne .Llt.b", Body(old, "lt"));
+    }
+
+    /* Results passed on in rax and operands in place (roadmap limits3b,
+       CX_X_CODEGEN.md §3.9), pinned; x64/run/forward.xfxn runs them. A
+       result read once by the next instruction is left in rax: no put, no
+       reload, no home; the second operand of a subtraction that is so is
+       fetched first. A constant is an immediate where the instruction takes
+       it, a 64-bit one only if it sign-extends from 32; a pool register is
+       a source or an address where it is. With Forward off each is as
+       before. */
+    [Fact]
+    public void Results_pass_in_rax_and_operands_are_taken_where_they_are()
+    {
+        const string src =
+            "fn inc(a: u32) -> u32 { return a + 1; }\n" +
+            "fn cp(d: *u64, s: *u64, n: u32) -> void { let k: u32 = 0; while (k < n) { d[k] = s[k]; k += 1; } }\n" +
+            "fn sb(a: u32, b: u32) -> u32 { return a - b * 3; }\n" +
+            "fn fits(x: u64) -> u64 { return x + 0x7FFFFFFF; }\n" +
+            "fn wide(x: u64) -> u64 { return x + 0x80000000; }\n" +
+            "fn neg(x: u64) -> u64 { return x - 0xFFFFFFFF80000000; }\n" +
+            "fn put(p: *u8) -> void { *p = 255; }\n" +
+            "fn _start() -> void { }\n";
+        var (_, ir) = Lower(src, XTarget.X86_64);
+        CXEX.Lang.IR.IrPropagate.Run(ir);   // as `cxk asm` emits it: parameters are their registers
+        var regs = new System.Text.StringBuilder();
+        var plainRegs = new System.Text.StringBuilder();
+        string asm = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false }.Emit();
+        string old = new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Forward = false }.Emit();
+        new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Allocate = false, Regs = regs }.Emit();
+        new CXEX.Lang.CodeGen.X64Emitter(ir) { SyscallPage = false, Allocate = false, Forward = false, Regs = plainRegs }.Emit();
+        static string Body(string a, string f) { int at = a.IndexOf(f + ":\n", StringComparison.Ordinal); return a[at..a.IndexOf(".text", at, StringComparison.Ordinal)]; }
+
+        Assert.Contains("    addl $1, %eax\n", Body(asm, "inc"));
+        Assert.Contains("    imulq $8, %rax, %rax\n", Body(asm, "cp"));
+        Assert.Contains("    movq (%rax), %rax\n", Body(asm, "cp"));         // the address passed on
+        Assert.DoesNotContain("movq %rax, %rcx\n    movq (%rcx)", Body(asm, "cp"));
+        Assert.True(Body(asm, "sb").Contains("    imull $3, %eax, %eax\n    movq %rax, %rcx\n", StringComparison.Ordinal), Body(asm, "sb"));
+        Assert.Contains(", %rax\n    subl %ecx, %eax\n", Body(asm, "sb"));
+        Assert.Contains("    addq $2147483647, %rax\n", Body(asm, "fits"));
+        Assert.Contains("    movl $2147483648, %ecx\n    addq %rcx, %rax\n", Body(asm, "wide"));
+        Assert.Contains("    subq $-2147483648, %rax\n", Body(asm, "neg"));
+        Assert.Matches(@"movb \$-1, \(%r[a-z0-9]+\)", Body(asm, "put"));
+
+        Assert.Contains("    movl $1, %ecx\n    addl %ecx, %eax\n", Body(old, "inc"));
+        Assert.Contains("    movq (%rcx), %rax\n", Body(old, "cp"));
+        Assert.DoesNotContain("imulq $", Body(old, "cp"));
+
+        /* in the frame-only back end every value but those passed on has a
+           home: fewer, and fewer stores to and loads from them */
+        static int[] Count(string report, string f)
+        {
+            var w = report.Split('\n').Single(l => l.StartsWith($"fn {f} ", StringComparison.Ordinal)).Split(' ');
+            return new[] { int.Parse(w[3]), int.Parse(w[7]), int.Parse(w[9]) };   // vregs, spills, reloads
+        }
+        var now = Count(regs.ToString(), "cp");
+        var before = Count(plainRegs.ToString(), "cp");
+        for (int k = 0; k < 3; k++) Assert.True(now[k] < before[k], $"cp: {string.Join(' ', now)} against {string.Join(' ', before)}");
     }
 
     /* x86_32 has no back end since roadmap step 6d3c: `compile` and `asm`

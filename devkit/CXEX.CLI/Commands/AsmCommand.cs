@@ -55,6 +55,10 @@ public class AsmCommand : Command<AsmCommand.Settings>
         [Description("no small-copy, narrow-operation or compare-and-branch improvements in the emitter (CX_X_CODEGEN.md §3.5-3.7, §2 rule 4)")]
         public bool NoPeephole { get; set; }
 
+        [CommandOption("--no-forward")]
+        [Description("no result passed on in rax to the instruction after: each put where it lives (CX_X_CODEGEN.md §3.9, §2 rule 4)")]
+        public bool NoForward { get; set; }
+
         [CommandOption("--regs")]
         [Description("the register report in place of the assembly: a line per function (X64Emitter.Regs)")]
         public bool Regs { get; set; }
@@ -87,7 +91,7 @@ public class AsmCommand : Command<AsmCommand.Settings>
                 if (!fe.Diag.HasErrors && problems.Count == 0)
                 {
                     var regs = s.Regs ? new StringBuilder() : null;
-                    asm = new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Regs = regs, Allocate = !s.NoRegAlloc, Peephole = !s.NoPeephole }.Emit();
+                    asm = new X64Emitter(ir) { Library = s.Object, SyscallPage = !s.NoPrelude, Regs = regs, Allocate = !s.NoRegAlloc, Peephole = !s.NoPeephole, Forward = !s.NoForward }.Emit();
                     if (regs != null) asm = regs.ToString();
                 }
             }
